@@ -502,7 +502,7 @@
   border-top: 1px solid var(--line);
 }
 
-.shop-stores li + li {
+.shop-stores li:not([hidden]) ~ li {
   border-top: 1px solid var(--line);
 }
 
