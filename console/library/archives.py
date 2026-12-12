@@ -134,7 +134,7 @@ class TarEntry(tarfile.TarInfo):
         raise ValueError("Sparse files are unsupported.")
 
 
-def unpack(source, root, filename, *, allow_links=True):
+def unpack(source, root, filename, *, allow_links=True, max_bytes=None):
     extraction = Extraction(root)
     if not filename.endswith(".tar.gz"):
         raise ValueError("Expected a .tar.gz release archive.")
@@ -150,6 +150,8 @@ def unpack(source, root, filename, *, allow_links=True):
             regular = item.type in (tarfile.REGTYPE, tarfile.AREGTYPE)
             if regular:
                 payload_bytes += item.size
+                if max_bytes is not None and payload_bytes > max_bytes:
+                    raise ValueError("Oversized unpacked release.")
             # archive.offset is the padded end of this member. Bound headers and
             # padding separately so files can use space freed during extraction.
             if archive.offset - payload_bytes > MAX_FILES * 1536:

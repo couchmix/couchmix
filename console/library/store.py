@@ -103,6 +103,7 @@ class Store:
                     ("default_internet", "INTEGER NOT NULL DEFAULT 0"),
                     ("prerelease", "INTEGER NOT NULL DEFAULT 0"),
                     ("content_rating", "TEXT"),
+                    ("itch_release", "TEXT"),
                 ):
                     if field not in columns:
                         self.db.execute(f"ALTER TABLE games ADD COLUMN {field} {decl}")
