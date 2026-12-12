@@ -227,7 +227,7 @@ class Screens(Driver, unittest.TestCase):
         self.assertGreater(len(la.output()["modes"]), 30)
         self.open_settings()
         self.assertEqual([g["label"] for g in la.settings_view()["groups"]],
-                         ["TV mode", "Screen off after", "Appearance"])
+                         ["TV mode", "Screen off after", "Appearance", "Background"])
         self.on_screen("setPane")
         self.tap("a")
         self.tap("a")  # the picker

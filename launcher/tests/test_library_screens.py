@@ -367,9 +367,15 @@ class GameInfo(Base, unittest.TestCase):
                     self.assertIsNotNone(first_ink, item.objectName())
                     self.assertAlmostEqual(first_ink, cover_left, delta=1, msg=item.objectName())
 
-    def test_game_page_uses_a_single_solid_background(self):
-        self.start(seed="design")
+    def test_game_page_shares_the_home_background_and_flat_is_solid(self):
+        la = self.start(seed="design")
+        self.look("light")
+        home = self.draw()
         self.open("Mansion")
+        page = self.draw()
+        self.assertNotEqual(page.pixelColor(48, 624), self.view.rootObject().property("ground"))
+        self.assertEqual(page.copy(0, 400, 64, 680), home.copy(0, 400, 64, 680))
+        la.wallpaper = "flat"
         for mode in MODES:
             self.look(mode)
             frame = self.draw()
@@ -524,6 +530,33 @@ class CoverArt(Base, unittest.TestCase):
 
     def tile_named(self, name):
         return next(t for t in self.continue_playing_tiles() if t.property("name") == name)
+
+    def test_cover_light_follows_generated_and_local_art_on_home_and_in_library(self):
+        la = self.start("design")
+        la.wallpaper = "cover"
+        la.wallpaper_strength = 100
+        self.look("dark")
+
+        def corner():
+            return self.draw().pixelColor(20, 20)
+
+        before = corner()
+        art = self.png(os.path.join(self.tmp, "pink.png"), self.ART)
+        self.fake_call({"cmd": "fake", "op": "cover", "id": "breakout", "file": art})
+        self.assertTrue(self.pump(lambda: la.game_rec("breakout").get("cover_file") == art))
+        pink = corner()
+        self.assertGreater(pink.red(), pink.green() + 40)
+        self.assertNotEqual(before, pink)
+        self.tap("right")
+        next_game = corner()
+        self.assertNotEqual(next_game, pink)
+        self.tap("up")
+        self.tap("right")
+        self.tap("a")
+        self.assertEqual(la.screen, "all")
+        self.assertEqual(corner(), pink)
+        self.tap("right")
+        self.assertEqual(corner(), next_game)
 
     def test_discover_uses_generated_art_until_the_cached_image_arrives(self):
         from pathlib import Path

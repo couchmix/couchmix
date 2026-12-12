@@ -219,6 +219,45 @@ class Headless(Driver, unittest.TestCase):
         la = self.launcher(state=state)
         self.assertEqual(self.view.rootObject().property("ground").name(), "#101527", "dark from the first frame")
 
+    def test_background_previews_in_place_and_cancel_restores_the_page(self):
+        la = self.ready(system=False)
+        self.backend.setLocalHour(12)
+        self.view.resize(1280, 720)
+        self.input({"event": "pads", "pads": [dict(self.PAD, layout="playstation")]})
+        self.open_settings()
+        self.tap("a")
+        self.tap("down", 2)
+        self.tap("a")
+        self.assertFalse(self.item("setPane").isVisible())
+        self.on_screen("picker")
+        picker = self.backend.views["picker"]
+        self.assertEqual((picker["apply"], picker["cancel"]), ("×", "○"))
+        self.tap("left", 2)
+        self.assertEqual(self.item("wallpaperPercent").property("text"), "45%")
+        wallpaper = self.item("wallpaper")
+        previews = []
+        for i, key in enumerate(("waves", "cover", "dots", "flat")):
+            if i:
+                self.tap("down")
+            self.assertEqual(wallpaper.property("pattern"), key)
+            self.assertEqual(wallpaper.property("active"), key != "flat")
+            self.assertEqual(self.item("wallpaperStrength").isVisible(), key != "flat")
+            preview = self.draw().copy(0, 0, 350, 720)
+            self.assertNotIn(preview, previews, key)
+            previews.append(preview)
+        self.assertEqual(previews[-1].pixelColor(25, 660).name(), "#f4f5f7")
+        self.tap("b")
+        self.assertTrue(self.item("setPane").isVisible())
+        self.assertEqual((wallpaper.property("pattern"), wallpaper.property("strength")), ("waves", 55))
+        self.tap("a")
+        self.tap("down", 2)
+        self.tap("right")
+        self.tap("a")
+        self.tap("home")
+        self.backend.setLocalHour(23)
+        self.assertEqual((la.screen, wallpaper.property("pattern"), wallpaper.property("strength")), ("home", "dots", 60))
+        self.assertFalse(self.item("wallpaperArt").property("day"))
+
     def test_restart_from_settings_is_a_dry_run_here(self):
         la = self.ready()
         self.open_settings()

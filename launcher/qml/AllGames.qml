@@ -13,6 +13,7 @@ Fader {
     readonly property var opts: backend.options
     readonly property bool menuOpen: opts.on === "all"
     readonly property int sel: menuOpen && opts.index !== undefined ? opts.index : (backend.allGames.focus || 0)
+    readonly property var selectedCover: sel < tiles.count ? tiles.itemAt(sel)?.cover : null
     readonly property int firstRow: backend.allGames.row || 0
     readonly property bool ringOn: backend.allGames.ring === true
     readonly property bool animate: active && root.live

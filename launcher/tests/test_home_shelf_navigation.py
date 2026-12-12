@@ -57,6 +57,24 @@ class HomeShelfNavigation(Base, unittest.TestCase):
         la = self.start(seed="design")
         self.assertNotIn("Get started", [r["title"] for r in la.home_view()["browse"]["rows"]])
 
+    def test_cards_and_covers_keep_the_panel_border_inside_the_focus_ring(self):
+        la = self.start_empty()
+        self.view.rootObject().setProperty("focusPulseAmount", 0)
+        self.assertTrue(self.pump(lambda: la.discover))
+        self.tap("down")
+        for mode, height in (("light", 1080), ("dark", 720)):
+            self.look(mode)
+            self.view.resize(height * 16 // 9, height)
+            frame = self.draw()
+            cards = self.under("homeShelfFeed", "startCard")
+            covers = [t for t in self.under("homeShelfFeed", "shelfTile") if t.isVisible()]
+            self.assertTrue(covers[0].property("ring"))
+            for item in (cards[0], covers[0], covers[1]):
+                left, top, right, bottom = self.box(item)
+                for x, y in ((left - 1, (top + bottom) / 2), ((left + right) / 2, top - 1)):
+                    self.assertEqual(frame.pixelColor(round(x), round(y)).name().upper(),
+                                     la.theme_view()["raised2"], (mode, item.objectName(), x, y))
+
     def test_home_hints_match_the_shelf_and_controller(self):
         la = self.start(seed="design")
         self.assertEqual(la.home_view()["browse"]["hint"],
@@ -148,9 +166,10 @@ class HomeShelfNavigation(Base, unittest.TestCase):
         self.tap("up")
         self.pump(timeout=.35)
         self.assertEqual(feed.y(), end)
-        card_bottom = max(bounds[3] for _, bounds in self.drawn(feed))
+        card_bottom = max(self.box(t)[3] for t in self.under("homeShelfFeed", "shelfTile"))
         self.assertAlmostEqual(card_bottom, self.view.height() - 180)
-        self.assertLess(card_bottom, self.box(self.item("homeHints"))[1])
+        # Shadows can extend past the cards but must stay clear of the hints.
+        self.assertLess(max(bounds[3] for _, bounds in self.drawn(feed)), self.box(self.item("homeHints"))[1])
 
         self.tap("up")
         self.pump(timeout=.35)
@@ -172,6 +191,21 @@ class HomeShelfNavigation(Base, unittest.TestCase):
                 self.assertGreater(alpha[0], 240)
                 self.assertLess(alpha[-1], 16)
                 self.assertTrue(all(inner <= outer + 1 for outer, inner in zip(alpha, alpha[1:])), alpha)
+
+    def test_shelf_fade_preserves_the_pattern_between_headings(self):
+        la = self.start(seed="design")
+        la.wallpaper_strength = 100
+        self.look("light")
+        frame = self.draw()
+        edge = self.item("homeBottomFade")
+        y = round(self.box(edge)[3]) - 4  # the opaque end of the fade
+        edge.setVisible(False)
+        bare = self.draw()
+        # Clear of the Discover label, the wash should match the original
+        # paper within the rounding error of scaling the cached raster.
+        for x in range(350, 1000, 10):
+            a, b = frame.pixelColor(x, y), bare.pixelColor(x, y)
+            self.assertLessEqual(max(abs(i - j) for i, j in zip(a.getRgb(), b.getRgb())), 3, x)
 
     def test_window_only_moves_when_focus_crosses_an_edge(self):
         self.start(seed="design")

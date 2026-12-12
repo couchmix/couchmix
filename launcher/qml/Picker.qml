@@ -14,17 +14,19 @@ Item {
     readonly property var info: backend.picker
     readonly property var rows: info.rows || []
     readonly property bool open: rows.length > 0
+    readonly property bool preview: visible && !!info.wallpaper
 
     visible: shown && open
 
-    ModalBackdrop {}
+    // Leave the actual background unobstructed while a pattern is being tried.
+    ModalBackdrop { visible: !pick.preview }
 
     ModalPanel {
         id: panel
         objectName: "picker"
         anchors.centerIn: parent
         width: 760 * pick.u
-        height: list.y + list.height + padding
+        height: list.y + list.height + padding + controls.height
 
         Text {
             objectName: "pickerTitle"
@@ -135,6 +137,16 @@ Item {
                     }
                 }
             }
+        }
+
+        Loader {
+            id: controls
+            active: pick.preview
+            anchors.top: list.bottom
+            anchors.left: list.left
+            anchors.right: list.right
+            height: active ? 172 * pick.u : 0
+            sourceComponent: WallpaperControls { info: pick.info }
         }
     }
 

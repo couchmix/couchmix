@@ -29,6 +29,15 @@ Automatic is the default. It switches to Soft white at 05:00 and Midnight at 19:
 on the console’s local clock. Setup, Home, Library, menus, and the launch screen share
 the same palette.
 
+In **Settings → Display → Background**, press **Up** or **Down** to preview a
+background across the screen. **Paper waves** starts at 55% strength.
+**Cover light** picks up colors from the highlighted game. Choose **Fading dots**
+for a subtle texture or **Flat** for the palette’s solid background.
+Press **Left** or **Right** to adjust strength in 5% steps from 5% to 100%.
+Press **A** to apply or **B** to cancel. Flat hides the slider and preserves
+your last saved strength. All profiles share these choices, and Automatic
+keeps the same background when it switches palettes.
+
 ## Tests
 
 Run the launcher suites from the repository root. Discovery includes the
@@ -143,9 +152,11 @@ at the right; A or
 right goes in among them, B or left comes back out. Display has the TV
 mode, one row saying what's in use ("Automatic  1920 × 1080 at 60 Hz"),
 whose A opens a picker with every mode the TV offers (Automatic first,
-seven at a time). The launcher saves Appearance in the `background` field of
-`launcher-state.json` alongside home's place. On upgrade, pinned Dawn, Midday
-and Golden hour become Soft white. Dusk and Late night become Midnight.
+seven at a time). The launcher saves Appearance in `background` and the
+background pattern and strength in `wallpaper` and `wallpaper_strength`
+in `launcher-state.json` alongside home's place. On upgrade, pinned Dawn,
+Midday and Golden hour become Soft white. Dusk and Late night become
+Midnight. If no pattern was saved, the launcher uses Paper waves.
 Sound's volume plays a
 short tick at the new level on each step (couchmix-system). Display also
 has Screen off after (5, 15 or 30 minutes, 1 hour, or Never;

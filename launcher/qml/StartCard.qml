@@ -22,7 +22,7 @@ Rectangle {
         gain: 0.025
         pulseGain: Math.min(root.focusPulseAmount, 0.014)
     }
-    FocusOutline { visible: card.selected; corner: card.radius }
+    TileFrame { selected: card.selected; corner: card.radius }
 
     // The site's scanlines and dots belong to the cards. Paint them once
     // at rest so the focus animation only scales the finished texture.

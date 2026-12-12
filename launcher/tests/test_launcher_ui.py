@@ -241,12 +241,15 @@ class Headless(Driver, unittest.TestCase):
             return sum(watch(child) for child in item.childItems())
 
         self.assertGreater(watch(self.view.rootObject()), 0)
-        # Moving focus on Home scales tiles without repainting covers.
+        wallpaper_paints = []
+        self.item("wallpaperArt").painted.connect(lambda: wallpaper_paints.append(True))
+        # Moving focus on Home scales tiles without repainting covers or paper.
         self.tap("right")
         self.draw()
         self.tap("left")
         self.draw()
         self.assertFalse(paints)
+        self.assertFalse(wallpaper_paints)
 
         # First Home after launching the already-first game only adds the
         # Suspended badge: unchanged covers do not repaint.
@@ -273,6 +276,7 @@ class Headless(Driver, unittest.TestCase):
         self.look("light")
         self.draw()
         self.assertEqual(self.item("pageBackground").property("color").name(), "#f4f5f7")
+        self.assertTrue(wallpaper_paints, "the paper has a different palette")
         self.assertFalse(paints)
 
         self.fake_call({"cmd": "quit"})

@@ -43,7 +43,7 @@ Item {
         pulseGain: root.focusPulseAmount
     }
 
-    FocusOutline { visible: tile.ring; corner: tile.radius }
+    TileFrame { selected: tile.ring; corner: tile.radius }
 
     // The tile's colour, or the cover (which brings its own).
     Rectangle {

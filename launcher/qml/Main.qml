@@ -45,13 +45,19 @@ Item {
         anchors.fill: parent
         visible: root.screens || root.look === "launching"
         color: root.ground
+        Wallpaper {
+            id: pageArt
+            pattern: picker.preview ? picker.info.wallpaper : backend.theme.wallpaper
+            strength: picker.preview ? picker.info.strength : backend.theme.strength
+            libraryCover: pattern === "cover" && root.screen === "all" ? library.selectedCover : null
+        }
     }
 
     Item {
         id: content
         enabled: !root.modalOpen
         anchors.fill: parent
-        visible: root.screens
+        visible: root.screens && !picker.preview
 
         TopBar {
             id: bar
@@ -63,7 +69,7 @@ Item {
             toastVisible: toast.visible && !toast.atBottom
         }
 
-        AllGames { anchors.fill: parent; active: root.screen === "all" }
+        AllGames { id: library; anchors.fill: parent; active: root.screen === "all" }
         Settings { anchors.fill: parent; active: root.screen === "settings" }
         ProfileMenu { anchors.fill: parent; active: root.profilePage }
         Loader {

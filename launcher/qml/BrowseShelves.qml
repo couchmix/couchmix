@@ -215,16 +215,43 @@ Item {
                 }
             }
         }
-        component ShelfFade: Rectangle {
+        component ShelfFade: Canvas {
+            id: fade
+            property bool fadeBottom: false
             width: viewport.width
             height: viewport.edgeFadeHeight + viewport.edgeBleed
             visible: opacity > 0
-            id: fade
-            property bool fadeBottom: false
-            gradient: Gradient {
-                GradientStop { position: 0; color: fade.fadeBottom ? Qt.alpha(Theme.ground, 0) : Theme.ground }
-                GradientStop { position: fade.fadeBottom ? 0.88 : 0.12; color: Theme.ground }
-                GradientStop { position: 1; color: fade.fadeBottom ? Theme.ground : Qt.alpha(Theme.ground, 0) }
+            // Fade into the matching strip of the page. The strip stays put
+            // while the shelves move, so scrolling only changes its opacity.
+            readonly property color base: Theme.ground
+            readonly property var art: pageArt.item
+            readonly property real strength: pageArt.opacity
+            onBaseChanged: requestPaint()
+            onStrengthChanged: requestPaint()
+            onArtChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onHeightChanged: requestPaint()
+            Connections {
+                target: fade.art
+                function onPainted() { fade.requestPaint() }
+            }
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.fillStyle = base
+                ctx.fillRect(0, 0, width, height)
+                if (art && art.available) {
+                    const r = mapToItem(art, 0, 0, width, height)
+                    ctx.globalAlpha = strength
+                    ctx.drawImage(art, r.x, r.y, r.width, r.height, 0, 0, width, height)
+                    ctx.globalAlpha = 1
+                }
+                const edge = ctx.createLinearGradient(0, fadeBottom ? height : 0, 0, fadeBottom ? 0 : height)
+                edge.addColorStop(.12, "black")
+                edge.addColorStop(1, "transparent")
+                ctx.globalCompositeOperation = "destination-in"
+                ctx.fillStyle = edge
+                ctx.fillRect(0, 0, width, height)
             }
         }
         ShelfFade {

@@ -110,8 +110,10 @@ class SettingsScreen(SystemBase):
                          [("Display", ""), ("Sound", ""), ("Controllers", ""), ("Network", ""),
                           ("Storage", "41.2 GB free"), ("Time zone", ""), ("Updates", ""),
                           ("About", ""), ("Power", ""), ("Parental controls", "Off")])
-        modes, screen, background = v["groups"]
+        modes, screen, background, wallpaper = v["groups"]
         self.assertEqual(background["label"], "Appearance")
+        self.assertEqual(wallpaper["label"], "Background")
+        self.assertEqual(self.rows(3), {"Paper waves": "55%"})
         self.assertEqual((modes["label"], screen["label"]), ("TV mode", "Screen off after"))
         self.assertEqual([(r["kind"], r["label"], r["detail"], r["check"]) for r in modes["rows"]],
                          [("picker", "Automatic", "1920 × 1080 at 60 Hz", False)])
@@ -145,6 +147,40 @@ class SettingsScreen(SystemBase):
         c.set_background("dark")
         c.local_hour = 12
         self.assertFalse(c.theme_view()["light"])
+
+    def test_background_preview_leaves_the_saved_choice_ticked_until_apply(self):
+        c = self.settings()
+        self.to("display", "Paper waves")
+        self.press("confirm", "down", "left")
+        view = c.picker_view()
+        self.assertEqual((view["title"], view["wallpaper"], view["strength"]), ("Background", "cover", 50))
+        self.assertEqual([r["label"] for r in view["rows"]], ["Paper waves", "Cover light", "Fading dots", "Flat"])
+        self.assertEqual([r["label"] for r in view["rows"] if r["check"]], ["Paper waves"])
+        self.assertEqual([r["label"] for r in view["rows"] if r["focused"]], ["Cover light"])
+        self.press("back")
+        self.assertEqual((self.focused(), c.wallpaper_strength), ("Paper waves", 55))
+        self.press("confirm", "down", "down", "right", "confirm")
+        self.assertEqual(self.rows(3), {"Fading dots": "60%"})
+        for hour in (12, 22):
+            c.local_hour = hour
+            theme = c.theme_view()
+            self.assertEqual((theme["light"], theme["wallpaper"], theme["strength"]), (hour == 12, "dots", 60))
+        self.press("confirm", "down", "right", "home")
+        self.assertEqual((c.screen, c.picker, c.wallpaper, c.wallpaper_strength), ("home", None, "dots", 60))
+
+    def test_strength_stops_at_the_limits_and_flat_keeps_the_previous_level(self):
+        c = self.settings()
+        self.to("display", "Paper waves")
+        self.press("confirm", *(["left"] * 21))
+        self.assertEqual(c.picker_view()["strength"], 5)
+        self.press(*(["right"] * 21))
+        self.assertEqual(c.picker_view()["strength"], 100)
+        self.press("down", "down", "down", "left")
+        self.assertEqual(c.picker_view()["strength"], 100)
+        self.press("confirm")
+        self.assertEqual(self.rows(3), {"Flat": ""})
+        self.press("confirm", "up")
+        self.assertEqual(c.picker_view()["strength"], 55)
 
     def test_controllers(self):
         """Pair a controller, then the pads, by player number: A on Pair
@@ -352,7 +388,8 @@ class DisplayModes(SystemBase):
         c = self.settings()
         self.press("confirm", "down")
         self.assertEqual(self.focused(), "5 minutes")
-        self.assertEqual([g["label"] for g in c.settings_view()["groups"]], ["TV mode", "Screen off after", "Appearance"])
+        self.assertEqual([g["label"] for g in c.settings_view()["groups"]],
+                         ["TV mode", "Screen off after", "Appearance", "Background"])
 
     def test_choose_then_keep(self):
         c = self.settings()
@@ -915,7 +952,8 @@ class Place(Base):
         c.home_view()
         self.advance(PLACE_SAVE_S)
         self.assertEqual(read_place(self.path), {"focus": ("game", "g03"), "index": 3,
-                                                "background": "auto", "profile": None, "places": {}})
+                                                "background": "auto", "wallpaper": "waves", "wallpaper_strength": 55,
+                                                "profile": None, "places": {}})
         self.c = c = self.console()
         self.connect(games=self.many())
         self.assertEqual(c.row_index(), 3)
@@ -947,6 +985,30 @@ class Place(Base):
         self.press("up", "confirm")
         self.advance(PLACE_SAVE_S)
         self.assertEqual(self.console().background, "auto")
+
+    def test_preview_is_never_written_even_if_a_save_is_pending(self):
+        c = self.connect()
+        c.open_settings()
+        c.set_background("dark")
+        c.setting_do(("wallpaper",))
+        self.press("down", "left")
+        self.advance(PLACE_SAVE_S)
+        saved = self.console()
+        self.assertEqual((saved.background, saved.wallpaper, saved.wallpaper_strength), ("dark", "waves", 55))
+        self.press("confirm")
+        self.advance(PLACE_SAVE_S)
+        saved = self.console()
+        self.assertEqual((saved.background, saved.wallpaper, saved.wallpaper_strength), ("dark", "cover", 50))
+
+    def test_invalid_background_preferences_do_not_discard_the_saved_palette_or_place(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        for strength in (0, 56, 105, True, "high", None):
+            with self.subTest(strength=strength):
+                with open(self.path, "w") as f:
+                    json.dump({"index": 2, "background": "dusk", "wallpaper": [], "wallpaper_strength": strength}, f)
+                saved = read_place(self.path)
+                self.assertEqual((saved["index"], saved["background"]), (2, "dark"))
+                self.assertEqual((saved["wallpaper"], saved["wallpaper_strength"]), ("waves", 55))
 
     def test_a_restart_under_a_suspended_game(self):
         """Killed with a game suspended, the launcher comes back to home
