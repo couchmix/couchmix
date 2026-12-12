@@ -8,6 +8,7 @@ import socket
 import threading
 import time
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
@@ -24,6 +25,17 @@ REDIRECT = (301, 302, 303, 307, 308)
 # Keep the pilot disabled until the actual delivery host has been confirmed.
 STORAGE = re.compile(r"(?:[a-z0-9-]+\.)?itch\.zone|(?:w3g3a5v6|v6p9d9t4)\.ssl\.hwcdn\.net")
 NETWORK = "Cannot reach itch.io. Check your connection and try again."
+_guard = ContextVar("itch_guard", default=lambda: None)
+
+
+@contextmanager
+def guarded(check):
+    """Recheck the initiating profile before every request, including retries."""
+    marker = _guard.set(check)
+    try:
+        yield
+    finally:
+        _guard.reset(marker)
 
 
 def invalid():
@@ -187,6 +199,11 @@ class Player:
         if not storage and not self.slots.acquire(timeout=2):
             raise ReleaseError("busy", "Another itch.io request is in progress.")
         try:
+            _guard.get()()
+            if not storage:
+                headers["Accept"] = "application/vnd.itch.v2"
+                if self.clock() < self.retry_at:
+                    raise ReleaseError("rate_limit", "itch.io asked us to wait. Try again later.")
             with self.request("GET" if body is None else "POST", url, headers, body) as response:
                 status = response.status
                 if status == 429:
@@ -223,7 +240,15 @@ class Player:
                 with self._send(itch.API + path, token, form) as response:
                     if response.status != 200:
                         raise invalid()
-                    raw = response.read((1 << 20) + 1)
+                    deadline = self.clock() + 30
+                    raw = bytearray()
+                    while len(raw) <= 1 << 20:
+                        if self.clock() > deadline:
+                            raise ReleaseError("offline", NETWORK)
+                        chunk = response.read1((1 << 20) + 1 - len(raw))
+                        if not chunk:
+                            break
+                        raw.extend(chunk)
                 break
             except ReleaseError as exc:
                 if form is not None or attempt or exc.kind not in ("server", "offline"):
@@ -354,7 +379,7 @@ class Player:
                         check()
                         if self.clock() > deadline:
                             raise ReleaseError("offline", NETWORK)
-                        chunk = response.read(min((1 << 18), WRAPPER_LIMIT - done + 1))
+                        chunk = response.read1(min((1 << 18), WRAPPER_LIMIT - done + 1))
                         if not chunk:
                             break
                         if done + len(chunk) > WRAPPER_LIMIT or size and done + len(chunk) > size:

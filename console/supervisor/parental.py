@@ -39,7 +39,7 @@ def boot_id():
 
 
 def identity(game):
-    if not game or not str(game.get("id")).startswith("github:"):
+    if not game or not str(game.get("id")).startswith(("github:", "itch:")):
         return None
     release = (game["id"], game.get("tag"), game.get("asset_id"))
     if all(isinstance(v, str) and v for v in release):
@@ -203,6 +203,8 @@ class ParentalControls:
         self.sup.library.changed()
 
     def lock(self, reason):
+        if getattr(self.sup.library, "itch", None):
+            self.sup.library.itch.cancel()
         self.owner = None
         self.grants.clear()
         if reason in ("sleep", "profile", "setup"):
@@ -282,7 +284,7 @@ class ParentalControls:
         rec.update(approved=approved is not None, child_internet=bool(approved))
         if self.restricted:
             rec.update(internet=bool(approved), update_needed=False)
-            for field in ("download", "update", "repo", "latest_tag"):
+            for field in ("download", "update", "repo", "latest_tag", "project", "creator", "catalog_identity"):
                 rec.pop(field, None)
         return rec
 
@@ -357,7 +359,7 @@ class ParentalControls:
             self.end(conn, msg.get("token"))
             return {"ok": True}
         if cmd == "parental_lock":
-            if self.enabled or msg.get("reason") == "sleep":
+            if self.enabled or msg.get("reason") in ("sleep", "screen_off"):
                 reason = msg.get("reason")
                 self.lock(reason if reason in ("sleep", "screen_off") else "manual")
                 if reason == "sleep" and type(msg.get("sleep_request")) is int:
@@ -399,7 +401,8 @@ class ParentalControls:
         if not self.allowed(msg, cmd, conn=conn):
             return DENIED
         if cmd == "parental_games":
-            return {"ok": True, "games": [self.tile(g) for g in self.store.games() if g["source"] == "github"]}
+            return {"ok": True, "games": [self.tile(g) for g in self.store.games()
+                                          if g["source"] in ("github", "itch")]}
         if cmd == "parental_approve":
             return self.approve(msg.get("games"))
         if cmd == "parental_play_once":

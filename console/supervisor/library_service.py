@@ -16,14 +16,17 @@ from runner import web_runtime_pins
 from runner.manifest import Refused
 from runner.saves import chmod_dirs_nofollow
 from supervisor.parental import DENIED, identity
+from supervisor.itch_service import COMMANDS as ITCH_COMMANDS, ItchService
+from library.itch_store import validate_identity
 
 PROFILE_COMMANDS = {"profiles", "add_profile", "edit_profile", "set_profile", "delete_profile"}
-LIBRARY_COMMANDS = PROFILE_COMMANDS | {
+LIBRARY_COMMANDS = PROFILE_COMMANDS | ITCH_COMMANDS | {
     "library", "game", "github_search", "github_cover", "dev_register", "download", "update", "check_update",
     "remove", "set_internet", "clear_save", "clear_data", "storage",
     "set_channel", "set_default_channel", "web_runtime", "install_web_runtime",
 }
-LIBRARY_MUTATIONS = LIBRARY_COMMANDS - {"profiles", "library", "game", "storage", "github_search", "github_cover", "check_update", "web_runtime"}
+LIBRARY_MUTATIONS = LIBRARY_COMMANDS - {"profiles", "library", "game", "storage", "github_search", "github_cover",
+                                        "check_update", "web_runtime", "itch_cancel", "itch_account"}
 # Commands that name no game, or validate their own.
 UNSCOPED = PROFILE_COMMANDS | {"library", "storage", "github_search", "dev_register", "set_default_channel",
                               "web_runtime", "install_web_runtime"}
@@ -78,11 +81,19 @@ class LibraryService:
         # Production consoles refresh at boot. Simulated consoles can install
         # an offline transport before the first discovery request.
         self.catalog_active = getattr(getattr(supervisor, "args", None), "scope", False)
+        self.catalog_wake = threading.Event()
+        self.itch = ItchService(self)
         self.catalog_thread = threading.Thread(target=self._catalog_loop, name="catalog", daemon=True)
         self.catalog_thread.start()
 
     def close(self):
         self.poll_stop.set()
+        self.catalog_wake.set()
+        self.itch.catalog_wake.set()
+        with self.sup.lock:
+            self.itch.cancel()
+        self.itch.thread.join()
+        self.itch.poll_thread.join()
         self.poll_thread.join()
         self.catalog_thread.join()
         self.cover_pool.shutdown(wait=True, cancel_futures=True)
@@ -111,7 +122,8 @@ class LibraryService:
                 except Exception as exc:
                     if not self.poll_stop.is_set():
                         self.sup.events.write("catalog_refresh_error", error=str(exc))
-            self.poll_stop.wait(5)
+            self.catalog_wake.wait(5)
+            self.catalog_wake.clear()
 
     def _poll_loop(self, delay):
         while not self.poll_stop.wait(delay):
@@ -236,9 +248,27 @@ class LibraryService:
 
     def command(self, cmd, msg, conn):
         gid = msg.get("id")
+        is_itch = isinstance(gid, str) and gid.startswith("itch:")
+        if cmd in ITCH_COMMANDS:
+            try:
+                return self.itch.command(cmd, msg, conn)
+            except ReleaseError as exc:
+                return dict(ok=False, error=exc.kind, detail=exc.detail, operation=msg.get("operation"))
+            except ERRORS:
+                return dict(ok=False, error="bad_request", detail="Check the itch.io request and try again.",
+                            operation=msg.get("operation"))
+        if cmd == "game" and not is_itch:
+            self.itch.close_page(conn)
+        if is_itch and cmd in ("game", "check_update") and "request_id" in msg and type(msg["request_id"]) is not int:
+            return bad_request("Invalid page request.", gid)
         if "catalog_identity" in msg:
             expected = msg["catalog_identity"]
-            if (not isinstance(expected, dict) or expected.keys() != {"repo_id", "owner_id"}
+            if is_itch:
+                try:
+                    validate_identity(gid, expected)
+                except ValueError:
+                    return bad_request("Invalid itch.io identity.", gid)
+            elif (not isinstance(expected, dict) or expected.keys() != {"repo_id", "owner_id"}
                     or not all(catalog.numeric_id(i) for i in expected.values())):
                 return bad_request("Invalid catalog identity.", gid)
         if cmd not in UNSCOPED:
@@ -262,8 +292,12 @@ class LibraryService:
                 finally:
                     # Deleting the active player can change the database even
                     # if cleanup of their save directory fails afterwards.
-                    if policy and self.store.active != old:
-                        policy.lock("profile")
+                    if self.store.active != old:
+                        self.itch.cancel()
+                        if policy:
+                            policy.lock("profile")
+                    if cmd == "delete_profile":
+                        self.itch.credentials.cleanup()
                 if cmd != "profiles" and result.get("ok", True):
                     self.sup.broadcast({"event": "profiles", **self.store.profile_command("profiles", {}, None)})
                     self.changed()
@@ -277,13 +311,21 @@ class LibraryService:
                 for key, status in self.failed_downloads.items():
                     if key in games:
                         games[key]["download"] = status
-                for key, status in self.installing.items():
-                    repo, slug = github_target(key)
+                installing = {k: v for k, v in self.installing.items() if not k.startswith("itch:") or
+                              self.itch.active and self.itch.active.conn is conn}
+                for key, status in installing.items():
+                    source, slug = parts(key)
+                    repo, slug = github_target(key) if source == "github" else (None, "itch.io")
                     row = games.setdefault(key, {"id": key, "name": slug, "repo": repo,
-                                                "source": "github", "state": "downloading"})
+                                                "source": source, "state": "downloading"})
                     row["download"] = status
-                downloads = {**self.failed_downloads, **self.installing}
+                for key, (profile, revision, asset, needed) in self.itch.updates.items():
+                    if (key in games and games[key].get("asset_id") == asset and profile == self.store.active
+                            and self.itch.permitted(conn) and revision == self.itch._revision(profile)):
+                        games[key]["update_needed"] = needed
+                downloads = {**self.failed_downloads, **installing}
                 return {"ok": True, "games": list(games.values()), "failures": dict(self.sup.failures),
+                        "itch_enabled": True, "itch_pilot": self.itch.pilot,
                         "profile": self.store.active, "downloads": downloads,
                         "parental": policy.state() if policy else None,
                         "default_channel": self.store.default_channel()}
@@ -318,6 +360,9 @@ class LibraryService:
                 self.dev_published(key)
                 return {"ok": True, "game": key, "id": key}
             if cmd in ("game", "github_search", "github_cover", "check_update", "storage"):
+                if (is_itch or msg.get("providers") is True) and not self.itch.permitted(conn):
+                    if cmd != "game" or not policy.restricted:
+                        return self.denied(cmd, msg)
                 return self.submit(cmd, msg, conn)
             if self.sup.running_game_id() == gid:
                 return {"ok": False, "error": "running", "detail": "Close this game first."}
@@ -340,6 +385,11 @@ class LibraryService:
             else:
                 result = getattr(self.store, cmd)(gid)
                 if cmd == "remove":
+                    if is_itch:
+                        self.itch.updates.pop(gid, None)
+                        active = self.itch.active
+                        if active and active.gid == gid:
+                            self.itch.cancel(active.conn)
                     self.failed_downloads.pop(gid, None)
                     self.sup.failures.pop(gid, None)
                     self.sup.save_failures(gid)
@@ -375,8 +425,18 @@ class LibraryService:
             rec = policy.installed(msg["id"])
             if policy.approval(rec) is not None:
                 approved = rec
+        local = bool(policy and policy.restricted)
+        if (cmd in ("game", "check_update") and not local and msg["id"].startswith("itch:")):
+            op = self.itch.page(msg, conn, checking=cmd == "check_update")
+            if op is None:
+                slots.release()
+                return dict(ok=False, id=msg["id"], request_id=msg.get("request_id"), error="busy",
+                            detail="Already checking for an update.")
+            msg = {**msg, "_itch_page": op}
+        else:
+            msg = {**msg, "_itch_page": None}
         pool.submit(self.worker, cmd, msg, conn, slots,
-                    local=bool(policy and policy.restricted), before=approved)
+                    local=local, before=approved)
         if install:
             return {"ok": True, "id": msg["id"]}
         return None
@@ -434,15 +494,28 @@ class LibraryService:
         updating = cmd == "update"
         expected = msg.get("catalog_identity")
         try:
+            if msg.get("_itch_page") is not None:
+                with closing(self.store):
+                    self.itch.detail(msg["_itch_page"])
+                return
             if cmd == "github_search":
                 query = msg.get("query", "")
-                if isinstance(query, str) and "/" not in query:
+                if isinstance(query, str) and "/" not in query and not self.catalog_active:
                     self.catalog_active = True
-                generation, games = self.store.search_page(query)
-                payload = {"games": games, "query": query, "catalog_generation": generation}
+                    self.catalog_wake.set()
+                if msg.get("providers") is True:
+                    if isinstance(query, str) and "/" not in query and not self.itch.catalog_active:
+                        self.itch.catalog_active = True
+                        self.itch.catalog_wake.set()
+                    payload = self.store.itch.search(query, msg.get("cursor"))
+                    payload.update(query=query, catalog_generation=payload["generations"]["github"])
+                else:
+                    generation, games = self.store.search_page(query)
+                    payload = {"games": games, "query": query, "catalog_generation": generation}
             elif cmd == "github_cover":
                 ref = msg.get("ref", "HEAD")
-                payload = {"cover_file": self.store.tile_cover(gid, ref), "ref": ref}
+                cover = self.store.itch.cover if gid.startswith("itch:") else self.store.tile_cover
+                payload = {"cover_file": cover(gid, ref), "ref": ref}
             elif cmd == "storage":
                 payload = self.store.storage()
             elif cmd == "install_web_runtime":

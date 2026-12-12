@@ -23,6 +23,7 @@ from . import archives, web_runtime
 from .directory import identity
 from .game_data import GameData, remove_tree
 from .github import CACHE_TTL, CHANNELS, GitHub, ReleaseError, newer
+from .itch_store import ItchLibrary
 from .registry import SLUG, canonical_id, directory_record, github_target, parts, tree_size
 
 HISTORY_SCHEMA = """CREATE TABLE IF NOT EXISTS history (
@@ -53,12 +54,16 @@ class Store:
         self.caches = self.root / "caches"
         self.runtimes = self.root / "runtimes"
         self.github = self.root / "github"
+        self.itch_root = self.root / "itch"
         self.locks = self.meta / "dev-locks"
         self.downloads = GameData(self.root / "data")
         self.local = threading.local()
         self.stage_cleanup = threading.RLock()
         self.transfer = threading.Lock()  # serialize game installs
-        for path in (self.dev, self.meta, self.saves, self.github, self.locks, self.meta / "github-locks"):
+        for path in (self.dev, self.meta, self.saves, self.github, self.locks, self.meta / "github-locks",
+                     self.itch_root, self.meta / "itch-locks"):
+            if path.is_symlink():
+                raise ValueError("Unsafe game library directory.")
             path.mkdir(parents=True, exist_ok=True)
         with (self.meta / "library-init.lock").open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
@@ -111,10 +116,12 @@ class Store:
                     self._init_profiles()
                 # Leave out-of-format GitHub records on disk without exposing them
                 # as games, polling them or trying to repair their directories.
-                self.db.execute("""CREATE VIEW IF NOT EXISTS installed_games AS
-                    SELECT * FROM games WHERE source='dev'
-                       OR (source='github' AND id GLOB 'github:*/*/*')""")
+                ItchLibrary.schema(self.db)
                 self.db.execute("DROP VIEW IF EXISTS release_checks")
+                self.db.execute("DROP VIEW IF EXISTS installed_games")
+                self.db.execute("""CREATE VIEW installed_games AS
+                    SELECT * FROM games WHERE source IN ('dev','itch')
+                       OR (source='github' AND id GLOB 'github:*/*/*')""")
                 self.db.execute("""CREATE VIEW release_checks AS
                     SELECT g.id AS game, g.channel, u.checked_at,
                         u.tag IS NOT NULL AND u.asset_id IS NOT NULL AND
@@ -130,6 +137,7 @@ class Store:
                     ) g LEFT JOIN game_updates u ON u.game=g.id AND u.channel=g.channel""")
             self.reconcile(backfill_ratings="content_rating" not in columns)
         self.client = GitHub(self.meta)
+        self.itch = ItchLibrary(self)
 
     @property
     def db(self):
@@ -234,6 +242,8 @@ class Store:
         fields = asdict(record)
         if record.content_rating is not None:
             fields["content_rating"] = json.dumps(record.content_rating)
+        if record.itch_release is not None:
+            fields["itch_release"] = json.dumps(record.itch_release)
         keys = ",".join(fields)
         values = ",".join("?" for _ in fields)
         # Replacing an installation also drops its release check via ON DELETE CASCADE.
@@ -243,6 +253,8 @@ class Store:
         source, slug = parts(gid)
         if source == "dev":
             return self.locks / (slug + ".lock")
+        if source == "itch":
+            return self.meta / "itch-locks" / (slug + ".lock")
         name = slug.replace("/", ":")
         if len(name) + len(".lock") > 255:  # The longest valid ID exceeds NAME_MAX.
             name = hashlib.sha256(slug.encode()).hexdigest()
@@ -328,8 +340,10 @@ class Store:
                 self._retire(path)
 
     def _cleanup(self, gid):
-        _, target = parts(gid)
-        parent = self.github / target
+        source, target = parts(gid)
+        parent = (self.itch_root if source == "itch" else self.github) / target
+        if parent.is_symlink():
+            raise ValueError("Unsafe release directory.")
         rec = self.db.execute("SELECT install_dir FROM games WHERE id=?", (gid,)).fetchone()
         keep = Path(rec[0]) if rec else None
         if parent.is_dir():
@@ -348,11 +362,13 @@ class Store:
     def reconcile(self, *, backfill_ratings=False):
         # Keep previous saves even when a retired source or architecture cannot run here.
         with self.db:
-            self.db.execute("DELETE FROM games WHERE source NOT IN ('github','dev')")
+            self.db.execute("DELETE FROM games WHERE source NOT IN ('github','dev','itch')")
             for row in self.db.execute("SELECT * FROM installed_games").fetchall():
                 try:
                     source, slug = parts(row["id"])
                     path = Path(row["install_dir"])
+                    if source == "itch":
+                        ItchLibrary.validate_install(self, row, slug, path)
                     if (
                         source != row["source"]
                         or not path.is_dir()
@@ -416,6 +432,15 @@ class Store:
                     self._cleanup(gid)
             except (ValueError, FileNotFoundError):
                 continue
+        for path in self.itch_root.iterdir():
+            if path.is_symlink() or not path.is_dir():
+                continue
+            try:
+                gid = canonical_id("itch:" + path.name)
+                with self._publication(gid):
+                    self._cleanup(gid)
+            except (ValueError, FileNotFoundError):
+                continue
         self.downloads.reconcile(row[0] for row in self.db.execute("SELECT id FROM installed_games"))
         web_runtime.collect_uploads(self.meta)
         web_runtime.collect(self.runtimes / "web")
@@ -467,6 +492,9 @@ class Store:
         if isinstance(rating, str):  # A SQLite row, rather than an already decoded summary.
             rating = json.loads(rating)
         game.update(content_rating=rating, content_notes=oars.notes(rating))
+        release = game.pop("itch_release", None)
+        if game.get("source") == "itch" and release:
+            game["itch_release"] = json.loads(release) if isinstance(release, str) else release
         return game
 
     def game(self, gid):
@@ -490,6 +518,11 @@ class Store:
         game = self._game_fields(row)
         game.pop("repo_id", None)
         game.pop("owner_id", None)
+        if game["source"] == "itch":
+            release = game.pop("itch_release")
+            project = self.itch.project(game["id"])["project"]
+            game.update(project=project, creator=project.split("/")[0], edition=release["edition"],
+                        target=release["arch"], hardware=release["hardware"])
         game.update(
             name=game["title"],
             cover_file=game["cover"],
@@ -914,7 +947,7 @@ class Store:
                 self.db.execute("DELETE FROM game_settings WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM development_projects WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM game_channels WHERE game=?", (gid,))
-            if source == "github":
+            if source in ("github", "itch"):
                 self._cleanup(gid)
             else:
                 if path.is_dir():

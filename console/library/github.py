@@ -355,7 +355,7 @@ class GitHub:
             return 0, [tile(repo, ref, slug, entry) for slug, entry in games.items()
                        if exact is None or slug == exact]
 
-        if not self.directory.state.generation:
+        if not self.directory.state.generation and not self.directory.pending:
             try:
                 self.directory.refresh()
             except (OSError, ValueError, sqlite3.Error):

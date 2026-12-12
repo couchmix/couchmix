@@ -139,7 +139,8 @@ class Source:
                 pass
         # A suggested donation is never a minimum price.
         price = data.get("price")
-        if isinstance(price, str) and re.fullmatch(r"\$[0-9]{1,8}\.[0-9]{2}", price):
+        if isinstance(price, str) and re.fullmatch(
+                r"(?:[$€£¥]|[A-Z]{3} )[0-9]{1,8}(?:[.,][0-9]{2})?", price):
             result["price"] = price
         return result
 
