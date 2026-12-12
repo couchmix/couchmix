@@ -9,7 +9,7 @@ socket, couchmix-input.sock); the supervisor for games and the library
 couchmix-system for Settings and the power menu (couchmix-system.sock);
 the Pi's power button; a real keyboard for development. Every socket
 reconnects on its own, so the services can start and restart in any
-order. Home's place and the room background are kept in
+order. Home's place and the appearance setting are kept in
 --state (~/couchmix/launcher-state.json). --boot-mark, in the runtime
 directory, says Who's playing has come up this boot.
 
@@ -67,7 +67,7 @@ def parse_args(argv=None):
     p.add_argument("--bt-socket", default=os.path.join(rt, "couchmix-bt.sock"))
     p.add_argument("--system-socket", default=os.path.join(rt, "couchmix-system.sock"))
     p.add_argument("--state", default=os.path.expanduser("~/couchmix/launcher-state.json"),
-                   help="where home's place and the room background are kept across restarts")
+                   help="where home's place and the appearance setting are kept across restarts")
     p.add_argument("--boot-mark", default=os.path.join(rt, "couchmix-whos-playing"),
                    help="made once Who's playing has come up; the runtime directory empties at boot")
     p.add_argument("--results", default=os.path.expanduser("~/couchmix/results"))

@@ -132,6 +132,26 @@ class Profiles(Driver, unittest.TestCase):
         self.draw()
 
     # ── the menu, Add, Edit, Delete ──
+    def test_visible_wordmark_is_centered_with_navigation(self):
+        self.ready(ONE)
+        for height in (720, 1080, 2160):
+            self.view.resize(height * 16 // 9, height)
+            for mode in ("light", "dark"):
+                with self.subTest(height=height, mode=mode):
+                    self.look(mode)
+                    frame = self.draw()
+                    left, top, right, bottom = map(round, self.box(self.item("wordmark")))
+                    _, tab_top, _, tab_bottom = self.box(self.item("homeTab"))
+                    paper = frame.pixelColor(0, 0).lightness()
+                    # Measure the artwork, excluding the asymmetric transparent padding.
+                    gap = left + (right - left) // 4
+                    for start, end in ((left, gap), (gap, right)):
+                        rows = [y for y in range(top, bottom) if any(
+                            abs(frame.pixelColor(x, y).lightness() - paper) > 100 for x in range(start, end))]
+                        self.assertTrue(rows)
+                        self.assertAlmostEqual((rows[0] + rows[-1] + 1) / 2,
+                                               (tab_top + tab_bottom) / 2, delta=1)
+
     def test_avatar_has_equal_visible_gaps_to_clock_and_gear(self):
         self.ready([{"id": "default", "name": "Sam", "avatar": 22}])
         self.look("dark")
@@ -159,9 +179,8 @@ class Profiles(Driver, unittest.TestCase):
         self.tap("up")
         self.tap("right")
         baselines = []
-        for name in ("library", "avatar", "gear"):
-            if name != "library":
-                self.tap("right", 2 if name == "avatar" else 1)
+        for name in ("avatar", "gear"):
+            self.tap("right", 2 if name == "avatar" else 1)
             with self.subTest(name=name):
                 pill = self.item(name)
                 self.assertTrue(self.pump(lambda: pill.property("expansion") == 1))
@@ -201,56 +220,44 @@ class Profiles(Driver, unittest.TestCase):
                 self.assertAlmostEqual(right - max(xs) - 1, 20, delta=3)
         self.assertLessEqual(max(baselines) - min(baselines), 0.01)
 
-    def test_header_divider_tracks_the_title_during_a_pane_change(self):
+    def test_header_distinguishes_the_current_page_from_controller_focus(self):
         self.ready(ONE)
+        self.look("light")
+        home, library = self.item("homeTab"), self.item("library")
         self.tap("up")
-        self.tap("right", 3)
-        self.draw()
-        heading = self.item("pageHeading")
-        divider = self.item("headerDivider")
-        home = self.item("homeTab")
-        initial_width = heading.property("inkWidth")
+        self.tap("right")
+        self.assertTrue(home.property("current"))
+        self.assertFalse(home.property("on"))
+        self.assertTrue(library.property("on"))
+        self.assertFalse(library.property("current"))
+        self.assertNotEqual(home.property("color"), library.property("color"))
         self.tap("a")
-        self.assertEqual(heading.property("text"), "Profile")
-        target = heading.property("naturalInkWidth")
-        self.assertTrue(self.pump(lambda: min(target, initial_width) < heading.property("inkWidth") < max(target, initial_width)))
+        self.assertTrue(library.property("current"))
+        self.assertFalse(library.property("on"))
+        self.assertFalse(home.property("current"))
+        self.assertEqual(library.property("color").name(), "#0a0a0c")
 
-        def check_gaps():
-            left, _, right, _ = self.box(divider)
-            title_end = self.item("topBar").x() + heading.property("inkWidth")
-            grid_start = self.box(home)[0]
-            self.assertAlmostEqual(left - title_end, 48, delta=0.1)
-            self.assertAlmostEqual(grid_start - right, 48, delta=0.1)
-
-        check_gaps()
-        self.assertTrue(self.pump(lambda: heading.property("inkWidth") == target))
-        check_gaps()
-
-    def test_glass_follows_selected_pane_through_a_quick_reversal(self):
+    def test_header_and_page_stay_aligned_through_a_quick_reversal(self):
         self.ready()
-        glass = self.item("mainPaneGlass")
         self.tap("up")
         self.tap("right")
         self.tap("a")
-        self.assertTrue(self.pump(lambda: glass.height() > 0 and not glass.property("resizing")))
-        grid_height = glass.height()
-        resting_bounds = self.box(glass)
+        self.draw()
+        grid = self.item("allView")
+        resting = self.box(grid)
+        logo = self.box(self.item("wordmark"))
         self.tap("up")
         self.tap("right", 2)
-        self.assertEqual(glass.height(), grid_height)
-
         self.tap("a")
-        self.assertLess(glass.property("targetHeight"), grid_height)
-        self.assertTrue(self.pump(lambda: glass.property("resizing") and glass.height() < grid_height))
-        left, top, right, bottom = self.box(glass)
-        self.assertGreater(left, resting_bounds[0])
-        self.assertGreater(top, resting_bounds[1])
-        self.assertLess(right, resting_bounds[2])
-        self.assertLess(bottom, resting_bounds[3])
+        self.assertTrue(self.item("profileMenu").isVisible())
         self.tap("b")
         self.tap("left", 2)
         self.tap("a")
-        self.assertTrue(self.pump(lambda: not glass.property("resizing") and self.box(glass) == resting_bounds))
+        self.draw()
+        self.assertTrue(grid.isVisible())
+        self.assertEqual(self.box(grid), resting)
+        self.assertEqual(self.box(self.item("wordmark")), logo)
+        self.assertFalse(self.item("profileMenu").isVisible())
 
     def test_profile_form_and_avatar_grid_use_the_same_gutter(self):
         la = self.ready(ONE)
@@ -283,7 +290,6 @@ class Profiles(Driver, unittest.TestCase):
                 self.assertAlmostEqual(min(ys) - top, gap, delta=3)
                 self.assertLess(bottom, self.view.height())
             self.tap("b")  # return from the chooser to the form
-        self.assertNotIn("paneResize", self.backend.anims)
 
     def test_menu_add_edit_and_delete(self):
         la = self.ready()
@@ -292,7 +298,7 @@ class Profiles(Driver, unittest.TestCase):
         self.assertFalse(self.item("profileMenu").isVisible())
         self.tap("a")
         self.assertTrue(self.pump(lambda: self.item("profileMenu").isVisible() and not self.view.rootObject().property("shelfHome")))
-        self.assertTrue(self.item("roomFallback").isVisible())
+        self.assertTrue(self.item("pageBackground").isVisible())
         self.assertEqual([r["label"] for r in self.backend.views["pmenu"]["rows"]],
                          ["Player 1", "Add profile"])
 

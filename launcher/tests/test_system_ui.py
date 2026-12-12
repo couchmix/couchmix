@@ -127,7 +127,7 @@ class Screens(Driver, unittest.TestCase):
         return la
 
     def test_settings_and_pairing_in_both_modes(self):
-        """Render Settings and an active pairing session in both room palettes."""
+        """Render Settings and an active pairing session in both palettes."""
         la = self.ready()
         self.open_settings()
         v = la.settings_view()
@@ -222,12 +222,12 @@ class Screens(Driver, unittest.TestCase):
     def test_the_picker_with_a_long_list_of_modes(self):
         """A TV with 39 modes: the picker shows seven at a time, scrolled
         to the focus, and how far it has gone at the title's right;
-        Room background stays in reach under the one TV mode row."""
+        Appearance stays in reach under the one TV mode row."""
         la = self.ready(tv="samsung-4k30")
         self.assertGreater(len(la.output()["modes"]), 30)
         self.open_settings()
         self.assertEqual([g["label"] for g in la.settings_view()["groups"]],
-                         ["TV mode", "Screen off after", "Room background"])
+                         ["TV mode", "Screen off after", "Appearance"])
         self.on_screen("setPane")
         self.tap("a")
         self.tap("a")  # the picker
@@ -522,7 +522,8 @@ class Screens(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: self.backend.views.get("toastQuiet")))
         self.pump(timeout=0.4)
         long_toast = self.box(self.item("toastText").parentItem())
-        self.assertGreater(long_toast[0], self.box(self.item("library"))[2])
+        self.assertFalse(self.item("pageTabs").isVisible())
+        self.assertGreater(long_toast[0], self.box(self.item("wordmark"))[2])
         self.assertLess(long_toast[2], self.box(self.item("clock"))[0])
         self.both("toast-quiet-long", toasts=True)
         # Two lines at most, so it never reaches a screen's title at 160
@@ -551,8 +552,9 @@ class Screens(Driver, unittest.TestCase):
         self.assertEqual(self.item("launchTitle").property("text"), "Starting Breakout...")
         self.assertTrue(self.item("launchCover").isVisible())
         def check_launch(mode):
-            room = self.item("roomFallback")
-            self.assertTrue(room.isVisible())
+            background = self.item("pageBackground")
+            self.assertTrue(background.isVisible())
+            self.assertEqual(background.property("color").name().upper(), la.theme_view()["ground"])
         self.both("starting", check_launch)
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_, timeout=6))
         self.fake_quit()
@@ -572,30 +574,31 @@ class Screens(Driver, unittest.TestCase):
         self.assertFalse(self.fake.running)
         self.shot("cancelled-home")
 
-    def test_room_background_follows_clock_and_picker(self):
+    def test_appearance_follows_clock_and_picker(self):
         la = self.ready()
         self.open_settings()
-        room = self.item("roomFallback")
-        for hour, scene in [(0, "late-night"), (5, "dawn"), (9, "midday"), (16, "golden-hour"),
-                            (19, "dusk"), (21, "late-night")]:
+        background = self.item("pageBackground")
+        for hour, light in [(0, False), (5, True), (18, True), (19, False)]:
             self.backend.setLocalHour(hour)
-            self.assertEqual(self.backend.views["theme"]["light"], scene not in ("dusk", "late-night"))
-            self.assertTrue(room.property("source").toString().endswith(f"/menu/{scene}.jpg"))
+            self.assertEqual(self.backend.views["theme"]["light"], light)
+            self.assertEqual(background.property("color").name(), "#f4f5f7" if light else "#101527")
+            self.assertIn("emerald" if light else "lilac", self.item("wordmark").property("source").toString())
         self.tap("a")
         self.tap("down", 2)
         self.tap("a")
-        self.assertEqual(la.picker_view()["title"], "Room background")
+        picker = la.picker_view()
+        self.assertEqual(picker["title"], "Appearance")
+        self.assertEqual([r["label"] for r in picker["rows"]], ["Automatic", "Soft white", "Midnight"])
         self.tap("down")
         self.tap("a")
         self.backend.setLocalHour(23)
         self.assertTrue(self.backend.views["theme"]["light"])
-        self.assertTrue(room.property("source").toString().endswith("/menu/dawn.jpg"))
         self.tap("b", 3)
         self.assertEqual(la.screen, "home")
         for action in ("right", "down"):
             self.tap(action)
-            self.assertTrue(room.isVisible())
-            self.assertTrue(room.property("source").toString().endswith("/menu/dawn.jpg"))
+            self.assertTrue(background.isVisible())
+            self.assertEqual(background.property("color").name(), "#f4f5f7")
 
     def test_screen_off_after(self):
         la = self.ready()

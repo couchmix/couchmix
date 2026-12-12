@@ -16,17 +16,18 @@ Item {
     readonly property string zone: backend.header.zone || ""
     readonly property var battery: backend.header.battery || null
     readonly property real u: root.u
-    readonly property real dividerGap: 48 * u
-
-    readonly property real navRight: x + (searchButton.visible ? searchButton.x + searchButton.width
-                                                            : libraryButton.x + libraryButton.width)
+    property bool toastVisible: false
+    readonly property real logoRight: x + brand.x + brand.width
     readonly property real clockLeft: x + rightGroup.x
     readonly property bool motion: visible && root.live
-    property real rightExpansion: focused === "avatar" || focused === "gear" ? 1 : 0
+    // Profile and Settings share the space for one expanded label.
+    readonly property string expanded: focused || (heading === "Profile" ? "avatar"
+                                                : heading === "Settings" ? "gear" : "")
+    property real rightExpansion: expanded === "avatar" || expanded === "gear" ? 1 : 0
     property real gearShare: 0
-    onFocusedChanged: {
-        if (focused === "avatar" || focused === "gear")
-            gearShare = focused === "gear" ? 1 : 0
+    onExpandedChanged: {
+        if (expanded === "avatar" || expanded === "gear")
+            gearShare = expanded === "gear" ? 1 : 0
     }
     Behavior on gearShare { NavSlide {} }
     Behavior on rightExpansion { NavSlide {} }
@@ -38,7 +39,7 @@ Item {
     onZoneChanged: clock.tick()
 
     x: root.pageMargin
-    y: (buttons && step === "" ? 34 : 56) * u
+    y: 48 * u
     width: parent.width - 2 * root.pageMargin
     height: 64 * u
 
@@ -55,78 +56,61 @@ Item {
         font.pixelSize: 28 * bar.u
     }
 
-    Text {
-        id: pageHeading
-        objectName: "pageHeading"
-        visible: text !== "" && bar.step === ""
-        text: bar.heading
-        textFormat: Text.PlainText
-        Accessible.role: Accessible.Heading
-        x: -headingMetrics.tightBoundingRect.x
+    Image {
+        id: brand
+        objectName: "wordmark"
         anchors.verticalCenter: parent.verticalCenter
-        color: Theme.text
-        font.family: Theme.sans
-        font.weight: Theme.medium
-        font.pixelSize: 38 * bar.u
-        TextMetrics { id: headingMetrics; font: pageHeading.font; text: pageHeading.text }
-        readonly property real naturalInkWidth: headingMetrics.tightBoundingRect.width
-        property real inkWidth: naturalInkWidth
-        Behavior on inkWidth {
-            enabled: pageHeading.visible && pageHeading.inkWidth > 0
-            NavSlide {}
-        }
-        // Keep the left ink edge fixed as the title and its neighbors resize together.
-        transform: Scale {
-            origin.x: headingMetrics.tightBoundingRect.x
-            xScale: pageHeading.naturalInkWidth > 0 ? pageHeading.inkWidth / pageHeading.naturalInkWidth : 1
+        anchors.alignWhenCentered: false
+        // Both site logos have visible artwork centered at y=28.25 in a 60-unit viewBox.
+        anchors.verticalCenterOffset: height * 1.75 / 60
+        width: 304 * bar.u
+        height: width * 60 / 292
+        source: Theme.light ? "../assets/brand/couchmix-emerald.png" : "../assets/brand/couchmix-lilac.png"
+        Accessible.name: "Couchmix"
+    }
+
+    // The current page stays marked when focus moves to a different tab.
+    component Tab: Rectangle {
+        id: tab
+        required property string title
+        required property string key
+        readonly property bool current: bar.heading === title
+        readonly property bool on: bar.focused === key
+        Accessible.role: Accessible.Button
+        Accessible.name: title
+        Accessible.selected: current
+        width: label.implicitWidth + 52 * bar.u
+        height: 64 * bar.u
+        radius: height / 2
+        color: on ? Theme.accent : current ? Theme.text : "transparent"
+        Text {
+            id: label
+            anchors.centerIn: parent
+            text: tab.title
+            textFormat: Text.PlainText
+            font.family: Theme.sans
+            font.weight: Theme.semibold
+            font.pixelSize: 32 * bar.u
+            font.letterSpacing: -0.7 * bar.u
+            color: tab.on ? Theme.accentInk : tab.current ? Theme.ground : Theme.text
         }
     }
 
-    Rectangle {
-        id: divider
-        objectName: "headerDivider"
-        visible: pageHeading.visible
-        x: pageHeading.inkWidth + bar.dividerGap
+    Row {
+        objectName: "pageTabs"
+        visible: bar.buttons && !bar.step && bar.heading !== "" && !bar.toastVisible
         anchors.verticalCenter: parent.verticalCenter
-        width: 2 * bar.u
-        height: 39 * bar.u
-        radius: width / 2
-        color: Qt.alpha(Theme.text, 0.36)
-    }
-
-    HeaderButton {
-        id: homeButton
-        objectName: "homeTab"
-        visible: bar.buttons && !bar.step
-        x: divider.visible ? divider.x + divider.width + bar.dividerGap : 0
-        title: "Home"
-        path: Theme.icons.home
-        on: bar.focused === "home"
-        expansion: on ? 1 : 0
-    }
-    HeaderButton {
-        id: searchButton
-        objectName: "searchTab"
-        visible: homeButton.visible && !backend.header.restricted
-        x: libraryButton.x + libraryButton.width + 22 * bar.u
-        title: "Search"
-        path: Theme.icons.search
-        on: bar.focused === "search"
-        expansion: on ? 1 : 0
-    }
-    HeaderButton {
-        id: libraryButton
-        objectName: "library"
-        visible: homeButton.visible
-        // Measure to the visible grid when collapsed and the pill edge when expanded.
-        x: homeButton.x + homeButton.width + 22 * bar.u
-           - (56 * bar.u - iconInk) / 2 * (1 - expansion)
-        on: bar.focused === "library"
-        title: "Library"
-        path: Theme.icons.all
-        Accessible.name: "Game library"
-        expansion: on ? 1 : 0
-        Behavior on expansion { NavSlide {} }
+        // On handhelds leave space for the battery, parental lock and clock.
+        x: Math.min((bar.width - width) / 2, rightGroup.x - width - 28 * bar.u)
+        spacing: 8 * bar.u
+        Tab { objectName: "homeTab"; title: "Home"; key: "home" }
+        Tab { objectName: "library"; title: "Library"; key: "library" }
+        Tab {
+            objectName: "searchTab"
+            visible: !backend.header.restricted
+            title: "Search"
+            key: "search"
+        }
     }
 
     Row {
@@ -285,6 +269,7 @@ Item {
         required property string title
         required property bool on
         required property real expansion
+        readonly property color ink: on ? Theme.accentInk : Theme.ground
         property string path: ""
         property bool avatar: false
         visible: bar.buttons
@@ -293,10 +278,9 @@ Item {
         anchors.verticalCenter: parent.verticalCenter
         height: 64 * bar.u
         readonly property real inset: 20 * bar.u
-        readonly property real iconInk: (avatar ? 44 : path === Theme.icons.all ? 27.7 : 34) * bar.u
+        readonly property real iconInk: (avatar ? 44 : 34) * bar.u
         // Center circular icons in the pill's rounded end.
-        readonly property real leadingInset: (avatar || path === Theme.icons.gear)
-                                             ? (height - iconInk) / 2 : inset
+        readonly property real leadingInset: (height - iconInk) / 2
         readonly property real extraWidth: leadingInset + inset + iconInk + 12 * bar.u
                                            + metrics.tightBoundingRect.width - 56 * bar.u
         width: 56 * bar.u + expansion * extraWidth
@@ -306,7 +290,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             radius: height / 2
-            color: Theme.focusTint
+            color: btn.on ? Theme.accent : Theme.text
             opacity: btn.expansion
         }
 
@@ -324,7 +308,7 @@ Item {
                 scale: 0.5
                 path: btn.path
                 stroke: 1.6
-                color: btn.expansion > 0.5 ? Theme.focusText : Theme.text
+                color: btn.expansion > 0.5 ? btn.ink : Theme.text
             }
             Loader {
                 anchors.fill: parent
@@ -369,7 +353,7 @@ Item {
                 y: Math.round((parent.height + capital.tightBoundingRect.height) / 2 - baselineOffset)
                 text: btn.title
                 textFormat: Text.PlainText
-                color: Theme.focusText
+                color: btn.ink
                 font.family: Theme.sans
                 font.weight: Theme.semibold
                 font.pixelSize: 30 * bar.u

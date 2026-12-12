@@ -82,7 +82,7 @@ Fader {
         width: keys.coreWidth
         height: 96 * pw.u
         radius: 18 * pw.u
-        color: selected ? Theme.focusTint : Theme.raised
+        color: selected ? Theme.accent : Theme.raised
         border.width: selected ? 0 : Math.max(1, Math.round(pw.u))
         border.color: Theme.keyBorder
 
@@ -105,7 +105,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: pw.info.text || ""
-                color: field.selected ? Theme.focusText : Theme.text
+                color: field.selected ? Theme.accentInk : Theme.text
                 font.family: Theme.sans
                 font.weight: Theme.medium
                 font.pixelSize: 36 * pw.u
@@ -116,7 +116,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3 * pw.u
                 height: 48 * pw.u
-                color: field.selected ? Theme.focusText : Theme.text
+                color: field.selected ? Theme.accentInk : Theme.text
             }
         }
     }
@@ -133,7 +133,7 @@ Fader {
         width: keys.railWidth
         height: field.height
         radius: 18 * pw.u
-        color: selected ? Theme.focusTint : revealed ? Theme.text : Theme.keyAction
+        color: selected ? Theme.accent : revealed ? Theme.text : Theme.keyAction
         border.width: selected || revealed ? 0 : Math.max(1, Math.round(pw.u))
         border.color: Theme.keyBorder
 
@@ -145,7 +145,7 @@ Fader {
                 width: 30 * pw.u
                 height: width
                 path: showBtn.revealed ? Theme.icons.eyeOff : Theme.icons.eye
-                color: showBtn.selected ? Theme.focusText : showBtn.revealed ? Theme.ground : Theme.text
+                color: showBtn.selected ? Theme.accentInk : showBtn.revealed ? Theme.ground : Theme.text
                 stroke: 2.2
             }
             Text {
@@ -153,7 +153,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: pw.info.show || "Show"
-                color: showBtn.selected ? Theme.focusText : showBtn.revealed ? Theme.ground : Theme.text
+                color: showBtn.selected ? Theme.accentInk : showBtn.revealed ? Theme.ground : Theme.text
                 font.family: Theme.sans
                 font.weight: Theme.semibold
                 font.pixelSize: 28 * pw.u

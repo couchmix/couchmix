@@ -15,38 +15,27 @@ from couchmix_launcher import covers, theme  # noqa: E402
 
 
 class Theme(unittest.TestCase):
-    def test_focus_colors_for_each_room(self):
-        for scene, fill in (("dawn", "#FFD2A8"), ("midday", "#9FDEFF"), ("golden-hour", "#FFD2A8"),
-                            ("dusk", "#603121"), ("late-night", "#38F2DE")):
-            t = theme.room_theme(scene)
-            self.assertEqual(t["focusTint"], fill)
-            for ink in ("focusText", "focusDetail", "focusWarning"):
-                self.assertGreaterEqual(theme.contrast(t[ink], fill), 4.5, (scene, ink))
+    def test_appearance_and_focus(self):
+        for mode, ground, accent in (("light", "#F4F5F7", "#1D5BFF"), ("dark", "#101527", "#BDFA60")):
+            palette = theme.THEMES[mode]
+            self.assertEqual((palette["ground"], palette["accent"]), (ground, accent))
+            self.assertGreaterEqual(theme.contrast(palette["accentInk"], accent), 4.5)
+            for surface in ("ground", "raised", "raised2"):
+                self.assertGreaterEqual(theme.contrast(accent, palette[surface]), 3.2, (mode, surface))
 
-    def test_menus_dim_the_scene_in_both_palettes(self):
-        for mode in ("light", "dark"):
-            scrim = theme.THEMES[mode]["scrim"]
-            self.assertEqual(scrim[3:], theme.GRAPHITE["dark"][1:])
-            self.assertLess(int(scrim[1:3], 16), 128)
+    def test_menus_dim_the_page(self):
+        for palette in theme.THEMES.values():
+            scrim = palette["scrim"]
+            self.assertLess(theme.lum(scrim[3:]), theme.lum(palette["ground"]))
+            self.assertLess(int(scrim[1:3], 16), 255)
             self.assertGreater(int(scrim[1:3], 16), 0)
 
-    def test_the_ring_and_text_clear_their_contrast(self):
-        for mode in ("light", "dark"):
-            t = theme.THEMES[mode]
-            self.assertGreaterEqual(theme.contrast(t["ring"], t["ground"]), 3.2, mode)
-            for k in ("text", "muted", "sky", "coral"):
-                self.assertGreaterEqual(theme.contrast(t[k], t["ground"]), 4.5, f"{mode} {k}")
-            self.assertGreaterEqual(theme.contrast(t["muted"], t["raised"]), 4.5, mode)
-
-    def test_text_on_the_panels_clears_it_too(self):
-        for mode in ("light", "dark"):
-            t = theme.THEMES[mode]
-            for bg in ("ground", "raised", "raised2", "focusTint"):
-                for k in ("focusDetail", "coralOnPanel"):
-                    self.assertGreaterEqual(theme.contrast(t[k], t[bg]), 4.5, f"{mode} {k} on {bg}")
-        light, dark = theme.THEMES["light"], theme.THEMES["dark"]
-        self.assertEqual((light["focusDetail"], light["coralOnPanel"]), ("#5A5A54", "#7D5002"))
-        self.assertEqual((dark["focusDetail"], dark["coralOnPanel"]), (dark["muted"], dark["coral"]))
+    def test_text_on_the_page_and_panels_clears_contrast(self):
+        for mode, palette in theme.THEMES.items():
+            for surface in ("ground", "raised", "raised2"):
+                for ink in ("text", "muted", "sky", "coral"):
+                    self.assertGreaterEqual(theme.contrast(palette[ink], palette[surface]), 4.5,
+                                            (mode, ink, surface))
 
 
 class Covers(unittest.TestCase):

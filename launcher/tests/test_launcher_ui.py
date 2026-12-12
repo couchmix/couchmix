@@ -96,15 +96,17 @@ class Headless(Driver, unittest.TestCase):
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.games and la.look() == "content"))
         tile = next(item for item in self.continue_playing_tiles() if item.property("name") == "Base Profile")
+        # Keep the focus outline in both frames. It runs through the corner samples.
+        cover = next(child for child in tile.childItems() if child.objectName() == "tileCover")
         self.view.rootObject().setProperty("focusPulseAmount", 0.0)
         for width, height in ((1920, 1080), (1280, 720)):
             with self.subTest(width=width):
                 self.view.resize(width, height)
-                tile.setOpacity(1)
+                cover.setOpacity(1)
                 self.pump(timeout=0.4)
                 shown = self.draw()
                 left, top, right, bottom = map(round, self.box(tile))
-                tile.setOpacity(0)
+                cover.setOpacity(0)
                 background = self.draw()
                 # Include the outermost row and column; a fractional canvas
                 # side used to leave a one-pixel square around the curve.
@@ -223,79 +225,55 @@ class Headless(Driver, unittest.TestCase):
         self.assertEqual(self.logged("hidden_frame"), [])
 
     def test_home_and_focus_do_not_repaint_cached_canvases(self):
-        """RoomGlass and unchanged Cover canvases stay cached across focus
-        moves and Home/Resume cycles, while unused glass stays lazy and theme
-        changes still repaint."""
+        """Focus changes, Home/Resume and theme switches reuse unchanged covers."""
         self.start_fake(play_seconds=30)
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"))
-        self.look("dark")  # Switching to light below must change the scene even at midday.
+        self.look("dark")
         self.draw()
 
-        dialog_box = self.item("dialogBox")
-        self.assertFalse(dialog_box.property("activated"))
-        self.assertEqual(dialog_box.property("texture").toString(), "")
-
-        paints = {"glass": 0, "cover": 0}
-        connected = {"glass": set(), "cover": set()}
+        paints = []
 
         def watch(item):
-            if item is None:
-                return
-            # Identify the two canvases by their own QML properties. Wrapping
-            # dynamic metaObjects for every delegate can leave stale PySide
-            # wrappers in later windows when Qt reuses the same addresses.
-            if hasattr(item, "painted"):
-                if item.property("edgeFade") is not None:  # RoomGlass and MainPaneGlass
-                    kind = "glass"
-                elif item.property("specKey") is not None:  # Cover
-                    kind = "cover"
-                else:
-                    kind = None
-                if kind and item not in connected[kind]:
-                    connected[kind].add(item)
-                    item.painted.connect(lambda: paints.__setitem__(kind, paints[kind] + 1))
-            for child in item.childItems():
-                watch(child)
+            if hasattr(item, "painted") and item.property("specKey") is not None:
+                item.painted.connect(lambda: paints.append(item))
+                return 1
+            return sum(watch(child) for child in item.childItems())
 
-        watch(self.view.rootObject())
-        self.assertTrue(connected["glass"])
-        self.assertTrue(connected["cover"])
-
-        # Moving focus on Home scales tiles without repainting covers or glass.
-        paints.update(glass=0, cover=0)
+        self.assertGreater(watch(self.view.rootObject()), 0)
+        # Moving focus on Home scales tiles without repainting covers.
         self.tap("right")
         self.draw()
         self.tap("left")
         self.draw()
-        self.assertEqual(paints, {"glass": 0, "cover": 0})
+        self.assertFalse(paints)
 
         # First Home after launching the already-first game only adds the
-        # Suspended badge: neither glass nor unchanged covers repaint.
+        # Suspended badge: unchanged covers do not repaint.
         self.tap("a")
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
-        paints.update(glass=0, cover=0)
+        paints.clear()
         self.fake_call({"cmd": "home"})
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.logged("painted")
                                   and self.logged("painted")[-1]["state"] == "paused"))
         self.draw()
-        self.assertEqual(paints, {"glass": 0, "cover": 0})
+        self.assertFalse(paints)
 
-        # Second Home after Resume also repaints neither glass nor covers.
+        # Second Home after Resume also reuses the covers.
         self.tap("a")
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
-        paints.update(glass=0, cover=0)
+        paints.clear()
         self.fake_call({"cmd": "home"})
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.backend.look_ == "content"))
         self.draw()
-        self.assertEqual(paints, {"glass": 0, "cover": 0})
+        self.assertFalse(paints)
 
-        # Switching room scenes still repaints active glass panels.
-        paints.update(glass=0, cover=0)
+        # Switching appearance updates the page without repainting the covers.
+        paints.clear()
         self.look("light")
         self.draw()
-        self.assertGreater(paints["glass"], 0)
-        self.assertFalse(dialog_box.property("activated"))
+        self.assertEqual(self.item("pageBackground").property("color").name(), "#f4f5f7")
+        self.assertFalse(paints)
 
         self.fake_call({"cmd": "quit"})
         self.assertTrue(self.pump(lambda: la.state == "idle" and la.look() == "content", timeout=8))
@@ -379,7 +357,6 @@ class Headless(Driver, unittest.TestCase):
         first frame, so "cleared" goes the moment the game runs, and the
         supervisor raises it then. Swaps are timed from the launch until
         the freeze."""
-        from couchmix_launcher.backend import FREEZE_FALLBACK_MS
         self.start_fake(play_seconds=30)
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"))
@@ -388,7 +365,11 @@ class Headless(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.state == "launching" and la.raise_held))
         self.assertTrue(self.backend.watching or self.backend.frozen_)
         self.assertTrue(self.pump(lambda: self.backend.frozen_))
-        self.assertEqual(self.backend.freeze_timer.interval(), FREEZE_FALLBACK_MS)
+        # The hold acknowledgement can arrive either side of the clear frame,
+        # so the stopped timer can retain either interval.
+        self.assertFalse(self.backend.freeze_timer.isActive())
+        self.assertTrue(self.backend.clear_drawn)
+        self.assertFalse(self.backend.clear_fallback)
         self.assertFalse(self.backend.watching)
         self.assertTrue(self.pump(lambda: self.logged("cleared_sent")))
         running = next(r for r in self.logged("state") if r["state"] == "running")
@@ -560,10 +541,9 @@ class Headless(Driver, unittest.TestCase):
         self.assertEqual(la.bar, "avatar")
         self.draw()
         clock, library, avatar, gear = [self.item(name) for name in ("clock", "library", "avatar", "gear")]
-        heading, divider, first = (self.box(self.item(name)) for name in ("pageHeading", "headerDivider", "library"))
-        self.assertLess(heading[2], divider[0])
-        self.assertLess(divider[2], first[0])
-        self.assertAlmostEqual(heading[1] + heading[3], first[1] + first[3], delta=2)
+        logo, tabs = (self.box(self.item(name)) for name in ("wordmark", "pageTabs"))
+        self.assertLess(logo[2], tabs[0])
+        self.assertLess(tabs[2], self.box(clock)[0])
         clock_left = self.box(clock)[0]
         gap = 28 * self.view.rootObject().property("u")
         for direction in ("right", "left", "right"):
@@ -599,9 +579,9 @@ class Headless(Driver, unittest.TestCase):
         self.assertEqual((round(first().width()), first().property("ring")), (246, False))
         self.tap("right", 4)
         self.assertEqual(la.bar, "gear")
-        self.assertEqual(self.item("pageHeading").property("text"), "Home")
+        self.assertEqual(self.item("topBar").property("heading"), "Home")
         self.tap("a")
-        self.assertEqual(self.item("pageHeading").property("text"), "Settings")
+        self.assertEqual(self.item("topBar").property("heading"), "Settings")
         self.tap("b", 2)
         self.draw()
         self.assertEqual((round(first().width()), first().property("ring")), (258, True))
@@ -1064,6 +1044,7 @@ class Headless(Driver, unittest.TestCase):
         the one the backend posts itself once the clear frame is late: it
         has to draw the clear frame and freeze on it all the same."""
         from PySide6.QtCore import QEvent, QObject
+        from couchmix_launcher.backend import FREEZE_FALLBACK_MS
         self.start_fake(play_seconds=30)
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"))
@@ -1082,6 +1063,7 @@ class Headless(Driver, unittest.TestCase):
         swaps = self.backend.frames.count
         self.tap("a")  # Resume
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_, timeout=2))
+        self.assertEqual(self.backend.freeze_timer.interval(), FREEZE_FALLBACK_MS)
         self.assertEqual(self.logged("freeze_without_clear_frame"), [])
         self.assertGreater(self.backend.frames.count, swaps, "a clear frame was drawn")
         self.assertTrue(self.backend.clear_drawn)
@@ -1224,7 +1206,7 @@ class Headless(Driver, unittest.TestCase):
 
 @unittest.skipIf(qt is None, "needs PySide6")
 class Design(Driver, unittest.TestCase):
-    """Render Home, a suspended game, and Options in Midday and Late night."""
+    """Render Home, a suspended game, and Options in Soft white and Midnight."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="design-")

@@ -194,22 +194,22 @@ class Headless(Driver, unittest.TestCase):
         self.tap("left")
         self.assertTrue(self.pump(lambda: la.sys["sound"]["volume"] == 85 and not la.sys["sound"]["muted"]))
 
-    def test_room_changes_theme_immediately_and_survives_restart(self):
+    def test_appearance_changes_theme_immediately_and_survives_restart(self):
         state = os.path.join(self.tmp, "launcher-state.json")
         la = self.ready(state=state, system=False)
         self.backend.setLocalHour(12)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#f4f4f1")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#f4f5f7")
         self.open_settings()
         self.tap("a")  # Screen off after, with no TV modes available
         self.tap("down")
         self.tap("a")
-        self.tap("down", 4)  # Dusk
+        self.tap("down", 2)  # Midnight
         self.tap("a")
-        self.assertEqual(self.backend.views["theme"]["ground"], "#121316")
+        self.assertEqual(self.backend.views["theme"]["ground"], "#101527")
         self.pump(timeout=0.1)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#121316")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#101527")
         self.shot("settings-appearance-dark")
-        self.assertTrue(self.pump(lambda: (read_place(state) or {}).get("background") == "dusk", timeout=2))
+        self.assertTrue(self.pump(lambda: (read_place(state) or {}).get("background") == "dark", timeout=2))
         self.tap("b")
         self.tap("b")
         self.tap("b")
@@ -217,7 +217,7 @@ class Headless(Driver, unittest.TestCase):
         self.shot("home-dark")
         self.close_launcher()
         la = self.launcher(state=state)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#121316", "dark from the first frame")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#101527", "dark from the first frame")
 
     def test_restart_from_settings_is_a_dry_run_here(self):
         la = self.ready()

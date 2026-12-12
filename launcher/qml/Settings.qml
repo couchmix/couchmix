@@ -1,6 +1,6 @@
 // Settings: the sections at the left, 480 px wide, 84 px rows; the focused one's
 // settings at the right, from 720 px, in groups under a muted label (TV
-// mode, Room background), each group's rows 2 px apart on the ground with its
+// mode, Appearance), each group's rows 2 px apart on the ground with its
 // corners rounded. The focused section has its fill and, while the focus
 // is on the sections, grows; once A takes it in among the settings,
 // the focused row there grows. A tick marks what's chosen. All of it is
@@ -19,18 +19,14 @@ Fader {
     function ink(tone) {
         return tone === "coral" || tone === "bad" ? Theme.coral : Theme.text
     }
-    // The warning color is fitted against both the resting panel and focus tint.
     function panelInk(tone, focused) {
-        if (tone === "coral" || tone === "bad")
-            return focused ? Theme.focusWarning : Theme.coralOnPanel
-        return focused ? Theme.focusText : Theme.text
+        return focused ? Theme.accentInk : ink(tone)
     }
 
-    readonly property alias surfaceItem: panel
 
     SplitPane {
         id: panel
-        sharedGlass: true
+        contentTop: 208 * u
         leading: Column {
             id: sectionsColumn
             objectName: "setSections"
@@ -50,7 +46,7 @@ Fader {
                     height: Math.min(84 * set.u, (panel.availableContentHeight
                         - (set.sections.length - 1) * sectionsColumn.spacing) / Math.max(1, set.sections.length))
                     focused: !root.modalOpen && root.tabFocus === "" && here && !set.pane
-                    fill: focused ? Theme.focusTint : here ? Theme.glassRow : "transparent"
+                    fill: focused ? Theme.accent : here ? Theme.raised : "transparent"
 
                     Text {
                         id: sectionLabel
@@ -136,7 +132,7 @@ Fader {
                         Rectangle {
                             anchors.fill: parent
                             radius: 20 * set.u
-                            color: Theme.glassRow
+                            color: Theme.raised
                         }
                         Column {
                             id: list
@@ -197,7 +193,7 @@ Fader {
         height: r.fact ? r.factH : (kind === "bar" ? 112 : 80) * set.u
         z: focused ? 1 : 0  // keep the enlarged row above its neighbors
         focused: !root.modalOpen && row.focused === true
-        fill: focused ? Theme.focusTint : "transparent"
+        fill: focused ? Theme.accent : "transparent"
 
         Rectangle {
             visible: !r.first

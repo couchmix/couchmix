@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for Settings in console.py
 (its sections, and the settings in each), the power menu, the
-display mode on trial, low storage, and home's place and the room background
+display mode on trial, low storage, and home's place and the appearance setting
 across a restart. couchmix-system's state comes from the real
 service's Display (system/couchmix_system) over a recorded TV, so the
 launcher reads what the service sends. Standard library only:
@@ -111,7 +111,7 @@ class SettingsScreen(SystemBase):
                           ("Storage", "41.2 GB free"), ("Time zone", ""), ("Updates", ""),
                           ("About", ""), ("Power", ""), ("Parental controls", "Off")])
         modes, screen, background = v["groups"]
-        self.assertEqual(background["label"], "Room background")
+        self.assertEqual(background["label"], "Appearance")
         self.assertEqual((modes["label"], screen["label"]), ("TV mode", "Screen off after"))
         self.assertEqual([(r["kind"], r["label"], r["detail"], r["check"]) for r in modes["rows"]],
                          [("picker", "Automatic", "1920 × 1080 at 60 Hz", False)])
@@ -133,16 +133,17 @@ class SettingsScreen(SystemBase):
         self.press("back")
         self.assertEqual((c.screen, c.bar, c.browsing_tabs), ("settings", "gear", True))
 
-    def test_palette_follows_the_room_throughout_the_day(self):
+    def test_automatic_and_pinned_appearance(self):
         c = self.settings()
-        for hour, scene, light in [(4, "late-night", False), (5, "dawn", True), (9, "midday", True),
-                                   (16, "golden-hour", True), (19, "dusk", False), (21, "late-night", False)]:
-            with self.subTest(hour=hour):
-                c.local_hour = hour
-                self.assertEqual((c.theme_view()["scene"], c.theme_view()["light"]), (scene, light))
-        c.set_background("golden-hour")
+        for hour in range(24):
+            c.local_hour = hour
+            self.assertEqual(c.theme_view()["light"], 5 <= hour < 19, hour)
+        c.set_background("light")
         self.assertTrue(c.theme_view()["light"])
         c.set_background("auto")
+        self.assertFalse(c.theme_view()["light"])
+        c.set_background("dark")
+        c.local_hour = 12
         self.assertFalse(c.theme_view()["light"])
 
     def test_controllers(self):
@@ -302,7 +303,7 @@ class SettingsScreen(SystemBase):
         self.system.up = False
         c = self.settings()
         self.assertEqual(c.settings_view()["groups"][0]["note"], NO_SYSTEM)
-        self.assertEqual(self.rows(2), {"Automatic": ""}, "room selection is available offline")
+        self.assertEqual(self.rows(2), {"Automatic": ""}, "appearance selection is available offline")
         self.to("sound")
         self.assertEqual(c.settings_view()["groups"][0]["note"], NO_SYSTEM)
         self.to("power", "Restart")
@@ -351,7 +352,7 @@ class DisplayModes(SystemBase):
         c = self.settings()
         self.press("confirm", "down")
         self.assertEqual(self.focused(), "5 minutes")
-        self.assertEqual([g["label"] for g in c.settings_view()["groups"]], ["TV mode", "Screen off after", "Room background"])
+        self.assertEqual([g["label"] for g in c.settings_view()["groups"]], ["TV mode", "Screen off after", "Appearance"])
 
     def test_choose_then_keep(self):
         c = self.settings()
@@ -844,7 +845,7 @@ class OddMessages(SystemBase):
 
 
 class Place(Base):
-    """launcher-state.json: home's place and the room choice across a restart."""
+    """launcher-state.json: home's place and the appearance choice across a restart."""
 
     def setUp(self):
         super().setUp()
@@ -920,16 +921,26 @@ class Place(Base):
         self.assertEqual(c.row_index(), 3)
         self.assertTrue(self.kinds("place_restored"))
 
-    def test_room_background_override_survives_restart(self):
+    def test_old_rooms_restore_their_palette(self):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        for scene, expected in (("dawn", "light"), ("midday", "light"), ("golden-hour", "light"),
+                                ("dusk", "dark"), ("late-night", "dark"), ("unknown", "auto")):
+            with self.subTest(scene=scene):
+                with open(self.path, "w") as f:
+                    json.dump({"background": scene, "index": 4}, f)
+                self.assertEqual(self.console().background, expected)
+                self.assertEqual(read_place(self.path)["index"], 4)
+
+    def test_appearance_override_survives_restart(self):
         c = self.connect()
         c.open_settings()
         c.setting_do(("background",))
         self.assertEqual(c.picker_chosen(), "auto")
         self.press("down", "confirm")
-        self.assertEqual(c.room_scene(), "dawn")
+        self.assertEqual(c.background, "light")
         self.advance(PLACE_SAVE_S)
         self.c = c = self.console()
-        self.assertEqual(c.background, "dawn")
+        self.assertEqual(c.background, "light")
         self.connect()
         c.open_settings()
         c.setting_do(("background",))
@@ -940,19 +951,19 @@ class Place(Base):
     def test_a_restart_under_a_suspended_game(self):
         """Killed with a game suspended, the launcher comes back to home
         with that game first and focused, over the place it kept, with its
-        saved room; A on it resumes."""
+        saved theme. A on it resumes."""
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path, "w") as f:
             json.dump({"focus": ["all"], "index": 11, "background": "late-night"}, f)
         self.c = c = self.console()
-        self.assertEqual(c.theme_view()["ground"], "#121316", "dark from the first frame")
+        self.assertEqual(c.theme_view()["ground"], "#101527", "dark from the first frame")
         c.on_sup_up()
         c.on_sup({"reply_to": "list", "ok": True, "carts": []})
         c.on_sup({"reply_to": "status", "ok": True, "state": "paused", "game": "g07",
                   "slots": {"0": {"key": "p0"}}})
         c.on_sup({"reply_to": "library", "ok": True, "games": self.many()})
         c.on_input({"event": "pads", "pads": [{"key": "p0", "slot": 0, "name": "Pad"}]})
-        self.assertEqual((c.look(), c.screen, c.room_scene()), ("content", "home", "late-night"))
+        self.assertEqual((c.look(), c.screen, c.background), ("content", "home", "dark"))
         self.assertEqual((c.row_items()[0][0], c.row_index(), c.bar), (("game", "g07"), 0, None))
         self.assertEqual(c.tile(*c.row_items()[0])["badge"], "Suspended")
         self.assertEqual(c.pairing_view(), {}, "its pad is here: no pairing screen")
@@ -1036,7 +1047,7 @@ class Place(Base):
         c = LauncherMenus(Sock(), Sock(), Sock(), self.log, self.timer, clock=Clock())
         c.on_sup({"reply_to": "library", "ok": True, "games": GAMES})
         c.home_view()
-        c.set_background("late-night")
+        c.set_background("dark")
         self.assertFalse(c.place_due)
 
 

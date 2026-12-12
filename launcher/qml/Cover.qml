@@ -7,7 +7,6 @@ Canvas {
     property bool hasArtwork: false
     property real detailOpacity: 1
     readonly property url texture: spec && spec.image && spec.image.startsWith("file:") ? spec.image : ""
-    readonly property color paper: Theme.ground
     property url loadedTexture
     property string specKey: ""
     antialiasing: true
@@ -35,7 +34,6 @@ Canvas {
         specKey = next
         requestPaint()
     }
-    onPaperChanged: requestPaint()
     onShadeTitleChanged: requestPaint()
     onDetailOpacityChanged: requestPaint()
 
@@ -69,7 +67,8 @@ Canvas {
         const ctx = getContext("2d")
         ctx.reset()
         if (!width || !height) return
-        ctx.fillStyle = spec.bg || paper
+        // Every jacket supplies its own background, independent of appearance.
+        ctx.fillStyle = spec.bg || "transparent"
         ctx.fillRect(0, 0, width, height)
         const image = texture.toString() && isImageLoaded(texture) ? texture : ""
         if (image) {

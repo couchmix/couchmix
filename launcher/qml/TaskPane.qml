@@ -1,8 +1,10 @@
 import QtQuick
 
 // A compact vertical flow.
-RoomGlass {
+Item {
     id: pane
+    readonly property real u: root.u
+    readonly property real padding: Theme.gutter * u
     default property alias content: stack.data
     anchors.horizontalCenter: parent.horizontalCenter
     y: Math.min(228 * u - padding, parent.height - 108 * u - height)

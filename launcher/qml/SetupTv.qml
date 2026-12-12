@@ -75,7 +75,7 @@ Fader {
                     width: 380 * tv.u
                     height: 84 * tv.u
                     focused: !root.modalOpen && index === (tv.info.focus || 0)
-                    fill: focused ? Theme.focusTint : Theme.raised
+                    fill: focused ? Theme.accent : Theme.raised
                     Text {
                         anchors.centerIn: parent
                         textFormat: Text.PlainText

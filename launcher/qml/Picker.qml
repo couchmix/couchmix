@@ -19,7 +19,7 @@ Item {
 
     ModalBackdrop {}
 
-    RoomGlass {
+    ModalPanel {
         id: panel
         objectName: "picker"
         anchors.centerIn: parent
@@ -71,7 +71,7 @@ Item {
                     width: list.width
                     height: 84 * pick.u
                     focused: modelData.focused === true
-                    fill: focused ? Theme.focusTint : "transparent"
+                    fill: focused ? Theme.accent : "transparent"
                     readonly property bool hasSwatch: (modelData.swatch || "") !== ""
                     readonly property real rightEdge: width - 31 * pick.u - (modelData.check === true ? 56 * pick.u : 0) - (hasSwatch ? 44 * pick.u : 0)
                     readonly property real textAvail: Math.max(0, rightEdge - 31 * pick.u)
@@ -103,7 +103,7 @@ Item {
                         textFormat: Text.PlainText
                         text: row.modelData.detail || ""
                         // Muted as fitted against the panel and its focused row.
-                        color: row.focused ? Theme.focusDetail : Theme.muted
+                        color: row.focused ? Theme.accentInk : Theme.muted
                         font.family: Theme.sans
                         font.weight: Theme.medium
                         font.pixelSize: 28 * pick.u

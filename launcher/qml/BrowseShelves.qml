@@ -1,4 +1,4 @@
-// New browsing states use the same shared pane and tile delegates as Library.
+// Home and Search share tile delegates with Library.
 import QtQuick
 
 Item {
@@ -6,16 +6,17 @@ Item {
     readonly property real u: root.u
     readonly property var info: backend.home.browse || ({})
     readonly property bool search: root.screen === "search"
-    readonly property alias surfaceItem: pane
+    readonly property var hint: info.hint || ({})
     readonly property real cardsY: (search ? 400 : 310) * u
     readonly property real cardSide: 246 * u
     readonly property real cardGap: 40 * u
     readonly property bool home: root.shelfHome || root.screen === "shelves"
+    readonly property bool scrolling: home && (info.rows || []).length > 2
     readonly property bool optionsOpen: home && backend.options.on === "home"
     WidePane {
         id: pane
-        sharedGlass: true
-        contentBottom: browse.home ? browse.height - 80 * u : browse.info.editing && browse.search ? 750 * u : browse.cardsY + 250 * u
+        contentTop: (browse.scrolling ? 164 : browse.home ? 196 : 208) * u
+        contentBottom: browse.home ? browse.height - 180 * u : browse.info.editing && browse.search ? 750 * u : browse.cardsY + 250 * u
     }
     component Label: Text {
         textFormat: Text.PlainText
@@ -32,7 +33,7 @@ Item {
         width: pane.width - 2 * pane.padding
         height: 80 * browse.u
         focused: browse.info.field === true && root.tabFocus === "" && (!browse.info.editing || browse.info.keyRow === -1)
-        fill: focused ? Theme.focusTint : Theme.glassRow
+        fill: focused ? Theme.accent : Theme.raised
         Icon {
             x: 27 * browse.u
             anchors.verticalCenter: parent.verticalCenter
@@ -95,17 +96,18 @@ Item {
                 required property int index
                 readonly property bool selected: strip.current && index === strip.selectedIndex && root.tabFocus === "" && !(browse.search && browse.info.field)
                 readonly property bool jacket: modelData.kind === "game"
-                width: browse.cardSide
-                height: width
+                readonly property bool intro: ["search", "repo", "devmode"].includes(modelData.kind)
+                width: intro ? 2 * browse.cardSide + browse.cardGap : browse.cardSide
+                height: browse.cardSide
                 Tile {
                     objectName: "shelfTile"
                     parent: browse.optionsOpen && entry.selected ? menuTileSlot : entry
-                    visible: entry.jacket
+                    visible: !entry.intro
                     anchors.centerIn: parent
                     target: entry.selected ? 258 * browse.u : browse.cardSide
                     side: 258 * browse.u
                     kind: entry.modelData.kind
-                    ring: entry.selected && !browse.optionsOpen
+                    ring: entry.selected && !browse.optionsOpen && !root.modalOpen
                     detailOpacity: strip.detailOpacity
                     badge: entry.modelData.badge || ""
                     brief: entry.modelData.brief || ""
@@ -115,27 +117,13 @@ Item {
                     name: entry.modelData.name
                     cover: entry.modelData.cover || ({})
                 }
-                Ringed {
+                Loader {
                     anchors.fill: parent
-                    visible: !entry.jacket
-                    focused: entry.selected
-                    fill: focused ? Theme.focusTint : Theme.glassRow
-                    Icon {
-                        x: 23 * browse.u
-                        y: x
-                        width: 55 * browse.u
-                        height: width
-                        path: Theme.icons[({all:"all",repo:"add",search:"search",devmode:"code"})[entry.modelData.kind]] || ""
-                        color: parent.labelColor
-                    }
-                    Label {
-                        anchors {left: parent.left; right: parent.right; bottom: parent.bottom; margins: 23 * browse.u}
-                        opacity: strip.detailOpacity
-                        text: entry.modelData.name
-                        color: parent.labelColor
-                        wrapMode: Text.WordWrap
-                        maximumLineCount: 3
-                        elide: Text.ElideRight
+                    active: entry.intro
+                    sourceComponent: StartCard {
+                        kind: entry.modelData.kind || ""
+                        title: entry.modelData.name || ""
+                        selected: entry.selected && !root.modalOpen
                     }
                 }
             }
@@ -160,16 +148,16 @@ Item {
     Item {
         id: viewport
         visible: browse.home
-        x: pane.contentInset - 20 * browse.u
-        y: pane.contentTop - 30 * browse.u
+        x: pane.contentInset - 30 * browse.u
+        y: pane.contentTop - 44 * browse.u
         width: browse.width - 2 * x
-        height: pane.contentBottom + 22 * browse.u - y
+        height: pane.contentBottom + 28 * browse.u - y
         clip: true
-        readonly property real edgeFadeHeight: 90 * browse.u
+        readonly property real edgeFadeHeight: 52 * browse.u
         // Cover the outermost raster sample even at fractional viewport coordinates.
         readonly property int edgeBleed: 2
-        readonly property real pitch: 332 * browse.u
-        readonly property real cardTop: 62 * browse.u
+        readonly property real pitch: (browse.scrolling ? 352 : 368) * browse.u
+        readonly property real cardTop: (browse.scrolling ? 76 : 82) * browse.u
         Item {
             id: feed
             objectName: "homeShelfFeed"
@@ -193,7 +181,7 @@ Item {
                     id: shelfRow
                     required property int index
                     readonly property var row: (browse.info.rows || [])[index] || ({})
-                    x: 20 * browse.u
+                    x: 30 * browse.u
                     y: index * viewport.pitch
                     width: parent.width - 2 * x
                     height: viewport.pitch
@@ -201,8 +189,9 @@ Item {
                     Label {
                         y: 2 * browse.u
                         text: shelfRow.row.title || ""
-                        font.pixelSize: 34 * browse.u
-                        font.weight: Theme.medium
+                        font.pixelSize: 44 * browse.u
+                        font.letterSpacing: -1.5 * browse.u
+                        font.weight: Theme.bold
                     }
                     Cards {
                         objectName: shelfRow.index === 0 ? "continuePlaying" : ""
@@ -210,8 +199,7 @@ Item {
                         // Leave only artwork in the upper peek. Restore titles as
                         // the row moves back into view, including mid-scroll reversals.
                         readonly property real bottomInView: feed.y + shelfRow.y + y + browse.cardSide
-                        detailOpacity: viewport.edgeFadeHeight > 0 ? Math.max(0, Math.min(1,
-                            (bottomInView - viewport.edgeFadeHeight) / viewport.edgeFadeHeight)) : 1
+                        detailOpacity: Math.max(0, Math.min(1, (bottomInView - 90 * browse.u) / (90 * browse.u)))
                         current: shelfRow.index === browse.info.current
                         selectedIndex: shelfRow.row.index ?? 0
                         cards: shelfRow.row.cards || []
@@ -227,26 +215,59 @@ Item {
                 }
             }
         }
-        RoomGlass {
+        component ShelfFade: Rectangle {
+            width: viewport.width
+            height: viewport.edgeFadeHeight + viewport.edgeBleed
+            visible: opacity > 0
+            id: fade
+            property bool fadeBottom: false
+            gradient: Gradient {
+                GradientStop { position: 0; color: fade.fadeBottom ? Qt.alpha(Theme.ground, 0) : Theme.ground }
+                GradientStop { position: fade.fadeBottom ? 0.88 : 0.12; color: Theme.ground }
+                GradientStop { position: 1; color: fade.fadeBottom ? Theme.ground : Qt.alpha(Theme.ground, 0) }
+            }
+        }
+        ShelfFade {
             objectName: "homeTopFade"
             anchors.top: parent.top
             anchors.topMargin: -viewport.edgeBleed
-            width: parent.width
-            height: viewport.edgeFadeHeight + viewport.edgeBleed
-            edgeFade: RoomGlass.FadeTop
-            opacity: viewport.edgeFadeHeight > 0 ? Math.max(0, Math.min(1, -feed.y / viewport.edgeFadeHeight)) : 0
-            visible: opacity > 0
+            opacity: Math.max(0, Math.min(1, -feed.y / viewport.edgeFadeHeight))
         }
-        RoomGlass {
+        ShelfFade {
             objectName: "homeBottomFade"
             anchors.bottom: parent.bottom
             anchors.bottomMargin: -viewport.edgeBleed
-            width: parent.width
-            height: viewport.edgeFadeHeight + viewport.edgeBleed
-            edgeFade: RoomGlass.FadeBottom
-            opacity: viewport.edgeFadeHeight > 0 ? Math.max(0, Math.min(1,
-                (feed.y + feed.height - viewport.height) / viewport.edgeFadeHeight)) : 0
-            visible: opacity > 0
+            fadeBottom: true
+            opacity: Math.max(0, Math.min(1, (feed.y + feed.height - viewport.height) / viewport.edgeFadeHeight))
+        }
+    }
+
+    Item {
+        objectName: "homeHints"
+        visible: browse.home && root.tabFocus === "" && !root.modalOpen && !browse.optionsOpen && !!browse.hint.label
+        x: pane.contentInset
+        width: browse.width - 2 * x
+        height: 44 * browse.u
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 78 * browse.u
+        Glyph { id: confirm; label: browse.hint.button || "" }
+        Label {
+            objectName: "homeAction"
+            anchors.left: confirm.right
+            anchors.leftMargin: 14 * browse.u
+            anchors.right: options.left
+            anchors.rightMargin: 36 * browse.u
+            anchors.verticalCenter: parent.verticalCenter
+            text: browse.hint.label || ""
+            elide: Text.ElideRight
+        }
+        Row {
+            id: options
+            anchors.right: parent.right
+            visible: !!browse.hint.options
+            spacing: 14 * browse.u
+            Glyph { label: browse.hint.options || "" }
+            Label { text: "Options"; anchors.verticalCenter: parent.verticalCenter }
         }
     }
     ModalBackdrop { visible: browse.optionsOpen }
@@ -284,7 +305,7 @@ Item {
                 width: modelData.span * keyboard.columnPitch - keyboard.keyGap
                 height: 70 * browse.u
                 focused: browse.info.keyRow === modelData.row && browse.info.keyCol === modelData.col
-                fill: focused ? Theme.focusTint : Theme.glassRow
+                fill: focused ? Theme.accent : Theme.raised
                 Label {
                     anchors.centerIn: parent
                     text: parent.modelData.action === "done" ? "Search" : browse.info.shift ? parent.modelData.upper : parent.modelData.label

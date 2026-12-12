@@ -18,13 +18,6 @@ Fader {
     readonly property real cell: Math.min(232 * u, (1680 * u - (people.length - 1) * gap) / Math.max(1, people.length))
     readonly property real side: Math.min(176 * u, cell - 40 * u)
 
-    RoomGlass {
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: heading.y - padding
-        width: Math.max(heading.width, players.width) + 2 * padding
-        height: players.y + players.height + padding - y
-    }
-
     Text {
         id: heading
         objectName: "whosTitle"

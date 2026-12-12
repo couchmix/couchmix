@@ -1,16 +1,14 @@
-// The hold prompt's button (PadTest): a 44 px disc with the B button's
-// name, or a PlayStation pad's ○, which is drawn, not typed: Figtree has no
-// glyph for it.
+// Controller shortcut. Draw symbols that Figtree does not include.
 import QtQuick
 
 Rectangle {
     id: glyph
     property string label
-    readonly property var drawn: ({"○": "circle"})
+    readonly property var drawn: ({"○": "circle", "≡": "menu"})
     readonly property real u: root.u
 
     height: 44 * u
-    width: height
+    width: Math.max(height, name.implicitWidth + 20 * u)
     radius: height / 2
     color: Theme.text
 

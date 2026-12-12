@@ -22,7 +22,7 @@ Item {
 
     ModalBackdrop {}
 
-    RoomGlass {
+    ModalPanel {
         id: box
         objectName: "dialogBox"
         anchors.centerIn: parent
@@ -177,7 +177,7 @@ Item {
         width: (col.width - 24 * dlg.u) / 2
         height: 84 * dlg.u
         focused: dlg.focusOn === which
-        fill: focused ? Theme.focusTint : Theme.raised2
+        fill: focused ? Theme.accent : Theme.raised2
 
         Text {
             anchors.centerIn: parent

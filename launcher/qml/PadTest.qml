@@ -7,11 +7,6 @@ Fader {
     readonly property var labels: info.labels || ({})
     readonly property color edge: Theme.light ? "#938878" : "#626368"
 
-    RoomGlass {
-        anchors.fill: page
-        anchors.margins: -padding
-    }
-
     Item {
         id: page
         objectName: "testPage"
@@ -124,7 +119,7 @@ Fader {
                         ctx.arc(width / 2, height / 2, r, 0, 2 * Math.PI)
                         ctx.stroke()
                         if (progress > 0) {
-                            ctx.strokeStyle = Theme.ring
+                            ctx.strokeStyle = Theme.accent
                             ctx.beginPath()
                             ctx.arc(width / 2, height / 2, r, -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI * progress)
                             ctx.stroke()

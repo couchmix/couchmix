@@ -36,13 +36,12 @@ Fader {
     function colOf(i) { return i % cols }
     function rowOf(i) { return Math.floor(i / cols) }
 
-    readonly property alias surfaceItem: surface
 
     Text {
         objectName: "librarySelection"
         anchors.right: parent.right
         anchors.rightMargin: all.edge
-        y: root.pagePaneTop - height - 12 * all.u
+        y: all.rowTop - height - 30 * all.u
         text: (backend.allGames.filter || "") + "  ·  " + (backend.allGames.sort || "")
         textFormat: Text.PlainText
         color: Theme.text
@@ -53,7 +52,7 @@ Fader {
 
     WidePane {
         id: surface
-        sharedGlass: true
+        contentTop: 208 * u
         contentBottom: Math.min(all.peekBottom, all.lastTileBottom)
     }
 
@@ -124,7 +123,7 @@ Fader {
                     visible: r >= all.firstRow - (slide.running ? 1 : 0) && r <= all.firstRow + (slide.running ? 3 : 2)
                     z: focused && all.menuOpen ? 2 : 0
                     opacity: all.menuOpen && !focused ? 0.22 : 1
-                    ring: focused && all.ringOn
+                    ring: focused && all.ringOn && !root.modalOpen
 
                     Behavior on size {
                         enabled: all.animate
