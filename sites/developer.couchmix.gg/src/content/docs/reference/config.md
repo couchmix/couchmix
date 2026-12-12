@@ -47,8 +47,46 @@ target such as `couchmix check --arch arm64` to set it. With the default
 resulting files.
 
 Use `couchmix pack --no-build` to package an existing build. When
-`release` pushes a tag, the local build is a preliminary check. The
+`release` pushes a GitHub Release tag, the local build is a preliminary check. The
 [GitHub workflow](/docs/publish/workflows/) builds the published files.
+
+## Publish
+
+Run [`couchmix publish-target`](/docs/reference/cli/#couchmix-publish-target)
+to manage destinations. With no target for a game, `release` uses GitHub.
+The key under `publish` matches the slug in `couchmix.json`, even when
+two games share a folder.
+
+```json title="games/star-hop/couchmix-dev.json"
+{
+  "build": "python3 build.py",
+  "publish": {
+    "star-hop": {
+      "target": "itch:alice/star-hop",
+      "game_id": 123456,
+      "mode": "local",
+      "targets": ["arm64", "amd64"],
+      "exports": {
+        "full": "dist/{arch}/full",
+        "demo": "dist/{arch}/demo"
+      }
+    }
+  }
+}
+```
+
+Remove `demo` from `exports` unless you have a separate demo build.
+Use `["web"]` for an HTML game. `{arch}` is the only path substitution.
+Each path is relative to the game folder. Give every CPU and edition its
+own clean directory. Keep keys and credentials outside the checkout.
+
+For each itch.io release build, read `COUCHMIX_BUILD_PROFILE=release`,
+`COUCHMIX_ARCH` (`arm64`, `amd64` or `web`) and `COUCHMIX_EDITION`
+(`full` or `demo`). Other kit commands leave the edition unset. The
+current SDL3 starter exports runtime files only for `COUCHMIX_EDITION=full`
+and requires a separate demo exporter before you can select `demo`.
+The kit packages each export before running the next build. With
+`"mode": "actions"` the tagged workflow performs these builds remotely.
 
 ## Watch patterns
 

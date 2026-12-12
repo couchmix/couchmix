@@ -8,8 +8,8 @@ Run the release installer with `sh install.sh` on macOS or Linux, or `. ./instal
 
 On the console, turn on **Settings → About → Developer mode**. On the laptop, run `couchmix find`. Choose the access this laptop needs.
 
-- **Game development only** works with parental controls. Run `couchmix pair --development`. Check the laptop name and key fingerprint on the TV. Type the TV's six digits into the laptop. Once the codes match, review the warning, choose **Approve** and enter the parent PIN on the TV if prompted.
-- **Full console access** includes shell access. Run `couchmix pair`, type the TV code, then choose **Allow** on the TV once the codes match. Pairing during setup with `couchmix flash` or `couchmix prepare-card` also grants full access. To pair before first boot, mount the freshly flashed SD card's FAT boot partition and run `couchmix prepare-card`. Add `--wifi SSID` to configure Wi-Fi.
+- **Game development only** works with parental controls. Run `couchmix pair --development` for limited access through the console's agent without a shell. Check the laptop name and key fingerprint on the TV. Type the TV's six digits into the laptop. Once the codes match, review the warning, choose **Approve** and enter the parent PIN on the TV if prompted.
+- **Full console access** grants a shell that can read profile credentials, including itch.io tokens. Reserve it for trusted administrators. Run `couchmix pair`, type the TV code, then choose **Allow** on the TV once the codes match. Pairing during setup with `couchmix flash` or `couchmix prepare-card` also grants full access. To pair before first boot, mount the freshly flashed SD card's FAT boot partition and run `couchmix prepare-card`. Add `--wifi SSID` to configure Wi-Fi.
 
 ### Game development with parental controls
 
@@ -151,7 +151,7 @@ Run `couchmix init` in each game subfolder of a Git checkout, or use `couchmix n
 }
 ```
 
-Use `--game` with `dev`, `run`, `push`, `check`, `rate`, `pack` or `release`. If omitted, the CLI selects the only game or the closest game folder at or above the current directory. Pass the slug explicitly when games share a folder. A build runs in the selected game’s folder. Relative `--dir` and `-o` paths are relative to where you run the command.
+Use `--game` with `dev`, `run`, `push`, `check`, `rate`, `pack`, `publish-target`, `release` or `submit`. If omitted, the CLI selects the only game or the closest game folder at or above the current directory. Pass the slug explicitly when games share a folder. A build runs in the selected game’s folder. Relative `--dir` and `-o` paths are relative to where you run the command.
 
 With [`couchmix submit`](#submit-to-discover), repeat `--game` to list several games from the same repository.
 
@@ -183,7 +183,33 @@ The kit skips nested game directories when watching, syncing or packing a game's
 
 Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a local pairing. `couchmix upgrade` updates the installed kit and `couchmix uninstall` removes it.
 
+## Publish on itch.io
+
+[Publish from a private checkout](https://developer.couchmix.gg/docs/publish/itch/) with a preview kit that includes `publish-target`. A local release uses Butler 15.32.0 or newer and needs no GitHub account. Public Search works on itch.io preview consoles without sign-in. Linking and online installs need the [configured OAuth client and callback](../console/ITCH-ROLLOUT.md). New paid checkouts require separate activation.
+
+```sh
+butler login
+couchmix publish-target --game star-hop itch:alice/star-hop --mode local \
+  --arch arm64 --arch amd64 --full-dir 'dist/{arch}/full'
+couchmix release --game star-hop v1.0.0 --dry-run
+couchmix release --game star-hop v1.0.0
+```
+
+Use `--arch web` alone for HTML. Confirm the numeric project ID from **Edit game**. For drafts use `--game-id`. Inspect settings with `couchmix publish-target --game star-hop`. Add `--remove` to restore the default GitHub destination and review remaining workflows manually.
+
+The selected game’s `couchmix-dev.json` stores non-secret settings by slug. The exporter receives `COUCHMIX_BUILD_PROFILE=release`, `COUCHMIX_ARCH` and `COUCHMIX_EDITION`. Provide separate runtime-only exports for each CPU and edition. Add `--demo-dir 'dist/{arch}/demo'` only with a real demo exporter. Check the file inventory for private material, including files ignored by Git. A buyer can inspect the installed game.
+
+The current SDL3 starter creates `dist/{arch}/full` when `COUCHMIX_EDITION=full`. Ordinary builds omit the edition. Use `pack` for a general archive inspection. An itch.io release applies stricter checks to the clean export and adds a separate release descriptor.
+
+For a private, non-fork GitHub repository, `--mode actions` generates a workflow pinned to a released kit or a public launcher source commit. Native builds use the SDK. HTML builds use the runner's Node.js toolchain outside the SDK. Protect `star-hop/v*` tags, set the Actions secret `BUTLER_API_KEY` and commit the configuration, manifest and workflow. Use `gh auth login` before tagging. An unprotected tag fails the workflow. Choose `--mode local` if you cannot protect tags or pin the kit. The workflow validates the matrix and hands the verified packages to a separate publisher. Only the Butler step receives the secret.
+
+New channels start hidden. Use the report’s **Edit game** link to keep the full files at the project price and mark **only demo files** as free demos. Unhide the intended uploads and [test access as another player](https://developer.couchmix.gg/docs/publish/itch-play/). Repeat for new CPUs and demos. Players can enter `itch:alice/star-hop` directly in Search.
+
+Preview an optional listing with `couchmix submit --game star-hop --dry-run` even if `gh` is missing or signed out. Check the [public approval fields](https://developer.couchmix.gg/docs/publish/discovery/#submit-an-itch-game). Wait until the catalog pins an itch.io-capable launcher and publishes `itch-v1.json` before opening one PR per game.
+
 ## Publish a release
+
+Without an itch.io target, the CLI publishes to GitHub.
 
 | Command | Result |
 | --- | --- |
@@ -206,7 +232,7 @@ Game repositories release with [`couchmix/release-action`](https://github.com/co
 
 ## Submit to Discover
 
-After the release is available, enter `owner/repo` on the console to find all the games in that public repository or `owner/repo/slug` for one. To request a listing in Discover and keyword search, sign in with `gh auth login`, then run `couchmix submit` in the checkout. Choose the games and confirm the diff to open a pull request in [`couchmix/catalog`](https://github.com/couchmix/catalog). New listings default to support off.
+For GitHub, after the release is available, enter `owner/repo` on the console to find all the games in that public repository or `owner/repo/slug` for one. To request a listing in Discover and keyword search, sign in with `gh auth login`, then run `couchmix submit` in the checkout. Choose the games and confirm the diff to open a pull request in [`couchmix/catalog`](https://github.com/couchmix/catalog). New listings default to support off.
 
 For example, preview a submission for Pong and Racer with support for Pong only.
 

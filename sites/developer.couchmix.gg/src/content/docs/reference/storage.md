@@ -6,6 +6,11 @@ description: Choose the right folder for player saves and shared downloads, chec
 Native games save player progress in `/save` and shared downloads in
 `/data`. Web games use [browser storage](#web-saves).
 
+[An itch.io demo and full game](/docs/publish/itch/) use the same saves for
+each player. Keep save formats compatible and test a demo upgrade. Another
+project, a GitHub version and a Local Dev copy each have their own storage.
+Keep account credentials out of game files, saves and shared downloads.
+
 ## Web saves
 
 Write progress to `localStorage` or IndexedDB at checkpoints during play.

@@ -3,7 +3,9 @@ title: Updates and pre-releases
 description: Let players try a beta, test how an update handles existing saves, and publish a stable version.
 ---
 
-To test a new version with a smaller group, publish a pre-release. A
+For itch.io, skip to [stable channel updates](#itch-updates).
+
+To test a new GitHub version with a smaller group, publish a pre-release. A
 hyphen in the version marks it as a pre-release by default. A hyphen in
 the game slug has no effect.
 
@@ -67,3 +69,23 @@ Couchmix normally checks the latest 100 releases across the repository.
 **Switch version** lists up to 20 compatible releases for one game. If
 another game publishes often, an older game's last release can drop out
 of that search.
+
+## Itch updates
+
+Use stable versions such as `v1.1.0`. If you push `star-hop/v1.1.0`,
+Butler receives `v1.1.0`. A hyphen in the version is rejected. The console
+checks the current build for the installed edition and target. GitHub
+prerelease controls and the historical release picker don't apply.
+
+1. Play the prior build on a test console and save progress.
+2. Run `couchmix release --game star-hop v1.1.0 --dry-run`. Review the
+   channels and remove `--dry-run` to publish. Check the report, especially
+   for [new hidden uploads](/docs/publish/itch/#make-new-uploads-available).
+3. Update with an authorized account. Verify saves on two profiles and
+   test upgrading from a demo to the full game, including at the same
+   version. Disconnect the network and check that the installed game still
+   starts. A replacement build needs a fresh parental approval.
+
+A routine version update needs no catalog PR. Run `couchmix submit --game star-hop --dry-run`
+when listing fields change. Keep the numeric project ID and manifest slug
+stable across updates and reinstalls.

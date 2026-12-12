@@ -15,6 +15,7 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/osk.py`, `library_ui.py`, `profiles.py`, `qr.py` | The on-screen keyboards (a repository search, a profile's name, a Wi-Fi password), every sentence/badge the library UI says, profile avatars (`GRID_COLUMNS = 4`), and pure-Python ISO/IEC 18004 QR encoding. |
 | `couchmix_launcher/netsetup.py` | Settings > Network, joining and forgetting Wi-Fi, and the first-time setup, with automatic/manual Wi-Fi country selection, mixed into the Console. |
 | `couchmix_launcher/parental.py` | Parent PIN entry, action-specific authorization, computer review, shared game permissions and Play once. |
+| `couchmix_launcher/itch_ui.py`, `qml/ItchDialog.qml` | Profile linking, account replacement, purchase QR, recovery and operation cancellation. |
 | `couchmix_launcher/devmode.py` | Developer mode: Settings > About's row, its screen, and Turn off's question, mixed into the Console. |
 | `couchmix_launcher/timezone.py` | Settings > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
 | `couchmix_launcher/theme.py`, `covers.py` | Soft white and Midnight palettes and deterministic procedural game covers. |
@@ -37,6 +38,25 @@ Press **Left** or **Right** to adjust strength in 5% steps from 5% to 100%.
 Press **A** to apply or **B** to cancel. Flat hides the slider and preserves
 your last saved strength. All profiles share these choices, and Automatic
 keeps the same background when it switches palettes.
+
+## itch.io
+
+Search accepts `itch:creator/project` alongside GitHub addresses. Discover
+merges the two cached catalogs locally. A page opened from a listing keeps
+its provider's identity and generation. A withdrawn or changed listing
+requires reopening the project. An installed game remains playable.
+
+The supervisor advertises provider support in the library reply. Older
+supervisors continue to use GitHub search. With the pilot enabled, the
+player can connect from Settings → itch.io or from a game. The pairing
+and purchase dialogs each show one QR. B cancels the active request.
+While a phone prompt is open the display skips idle dimming. Screen-off
+still closes the prompt. An authorized download continues with the
+display off unless parental controls relock. Suspending the console or
+changing profiles cancels the transfer.
+The launcher keeps those messages on the initiating connection and out of
+the shared tiles. For expected scan counts, account switching, parental
+controls and purchase recovery, see [the player guide](../sites/developer.couchmix.gg/src/content/docs/publish/itch-play.md).
 
 ## Tests
 

@@ -9,6 +9,8 @@ OnFailure=couchmix-reboot@%n.service
 [Service]
 Type=notify
 NotifyAccess=main
+# A local core file could contain a player's OAuth credentials.
+LimitCORE=0
 # A game record's fsync can wait 25 s behind 1.5 GB of unflushed writes on
 # the Pi's SD card. Those syncs are on the library's writer thread and
 # nothing on the loop waits for the disk, so 20 s is margin; still short

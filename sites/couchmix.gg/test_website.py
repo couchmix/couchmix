@@ -1,11 +1,11 @@
 """Unit tests for the website catalog, offer refresher, and static build."""
 
 import json
-import runpy
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from runpy import run_path
 from unittest import mock
 
 WEBSITE_DEV = Path(__file__).resolve().parent
@@ -18,7 +18,7 @@ import refresh_offers
 
 class LinkPageTests(unittest.TestCase):
     def test_registration_and_static_callback_share_only_public_configuration(self):
-        public = runpy.run_path(str(WEBSITE_DEV.parents[1] / "console/supervisor/itch_config.py"))
+        public = run_path(str(WEBSITE_DEV.parents[1] / "console/supervisor/itch_config.py"))
         self.assertEqual(public["REDIRECT_URI"], "https://couchmix.gg/link/itch/")
         self.assertEqual(public["SCOPES"], "profile:me profile:owned game:view:uploads")
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):

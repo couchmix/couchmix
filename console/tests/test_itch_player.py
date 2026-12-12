@@ -1,11 +1,13 @@
 """Synthetic buyer, creator, API, signed storage and two-file Butler packages."""
 
 from contextlib import contextmanager
+import errno
 import hashlib
 import io
 import json
 from pathlib import Path
 import stat
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -13,6 +15,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 import zipfile
+import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from library import itch, itch_package, itch_player, registry
@@ -28,7 +31,7 @@ SCOPES = "profile:me profile:owned game:view:uploads"
 SIGNED = "https://cdn.itch.zone/paid?signature=secret"
 
 
-def package(arch=None, edition="full", label="v1.0.0", slug="star-hop", *, change=None,
+def package(arch=None, edition="full", label="v1.0.0", slug="star-hop", *, change=None, size_delta=0,
             entry=None, extra=None, tail=b"", malformed=False, compression=zipfile.ZIP_DEFLATED):
     arch = arch or host_arch()
     files = {"entry": "index.html"} if arch == "web" else {"exec": ["bin/game"]}
@@ -37,7 +40,9 @@ def package(arch=None, edition="full", label="v1.0.0", slug="star-hop", *, chang
                else tar_game(f"#!/bin/sh\n# {edition}\n".encode(), manifest=manifest)) + tail
     name = itch.archive_name(slug, arch)
     data = dict(format=1, game_id=ID, slug=slug, edition=edition, arch=arch, version=label,
-                archive=name, size=len(payload), sha256=hashlib.sha256(payload).hexdigest())
+                archive=name, size=len(payload) + size_delta, sha256=hashlib.sha256(payload).hexdigest())
+    if size_delta < 0:
+        data["sha256"] = hashlib.sha256(payload[:data["size"]]).hexdigest()
     data.update(change or {})
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", compression=compression) as z:
@@ -45,7 +50,17 @@ def package(arch=None, edition="full", label="v1.0.0", slug="star-hop", *, chang
         z.writestr(name, payload)
         if extra:
             z.writestr(extra, "bad")
-    return out.getvalue()
+    raw = out.getvalue()
+    if size_delta:
+        # Forge matching uncompressed lengths in the ZIP directory and descriptor.
+        raw = bytearray(raw)
+        offset = raw.rindex(b"PK\x01\x02")
+        struct.pack_into("<I", raw, offset + 24, data["size"])
+        if size_delta < 0:
+            # A reader that truncates at the declared length would see both
+            # a valid checksum and a valid digest despite the extra bytes.
+            struct.pack_into("<I", raw, offset + 16, zlib.crc32(payload[:data["size"]]))
+    return raw
 
 
 def upload(edition="full", arch=None, seq=1):
@@ -222,11 +237,84 @@ class PlayerTests(unittest.TestCase):
         with self.assertRaises(ReleaseError):
             itch_player.select([upload(), upload()], ID, self.channel, None)
 
-    def unpack(self, data, arch=None, edition="full"):
+    def test_cdn_interruption_and_full_disk(self):
+        self.fake.has_key = self.fake.authorized = True
+        build = self.player.access(LINK, ID, self.channel).build
+
+        @contextmanager
+        def interrupted(method, url, headers, body):
+            with self.fake.request(method, url, headers, body) as response:
+                if url.startswith(SIGNED):
+                    with patch.object(response, "read1", side_effect=[b"PK", ConnectionResetError(SIGNED)]):
+                        yield response
+                else:
+                    yield response
+
+        with self.assertRaises(ReleaseError) as cm:
+            itch_player.Player(interrupted).download(LINK, build, self.zip, None, lambda: None)
+        self.assertEqual(cm.exception.kind, "offline")
+        self.assertNotIn("secret", str(cm.exception))
+        with patch.object(itch_player, "available_space", return_value=1), self.assertRaises(OSError) as disk:
+            self.player.download(LINK, build, self.zip.with_suffix(".retry"), None, lambda: None)
+        self.assertEqual(disk.exception.errno, errno.ENOSPC)
+
+    def unpack(self, data, arch=None, edition="full", check=lambda: None):
         self.zip.write_bytes(data)
-        root = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        self.root = Path(tempfile.mkdtemp(dir=self.tmp.name))
         build = itch_player.Build(ID, itch.channel(arch or host_arch(), edition), 81, 8202, 1, "v1.0.0")
-        return itch_package.unpack(self.zip, root, build, "star-hop", lambda: None)[0]
+        return itch_package.unpack(self.zip, self.root, build, "star-hop", check)[0]
+
+    def test_reject_duplicate_and_oversized_directory_before_parsing(self):
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as wrapper:
+            wrapper.writestr(itch.DESCRIPTOR, "{}")
+            with self.assertWarns(UserWarning):
+                wrapper.writestr(itch.DESCRIPTOR, "{}")
+        with patch.object(zipfile.ZipFile, "open", side_effect=AssertionError), self.assertRaises(ReleaseError):
+            self.unpack(out.getvalue())
+
+        out = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(package())) as src, zipfile.ZipFile(out, "w") as wrapper:
+            for item in src.infolist():
+                item.comment = b"x" * 4096
+                wrapper.writestr(item, src.read(item))
+        with patch.object(zipfile, "ZipFile", side_effect=AssertionError), self.assertRaises(ReleaseError):
+            self.unpack(out.getvalue())
+
+    def test_space_for_wrapper_and_tree_only(self):
+        self.fake.authorized = self.fake.has_key = True
+        self.fake.archives[81] = package(tail=b"x" * (1 << 20))
+        budget = len(self.fake.archives[81]) + 1024
+        build = self.player.access(LINK, ID, self.channel).build
+        root = self.zip.parent / "tree"
+        root.mkdir()
+
+        def space(_):
+            files = {path for path in self.zip.parent.rglob("*") if path.is_file()}
+            self.assertLessEqual(files, {self.zip, root / "bin/game", root / "couchmix.json"})
+            return budget - sum(path.stat().st_size for path in files)
+
+        with patch.object(itch_player, "available_space", space), patch("library.archives.available_space", space):
+            self.player.download(LINK, build, self.zip, None, lambda: None)
+            itch_package.unpack(self.zip, root, build, "star-hop", lambda: space(root))
+        self.assertGreater(space(root), 0)
+        self.assertTrue((root / "bin/game").is_file())
+
+    def test_late_size_and_cancellation_after_tar_end(self):
+        tail = b"x" * (1 << 20)
+        for delta in (-1, 1):
+            with self.subTest(delta=delta), self.assertRaises(ReleaseError) as cm:
+                self.unpack(package(tail=tail, size_delta=delta))
+            self.assertEqual(cm.exception.kind, "bad_archive")
+            self.assertTrue((self.root / "couchmix.json").is_file())
+
+        def cancel():
+            if (self.root / "couchmix.json").is_file():
+                raise ReleaseError("cancelled", "Cancelled")
+
+        with self.assertRaises(ReleaseError) as cm:
+            self.unpack(package(tail=tail), check=cancel)
+        self.assertEqual(cm.exception.kind, "cancelled")
 
     def test_stream_to_tree_each_target(self):
         for arch in itch.ARCHS:

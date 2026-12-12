@@ -26,7 +26,8 @@ ID with **Console ID** under **Settings → About**.
 
 Use this option to playtest with parental controls active. Anyone using
 the approved laptop can run games on every profile and read shared Local
-Dev logs and performance data.
+Dev logs and performance data. The console limits this key to its game
+development agent. It grants no shell access.
 
 ```sh
 couchmix pair --development
@@ -51,8 +52,9 @@ try the same command again.
 
 ## Full console access
 
-This option includes shell access. Pairing when flashing or preparing
-a card also gives the computer full access.
+Reserve this option for trusted administrators. The shell can read
+profile credentials, including itch.io tokens. Pairing when flashing
+or preparing a card also gives the computer full access.
 
 ```sh
 couchmix pair
