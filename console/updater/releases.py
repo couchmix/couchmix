@@ -75,6 +75,9 @@ def download(client, url, directory, manifest, interrupted, progress, *, keep_fr
             _transfer(client, url, path, manifest["size"], interrupted, progress, keep_free)
             break
         except ReleaseError as error:
+            # A cancelled launch can time out without ever delivering a chunk.
+            if interrupted and interrupted():
+                raise InterruptedError("Download paused") from error
             # Re-open the canonical URL to replace an expired redirect or
             # resume an interrupted connection with a fresh Range request.
             expired = getattr(error.__cause__, "code", None) == 410
@@ -98,8 +101,8 @@ def _transfer(client, url, path, total, interrupted, progress, keep_free):
     def check_space():
         if shutil.disk_usage(path.parent).free < keep_free + total - done:
             raise OSError(errno.ENOSPC, "Not enough space to stage and verify the bundle")
-        if interrupted():
-            raise InterruptedError("Console update download paused")
+        if interrupted and interrupted():
+            raise InterruptedError("Download paused")
     check_space()
     if done < total:
         with client.request(url, range_start=done, timeout=30) as response:

@@ -70,7 +70,7 @@ class Updates:
         note = update.get("error") or ""
         if state == "ready":
             row = r("action", f"Update to v{available.get('version')} & Reboot", act=("update_apply",))
-            note = available.get("notes") or ""
+            note = note or available.get("notes") or ""
         elif state in ("downloading", "checking"):
             row = r("bar" if state == "downloading" else "info",
                     "Downloading update…" if state == "downloading" else "Checking for updates…",

@@ -159,6 +159,11 @@ def save_layout(serial, layout, *, board=None, panel=None):
     except (FileNotFoundError, ValueError, OSError):
         data = {}
     devices = dict(data.get("devices") or {})
+    # Repartitioning changes the GPT, not the physical panel. A live reading
+    # or an explicit --panel takes precedence over the per-device cache.
+    previous = _validate_layout(devices.get(serial))
+    if previous and not checked.get("panel") and previous.get("panel") in PANELS_FOR_BOARD.get(board, ()):
+        checked["panel"] = previous["panel"]
     devices[serial] = checked
     payload = json.dumps({"devices": devices}, indent=2, sort_keys=True) + "\n"
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".fastboot-layouts-")
@@ -171,6 +176,7 @@ def save_layout(serial, layout, *, board=None, panel=None):
         os.replace(tmp, path)
     finally:
         Path(tmp).unlink(missing_ok=True)
+    return checked
 
 
 def default_layout(target):
@@ -597,8 +603,7 @@ def ensure_partitions(exe, target, device, work, *, board, keep_android_gib, rep
     device, target = wait_for_fastboot(exe, work, board=board, serial=target.serial, timeout=90)
     if not target.has_couchmix_layout:
         raise Fail(f"repartitioning did not produce the expected Couchmix UFS partitions on {target.serial}")
-    layout = default_layout(target)
-    save_layout(target.serial, layout, board=board)
+    layout = save_layout(target.serial, default_layout(target), board=board)
     return device, target, layout
 
 
@@ -702,13 +707,15 @@ def flash_board(exe, target, device, work, *, source, parts, files, layout, keep
 
 
 def repair_slots(exe, target, device, work, *, images, board=None):
-    """Repair ROOT_B and ROOT_A via Fastboot while leaving COUCHMIX and DATA untouched."""
+    """Flash both marked roots. The first boot resets the selector on the existing ESP."""
     if not target.has_couchmix_layout:
         raise Fail(f"{target.serial} does not have the Couchmix A/B UFS partition layout; run a full flash instead")
     for label in ("ROOT_B", "ROOT_A"):
         img = images[label]
         if img.stat().st_size != target.partitions[label]:
             raise Fail(f"signed {label} image size does not match device partition size")
+    for label in ("ROOT_B", "ROOT_A"):
+        img = images[label]
         simg = work / f"{label.lower()}.simg"
         with img.open("rb") as src:
             sz, chunks = sparse.encode(src, 0, img.stat().st_size, simg, progress=_progress_printer(label))

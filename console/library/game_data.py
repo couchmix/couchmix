@@ -1,4 +1,4 @@
-"""Shared downloads for directory games. Count and retire large trees off the control socket."""
+"""Measure game downloads and delete retired game data in the background."""
 
 import logging
 import os
@@ -74,15 +74,17 @@ class GameData:
             self._start_worker()
         return True
 
-    def reconcile(self, games):
-        if not self.root.is_dir():
-            return
-        installed = set(games)
-        for gid in installed:
-            source, slug = gid.split(":", 1)
-            self.usage(self.root / source / slug)
+    def reconcile(self, games, *, saves):
+        if self.root.is_dir():
+            for gid in games:
+                source, slug = gid.split(":", 1)
+                self.usage(self.root / source / slug)
         retired = list(self.root.glob("dev/.trash-*"))
         retired.extend(self.root.glob("github/*/*/.trash-*"))
+        # Only the reserved names at game boundaries. The legacy
+        # <slug>.cleared-<time> form is itself a valid game slug.
+        retired.extend(saves.glob("*/dev/.trash-*"))
+        retired.extend(saves.glob("*/github/*/*/.trash-*"))
         with self.lock:
             for trash in retired:
                 self.jobs[trash] = None
@@ -104,7 +106,7 @@ class GameData:
                     else:
                         path.unlink(missing_ok=True)
                 except OSError as exc:
-                    logging.warning("Could not retire downloaded game data at %s: %s", path, exc)
+                    logging.warning("Could not retire game data at %s: %s", path, exc)
                 with self.lock:
                     self.jobs.pop(path, None)
                 continue

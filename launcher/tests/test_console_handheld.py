@@ -287,6 +287,29 @@ class HandheldSleepAndPower(SystemBase):
         while self.clock() < end:
             self.advance(min(step, end - self.clock()))
 
+    def test_prior_resumes_and_volume_keys_are_not_replayed_on_connect(self):
+        c = self.connect()
+        c.development = True
+
+        def snapshot(resumes, keys):
+            return self.odin_state(idle_power={"resume_seq": resumes},
+                                   sound={"volume": 75, "key_seq": keys})
+
+        c.on_system(snapshot(2, 5))
+        c.on_system_down()
+        c.on_system(snapshot(3, 6))
+        c.on_system(snapshot(3, 6))
+        self.assertTrue(c.development)
+        self.assertIsNone(self.sup.last("parental_lock"))
+        self.assertEqual(self.kinds("power_resumed"), [])
+        self.assertEqual(c.toasts_said, [])
+
+        c.on_system(snapshot(4, 7))
+        c.on_system(snapshot(4, 7))
+        self.assertEqual(self.sup.last("parental_lock"), {"cmd": "parental_lock", "reason": "sleep"})
+        self.assertEqual(len(self.kinds("power_resumed")), 1)
+        self.assertEqual(c.toasts_said, ["Volume 75%"])
+
     def test_power_menu_sleep_and_clean_resume(self):
         c = self.connect()
         c.on_system(self.odin_state())

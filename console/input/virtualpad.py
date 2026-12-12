@@ -41,6 +41,7 @@ PHYS = "couchmix/pad"
 PADS_DIR = "/dev/couchmix-pads"
 UI_GET_SYSNAME = (2 << 30) | (64 << 16) | (ord("U") << 8) | 44
 EV_SYN, EV_KEY, EV_ABS, EV_MSC, EV_FF, EV_UINPUT = 0, 1, 3, 4, 0x15, 0x0101
+ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ = range(6)
 BTN_JOYSTICK, KEY_MAX = 0x120, 0x2FF
 UI_FF_UPLOAD, UI_FF_ERASE = 1, 2
 FF_RUMBLE = 0x50
@@ -58,11 +59,23 @@ def sdl_button_codes(keys):
     return [k for k in keys if BTN_JOYSTICK <= k < KEY_MAX] + [k for k in keys if k < BTN_JOYSTICK]
 
 
+def stick_codes(axes, stick_axes):
+    """ABS_Z/RZ can be the right stick or the triggers. SDL numbers
+    ABS_X through ABS_RZ in code order, skipping absent axes."""
+    codes = sorted(code for code, _ in axes if code <= ABS_RZ)
+    if stick_axes is not None:
+        return {code for i, code in enumerate(codes) if i in stick_axes}
+    # Without an SDL mapping, prefer RX/RY, then the Bluetooth Z/RZ layout.
+    if ABS_Z in codes and ABS_RZ in codes and ABS_RX not in codes and ABS_RY not in codes:
+        return {ABS_X, ABS_Y, ABS_Z, ABS_RZ}
+    return {ABS_X, ABS_Y, ABS_RX, ABS_RY}
+
+
 # Linux gamepad controls in SDL positional order. The d-pad uses ABS_HAT0;
 # Home stays with the supervisor. Xbox 360 USB IDs use SDL's standard mapping.
 DEV_KEYS = {0: 0x130, 1: 0x131, 2: 0x133, 3: 0x134, 4: 0x13a, 6: 0x13b,
             7: 0x13d, 8: 0x13e, 9: 0x136, 10: 0x137}
-DEV_AXES = (0, 1, 3, 4, 2, 5)  # LX, LY, RX, RY, LT, RT
+DEV_AXES = (ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ)  # LX, LY, RX, RY, LT, RT
 
 
 def dev_pad(slot, pads_dir):
@@ -96,7 +109,7 @@ class VirtualPad:
     the real pad's node; zero() lets everything go (a pause: the game sees
     nothing held while the launcher has the pads)."""
 
-    def __init__(self, slot, source, home_button=None, uinput=None, pads_dir=PADS_DIR):
+    def __init__(self, slot, source, home_button=None, uinput=None, pads_dir=PADS_DIR, stick_axes=None):
         """source: the real pad's event node (eventN). home_button: SDL's
         raw button number for its Home, whose key is never passed on."""
         self.slot = slot
@@ -124,9 +137,16 @@ class VirtualPad:
                 if 0 <= home_button < len(codes):
                     self.home.add(codes[home_button])
             self.home.add(0x13C)  # BTN_MODE, whatever SDL calls it
-            for code, ai in caps.get(EV_ABS, []):
-                rest = 0 if ai.min < 0 < ai.max else ai.min
+            axes = caps.get(EV_ABS, [])
+            sticks = stick_codes(axes, stick_axes)
+            for i, (code, ai) in enumerate(axes):
+                if ai.min >= 0 and code in sticks:
+                    rest = (ai.min + ai.max + 1) // 2
+                else:
+                    rest = 0 if ai.min < 0 < ai.max else ai.min
                 self.abs[code] = (rest, rest)
+                # Start neutral even if the player held a stick at launch.
+                axes[i] = (code, ai._replace(value=rest))
             uinput = UInput(caps, name=name, vendor=info.vendor, product=info.product, version=info.version,
                             bustype=info.bustype, phys=f"{PHYS}{slot}", max_effects=16 if EV_FF in caps else 0)
         self.ui = uinput

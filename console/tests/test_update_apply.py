@@ -195,7 +195,7 @@ class UpdateApply(unittest.TestCase):
         root, boot = self.work, self.work / "boot"
         boot.mkdir()
         (root / "etc").mkdir()
-        for board in ("rock5c", "opi5b", "pi5", "x86_64"):
+        for board in ("rock5c", "opi5b", "pi5", "x86_64", "odin2portal"):
             for n in ("A", "B"):
                 (root / "etc/couchmix-release").write_text(
                     f"BOARD={board}\nLAYOUT=ab\nSLOT={n}\nVERSION=1.1.0\nREVISION=abcdef0\n")
@@ -205,14 +205,19 @@ class UpdateApply(unittest.TestCase):
                     fstab += f"PARTLABEL=BOOT_{n} /boot/firmware vfat defaults 0 2\n"
                     file = boot / "cmdline.txt"
                     file.write_text(f"root=PARTLABEL=ROOT_{n} rootwait cfg80211.ieee80211_regdom=US\n")
-                elif board == "x86_64":
+                elif board in ("x86_64", "odin2portal"):
                     file = boot / "couchmix-slot.cfg"
                     file.write_text(f"linux /vmlinuz root=PARTUUID=$couchmix_root_uuid couchmix.slot={n} ro cfg80211.ieee80211_regdom=US\n")
                 else:
                     file = boot / "armbianEnv.txt"
                     file.write_text(f"rootdev=PARTLABEL=ROOT_{n}\nextraargs=panic=10 cfg80211.ieee80211_regdom=US\n")
                 (root / "etc/fstab").write_text(fstab)
+                pending = root / "etc/couchmix/fastboot-pending"
+                if board == "odin2portal":
+                    pending.parent.mkdir(exist_ok=True)
+                    pending.write_text("factory")
                 apply.validate_slot(root, boot, device.profile_for(board), n, self.manifest, "CA")
+                self.assertFalse(pending.exists())
                 self.assertIn("cfg80211.ieee80211_regdom=CA", file.read_text())
                 self.assertNotIn("=US", file.read_text())
                 file.write_text("root=UUID=wont-boot\n")
@@ -359,6 +364,25 @@ class UpdateApply(unittest.TestCase):
         service.reconcile(pending, self.current, {"trial": False})
         self.assertEqual(service.load()["state"], "idle")
         self.assertFalse(service.REPAIRED.exists())
+
+    def test_fastboot_repair_runs_before_broken_selector_and_stale_trial(self):
+        current = {**self.current, "BOARD": "odin2portal", "SLOT": "B"}
+        service.load_profile.return_value = device.profile_for("odin2portal")
+        service.save({"state": "verifying", "target_slot": "A", "target_version": "1.1.0",
+                      "rollback_target": "0.9.0"})
+        with (patch.object(service, "release", return_value=current), patch.object(Path, "is_mount", return_value=True),
+              patch.object(service.board_slot, "finish_repair", side_effect=[True, False]),
+              patch.object(service.board_slot, "boot_status", return_value={
+                  "running": "A", "default": "A", "trial": False}) as status,
+              patch.object(subprocess, "run") as reboot):
+            service.REPAIRED.write_text("1.0.0\n")
+            service.dispatch("boot")
+            status.assert_not_called()
+            reboot.assert_called_once_with(["systemctl", "reboot"], check=True)
+            current["SLOT"] = "A"
+            service.dispatch("boot")
+            self.assertEqual(service.load(), {"state": "idle", "rollback_target": None, "installed_version": "1.0.0"})
+            self.assertFalse(service.REPAIRED.exists())
 
     def test_release_agrees_with_trusted_profile(self):
         release = self.work / "release"

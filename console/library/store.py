@@ -415,7 +415,8 @@ class Store:
                     self._cleanup(gid)
             except (ValueError, FileNotFoundError):
                 continue
-        self.downloads.reconcile(row[0] for row in self.db.execute("SELECT id FROM installed_games"))
+        games = (row[0] for row in self.db.execute("SELECT id FROM installed_games"))
+        self.downloads.reconcile(games, saves=self.saves)
         web_runtime.collect_uploads(self.meta)
         web_runtime.collect(self.runtimes / "web")
 
@@ -735,10 +736,10 @@ class Store:
     def web_runtime(self):
         return web_runtime.installed(self.runtimes / "web")
 
-    def ensure_web_runtime(self, progress=None, *, archive=None):
+    def ensure_web_runtime(self, progress=None, *, archive=None, interrupted=None):
         # The runtime has its own cross-process lock and reserve checks. A
         # launch should not wait for an unrelated game download to finish.
-        return web_runtime.ensure(self.runtimes / "web", self.client, progress, archive=archive)
+        return web_runtime.ensure(self.runtimes / "web", self.client, progress, archive=archive, interrupted=interrupted)
 
     def install(self, gid, progress=None, *, tag=None, expected=None):
         try:
@@ -879,17 +880,15 @@ class Store:
     def clear_save(self, gid):
         gid = self.game(gid)["id"]
         path = self.save_dir(gid)
-        moved = None
-        if any(files for _, _, files in os.walk(path)):
-            moved = path.with_name(f"{path.name}.cleared-{time.time_ns()}")
-            path.rename(moved)
+        cleared = any(files for _, _, files in os.walk(path)) and self.downloads.retire(path)
+        if cleared:
             fsync_dir(path.parent)
             with self.db:
                 self.db.execute(
                     "INSERT INTO history(profile,game,account,save_cleared_at) VALUES (?,?,'',?) ON CONFLICT(profile,game,account) DO UPDATE SET save_cleared_at=excluded.save_cleared_at",
                     (self.active, gid, time.time()),
                 )
-        return {"had_save": moved is not None, "moved_to": str(moved) if moved else None}
+        return {"had_save": cleared, "moved_to": None}
 
     def clear_data(self, gid):
         gid = self.game(gid)["id"]

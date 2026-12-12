@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import socket
 import stat
 import subprocess
 import tempfile
@@ -300,6 +301,43 @@ class SupervisorHardeningTests(unittest.TestCase):
                 lstat_mock.assert_called_once_with(f"/run/user/{uid}")
             with mock.patch("os.lstat", side_effect=FileNotFoundError):
                 self.assertEqual(sup_mod.default_runtime_dir(), "/tmp")
+
+    def test_dropped_client_stops_dispatching_buffered_commands(self):
+        self.args.hardware_profile = {}
+        self.sup.hardware_profile["graphics"] = "gles"
+        seen = []
+
+        def ready(msg):
+            if msg == "READY=1":
+                peer.connect(self.args.socket)
+                peer.sendall(b'{"cmd":"first"}\n{"cmd":"second"}\n')
+
+        def handle(client, msg):
+            seen.append(msg["cmd"])
+            self.sup.drop_client(client)
+            self.sup.stopping = True
+
+        with (socket.socket(socket.AF_UNIX) as peer,
+              mock.patch.object(sup_mod, "sd_notify", side_effect=ready),
+              mock.patch.object(self.sup, "watchdog"),
+              mock.patch.object(self.sup, "handle", side_effect=handle)):
+            self.sup.serve()
+        self.assertEqual(seen, ["first"])
+
+    def test_focus_and_stale_scope_operations_are_bounded(self):
+        self.sup.args.focus = "wlrctl"
+        self.sup.args.scope = True
+
+        def run(cmd, *, timeout, **kwargs):
+            self.assertLess(timeout, 20)
+            if cmd[:3] == ["systemctl", "--user", "list-units"]:
+                return subprocess.CompletedProcess(cmd, 0, "couchmix-game-1.scope loaded active running\n")
+            raise subprocess.TimeoutExpired(cmd, timeout)
+
+        with mock.patch.object(sup_mod.subprocess, "run", side_effect=run):
+            self.assertFalse(self.sup.focus("couchmix-game"))
+            self.sup.reap_stale()
+        self.assertTrue(any(e["kind"] == "reap_stale_failed" for e in self._read_events()))
 
     def test_serve_binds_socket_mode_0600_and_exits_cleanly_on_stopping(self):
         sock_dir = tempfile.mkdtemp(prefix="sup-sock-", dir="/tmp")

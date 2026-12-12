@@ -357,6 +357,31 @@ class DirectoryGames(unittest.TestCase):
         self.store.collect_dev_stages(gid)
         self.assertFalse(staged.exists())
 
+    def test_clear_save_reclaims_space_and_recovers_an_interrupted_delete(self):
+        self.release("v1")
+        self.store.install(GID)
+        save = self.store.save_dir(GID)
+        save.mkdir(parents=True)
+        (save / "level").write_bytes(b"old progress")
+        # Stop after the atomic move, then start a fresh store as on reboot.
+        with patch.object(self.store.downloads, "_start_worker"):
+            self.assertTrue(self.store.clear_save(GID)["had_save"])
+        self.assertFalse(save.exists())
+        self.assertEqual(len(list(save.parent.glob(".trash-*"))), 1)
+        save.mkdir()
+        (save / "level").write_bytes(b"new")
+        sibling = save.with_name(save.name + ".cleared-123")
+        sibling.mkdir()
+        (sibling / "level").write_bytes(b"keep")
+        with closing(Store(self.home)) as reopened:
+            worker = reopened.downloads.worker
+            if worker:
+                worker.join(5)
+            self.assertEqual(list(save.parent.glob(".trash-*")), [])
+            self.assertEqual(reopened.storage()["saves_bytes"], 7)
+            self.assertEqual((save / "level").read_bytes(), b"new")
+            self.assertEqual((sibling / "level").read_bytes(), b"keep")
+
     def test_mixed_case_uses_one_history_setting_and_install_key(self):
         self.release("v1")
         mixed = "github:SamPle/Game/GaMe"

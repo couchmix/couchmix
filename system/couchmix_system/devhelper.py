@@ -995,7 +995,8 @@ class Helper:
                     if system_path:
                         self.say(f"system access asked for by {system_path}")
                     result = self._on(how="boot", block=False, system=bool(system_path))
-                elif not key_path:
+                else:
+                    # A bad provisioning file must not skip slot reconciliation.
                     result = self._default_on()
             except (Failed, OSError, subprocess.TimeoutExpired) as e:
                 failure = e

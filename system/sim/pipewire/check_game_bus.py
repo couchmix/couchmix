@@ -1,5 +1,6 @@
 """Measure both Home-menu ramps on a real PipeWire sink monitor."""
 import array
+import json
 import os
 from pathlib import Path
 import struct
@@ -32,6 +33,17 @@ def measure(samples, rate):
         assert 25 <= ms <= 70 and jump < peak * .06, "discontinuous or missing audio ramp"
 
 
+def check_routing():
+    streams = json.loads(subprocess.check_output(["pactl", "--format=json", "list", "sink-inputs"]))
+    bus = next(s for s in streams if s["properties"].get("node.name") == "couchmix-game-bus-out")
+    game = next(s for s in streams if s["properties"].get("media.name") == "game-bus-test")
+    for command in (["set-sink-input-mute", str(bus["index"]), "1"],
+                    ["move-sink-input", str(game["index"]), "usb-c-dock"]):
+        result = subprocess.run(["pactl", *command], capture_output=True, text=True, timeout=5)
+        assert result.returncode and "Access denied" in result.stderr, (command, result)
+    print("ok   Pulse cannot mute the game bus or move game playback off it")
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d) / "steady.wav", Path(d) / "monitor.wav"
@@ -42,9 +54,10 @@ def main():
         fader.reset_open()
         # Even an explicitly selected hardware sink must go through the bus.
         target = "alsa_output.platform-107c701400.hdmi.hdmi-stereo"
-        game = subprocess.Popen(["paplay", "--device", target, str(src)])
+        game = subprocess.Popen(["paplay", "--stream-name=game-bus-test", "--device", target, str(src)])
         try:
             time.sleep(.4)
+            check_routing()
             record = subprocess.Popen(["pw-record", "-P", "{ stream.capture.sink=true }",
                                        "--target", target, "--rate", "48000", "--channels", "2",
                                        "--format", "s16", str(dst)])

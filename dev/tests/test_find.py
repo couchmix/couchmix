@@ -423,6 +423,13 @@ class Find(State):
         self.assertEqual(c["name"], "Couchmix [2Jhello")
         self.assertNotIn("user", c)
 
+    def test_each_console_keeps_its_validated_host(self):
+        found = [{"host": host, "port": 7979,
+                  "txt": {"txtvers": "1", "id": str(i) * 12, "state": "dev"}}
+                 for i, host in enumerate(["one.local", "two.local", "invalid..local"], 1)]
+        consoles = cd.consoles_from(found, {"consoles": {}, "default": None}, {})
+        self.assertEqual([c["host"] for c in consoles], ["one.local", "two.local"])
+
     def test_names_are_cleaned_and_capped(self):
         self.assertEqual(cd.clean_text("  a\tb\nc\x00\u200bd  "), "abcd")
         self.assertEqual(len(cd.clean_text("x" * 500)), NAME_MAX)

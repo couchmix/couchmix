@@ -62,6 +62,7 @@ GRUB = str(bootargs.config_path("grub"))
 SYSTEMD_BOOT = str(bootargs.config_path("systemd-boot"))
 PROFILE = "/etc/couchmix/device.json"
 RELEASE = Path("/etc/couchmix-release")
+DATA = Path("/data")
 RFKILL_STATE = "/var/lib/systemd/rfkill"
 NM_STATE = "/var/lib/NetworkManager/NetworkManager.state"
 IW = "/usr/sbin/iw"
@@ -231,8 +232,9 @@ def main(argv):
         unblock()
     elif re.fullmatch(r"[A-Z]{2}", arg) and known(arg):
         write_cmdline(arg)
-        if not failed and os.path.ismount("/data") and os.path.isdir("/data/system"):
-            write_atomic("/data/system/wifi-country", "persistent Wi-Fi country", arg + "\n")
+        # The live USB uses a bind mount on the root filesystem.
+        if not failed and (DATA / "system").is_dir() and run(["/usr/bin/mountpoint", "-q", "--", str(DATA)])[0] == 0:
+            write_atomic(str(DATA / "system/wifi-country"), "persistent Wi-Fi country", arg + "\n")
         step(f"iw reg set {arg}", [IW, "reg", "set", arg])
         unblock()
         keep_unblocked()

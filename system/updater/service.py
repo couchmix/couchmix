@@ -200,6 +200,12 @@ def dispatch(action):
     apply.CONTROL.mkdir(mode=0o755, exist_ok=True)
     with (apply.CONTROL / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if action == "boot" and load_profile()["install"]["method"] == "fastboot":
+            if board_slot.finish_repair(current):
+                # The old selector booted B or consumed a stale trial. Let
+                # the clean A boot reconcile the journal without a deadline.
+                subprocess.run(["systemctl", "reboot"], check=True)
+                return
         state = load()
         info = board_slot.boot_status()
         if current["SLOT"] != info["running"]:

@@ -229,6 +229,8 @@ class FastbootUnitTests(unittest.TestCase):
 
         boot = self.root / "odin2portal-bootstrap.img"
         boot.write_bytes(_fake_bootimg("console=tty0"))
+        fb.save_layout(partitioned.serial, {**fb.default_layout(partitioned), "root_a_part": 18, "root_b_part": 19},
+                       board="odin2portal", panel="icna3512")
         calls.clear()
         with mock.patch.object(fb, "run_fastboot", side_effect=fake_fb), \
              mock.patch.object(fb, "wait_for_fastboot", return_value=(dev, partitioned)):
@@ -238,6 +240,7 @@ class FastbootUnitTests(unittest.TestCase):
             )
         self.assertTrue(after.has_couchmix_layout)
         self.assertEqual(layout["root_a_part"], 19)
+        self.assertEqual(layout["panel"], "icna3512")
         self.assertEqual(fb.load_layout("496cb7ec"), {**layout, "board": "odin2portal"})
         self.assertEqual(calls[0][:3], ["-s", "496cb7ec", "boot"])
         patched_cmdline = Path(calls[0][3]).read_bytes()[64:576].split(b"\x00", 1)[0].decode("ascii")
@@ -306,7 +309,8 @@ class FastbootUnitTests(unittest.TestCase):
             )
         self.assertEqual([name for name, _ in flashed], ["ROOT_A", "COUCHMIX", "reboot"])
 
-        # Now verify repair_slots flashes ROOT_B then ROOT_A and leaves COUCHMIX/DATA alone.
+        # Verify both roots before flashing either. The repaired OS resets
+        # the existing selector, keeping the device-specific files on the ESP.
         slot_target = fb.FastbootTarget("496cb7ec", "Odin2Portal", True, "OpenABL-1.3", 0x30000000, {
             "COUCHMIX": fb.MIN_ESP_SIZE, "ROOT_A": fb.ROOT_SLOT_SIZE,
             "ROOT_B": fb.ROOT_SLOT_SIZE, "DATA": fb.MIN_DATA_SIZE,
@@ -321,6 +325,11 @@ class FastbootUnitTests(unittest.TestCase):
         })
         with mock.patch.object(fb, "run_fastboot", side_effect=lambda e, a, d, w, **kw: repaired.append(a[2:]) or ""), \
              mock.patch.object(fb.FastbootTarget, "has_couchmix_layout", new_callable=mock.PropertyMock, return_value=True):
+            fake_a.write_bytes(b"short")
+            with self.assertRaisesRegex(Fail, "ROOT_A image size"):
+                fb.repair_slots(Path("fastboot"), small_target, dev, self.root, images={"ROOT_A": fake_a, "ROOT_B": fake_b})
+            self.assertEqual(repaired, [])
+            fake_a.write_bytes(b"A" * 4096)
             fb.repair_slots(Path("fastboot"), small_target, dev, self.root, images={"ROOT_A": fake_a, "ROOT_B": fake_b})
         self.assertEqual([c[0] if c[0] == "reboot" else (c[0], c[1]) for c in repaired],
                          [("flash", "ROOT_B"), ("flash", "ROOT_A"), "reboot"])
@@ -435,6 +444,18 @@ class FastbootCliTests(unittest.TestCase):
             events.clear()
             self.assertEqual(self.run_cli("--console", "1995", "--image", img, "--keep-data", "--yes"), 0)
             self.assertEqual(events, ["read_console", "reboot_console", "wait_fb", ("flash_board", True)])
+
+            # A live panel wins over the cache, an explicit choice over both.
+            layout["panel"] = "icna3512"
+            boot = self.home / "bootstrap.img"
+            boot.write_bytes(_fake_bootimg())
+            fb.save_layout(target.serial, layout, board="odin2portal", panel="vtdr6130")
+            with mock.patch.object(fb, "run_fastboot"), mock.patch.object(fb, "flash_board") as flashed:
+                for flags, expected in [((), "icna3512"), (("--panel", "vtdr6130"), "vtdr6130")]:
+                    self.assertEqual(self.run_cli("--console", "1995", "--image", img, "--repartition",
+                                                  "--bootstrap", boot, *flags, "--yes"), 0)
+                    self.assertEqual(flashed.call_args.kwargs["panel"], expected)
+                    self.assertEqual(fb.load_layout(target.serial)["panel"], expected)
 
     def test_console_repair_flow(self):
         candidate = self.home / "couchmix-ota-odin2portal-v1.2.3.tar.zst"

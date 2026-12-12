@@ -12,6 +12,7 @@ from uuid import UUID
 
 CARD = Path("/boot/couchmix-card")
 CMDLINE = Path("/proc/cmdline")
+PENDING = Path("/etc/couchmix/fastboot-pending")
 STATE_DIR = Path("EFI/couchmix")
 GRUB_HEADER = b"# GRUB Environment Block\n"
 EFI_SOURCE = Path("usr/local/lib/couchmix-updater/BOOTAA64.EFI")
@@ -193,7 +194,7 @@ def partition_uuid(part):
     return str(UUID(output.strip()))
 
 
-def boot_status():
+def running_slots():
     active, esp = mounted(Path("/")), mounted(CARD)
     if active.parent != esp.parent or not (esp / "partition").is_file():
         raise ValueError("running root and ESP are not partitions on the same disk")
@@ -227,6 +228,45 @@ def boot_status():
     if (running is None or [a for a in args if a.startswith("couchmix.slot=")] != [f"couchmix.slot={running}"]
             or [a for a in args if a.startswith("root=")] != [f"root=PARTUUID={partition_uuid(active)}"]):
         raise ValueError("kernel root and slot disagree with mounted storage")
+    return running, args, siblings[b_num if running == "A" else a_num][0]
+
+
+def finish_repair(current):
+    """Recover the selector even when neither GRUB record is readable.
+
+    OpenABL flashes roots without reading the provisioned ESP. A factory
+    install only writes A, and even an older OTA installer only writes one
+    slot. Require matching, unused build markers on *both* verified roots.
+    """
+    if not PENDING.exists():
+        return False
+    running, args, other = running_slots()
+    if running != current["SLOT"]:
+        raise ValueError("mounted root does not match bootloader selection")
+    token = PENDING.read_bytes()
+    number = (other / "dev").read_text().strip()
+    # Read only. An empty factory B or a previously booted root has no token.
+    result = subprocess.run(["debugfs", "-R", f"cat {PENDING}", f"/dev/block/{number}"],
+                            capture_output=True, timeout=10, check=True)
+    repaired = bool(token and result.stdout == token)
+    if repaired:
+        state = CARD / STATE_DIR
+        durable_write(CARD / "couchmix-repaired", (current["VERSION"] + "\n").encode("ascii"))
+        write_env(state / "backup.env", backup_record="CMXA")
+        write_env(state / "grubenv", committed_slot="A", trial_slot="")
+    # Consume only after the shared marker and both selectors are durable.
+    # Repeating the writes after a power cut before this point is safe.
+    PENDING.unlink()
+    directory = os.open(PENDING.parent, os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    return repaired and (running != "A" or "couchmix.trial=1" in args)
+
+
+def boot_status():
+    running, args, _ = running_slots()
     state = CARD / STATE_DIR
     env = read_env(state / "grubenv")
     default = env.get("committed_slot")

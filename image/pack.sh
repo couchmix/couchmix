@@ -25,6 +25,10 @@ if [[ $BOARD == pi5 ]]; then
     firmware=$work/pi-firmware
     mv "$root/boot/firmware" "$firmware"
     install -d -m 755 "$root/boot/firmware"
+elif [[ $BOARD == odin2portal ]]; then
+    # Only Fastboot repair writes both pristine roots from the same build.
+    # The first boot can then reset the selector without replacing the ESP.
+    cat /proc/sys/kernel/random/uuid >"$root/etc/couchmix/fastboot-pending"
 fi
 for slot in A B; do
     cp "$base_release" "$root/etc/couchmix-release"

@@ -346,8 +346,9 @@ class HardeningAndAudioTest(unittest.TestCase):
             self.assertIn(needle, wp)
 
         pw_pulse = read("console", "pi", "pipewire", "50-couchmix-no-record.conf")
-        for needle in ("pulse.rules", "quirks = [ block-record-stream ]",
+        for needle in ("pulse.rules", "quirks = [ block-record-stream block-sink-volume block-source-volume ]",
                        '{ pulse.server.type = "~.*" }', '{ pulse.server.type = null }',
+                       '{ address = "unix:native" client.access = "restricted" }',
                        "pulse.properties", "pulse.allow-module-loading = false"):
             self.assertIn(needle, pw_pulse)
         for line in pw_pulse.splitlines():

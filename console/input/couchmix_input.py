@@ -695,6 +695,7 @@ class SDL:
             "SDL_GameControllerClose": (None, [vp]),
             "SDL_GameControllerName": (cp, [vp]),
             "SDL_GameControllerGetBindForButton": (self.Bind, [vp, i]),
+            "SDL_GameControllerGetBindForAxis": (self.Bind, [vp, i]),
             "SDL_GameControllerRumble": (i, [vp, ctypes.c_uint16, ctypes.c_uint16, ctypes.c_uint32]),
             "SDL_GameControllerGetButton": (ctypes.c_uint8, [vp, i]),
             "SDL_GameControllerGetAxis": (ctypes.c_int16, [vp, i]),
@@ -818,6 +819,11 @@ class SDL:
 
     def axis(self, gc, axis):
         return int(self.lib.SDL_GameControllerGetAxis(gc, axis))
+
+    def stick_axes(self, gc):
+        """Raw joystick axes bound to the two sticks, in SDL's numbering."""
+        binds = (self.lib.SDL_GameControllerGetBindForAxis(gc, i) for i in range(4))
+        return {b.a for b in binds if b.type == 2}  # SDL_CONTROLLER_BINDTYPE_AXIS
 
 
 IN_ATTRIB, IN_MOVED_TO, IN_CREATE, IN_DELETE = 0x004, 0x080, 0x100, 0x200
@@ -1474,8 +1480,12 @@ class Service:
             return None
         pads_dir = getattr(self.args, "pads_dir", virtualpad.PADS_DIR)
         try:
-            vp = (virtualpad.dev_pad(slot, pads_dir) if isinstance(p, DevPad)
-                  else virtualpad.VirtualPad(slot, p.node, home_button=p.guide, pads_dir=pads_dir))
+            if isinstance(p, DevPad):
+                vp = virtualpad.dev_pad(slot, pads_dir)
+            else:
+                sticks = self.sdl.stick_axes(p.gc) if self.sdl and p.gc else None
+                vp = virtualpad.VirtualPad(slot, p.node, home_button=p.guide, pads_dir=pads_dir,
+                                           stick_axes=sticks)
         except (OSError, TypeError, AttributeError) as e:  # no /dev/uinput, no access, no evdev
             self.log("virtual_pad", slot=slot, error=str(e))
             return None
@@ -1504,6 +1514,14 @@ class Service:
         numbers them in)."""
         self.game_slots = {s: {"key": k, "connected": True} for s, k in self.slots.by_slot.items()}
         self.make_clones()
+
+    def release_game_slots(self):
+        """Keep the game's numbering for the pads still here, or the
+        player order set during pause. Drop any disconnected pads."""
+        order = self.slots.wire() if self.ordered or not self.game_slots else {
+            s: v["key"] for s, v in self.game_slots.items()}
+        self.slots.adopt(order, self.connected_keys())
+        self.game_slots = {}
 
     def make_clones(self):
         """Each slot's clone, in slot order; then, while the game is
@@ -1555,7 +1573,7 @@ class Service:
         each effect says (0: until it's stopped)."""
         now = time.monotonic()
         for vp, plays in self.ff.plays():
-            if self.virtual.get(vp.slot) is not vp:  # its game over since
+            if self.state not in GAME_OWNS_INPUT or self.virtual.get(vp.slot) is not vp:
                 continue
             slot = self.game_slots.get(vp.slot)
             p = next((q for q in self.pads.values() if slot and q.key == slot["key"]), None)
@@ -1855,8 +1873,14 @@ class Service:
         self.synced = False
         self.sup_tried = time.monotonic()
         if self.state is not None:
+            # We won't see the game's transition to idle. A supervisor
+            # still running a game gives us its slots again in status.
+            if self.state in GAME_OWNS_SLOTS:
+                for p in self.pads.values():
+                    self.stop_motors(p, self.sup_tried)
+                self.drop_virtual()
+                self.release_game_slots()
             self.state = None
-            self.game_slots = {}
             self.publish_pads()
         self.log("supervisor", connected=False)
 
@@ -1917,19 +1941,8 @@ class Service:
             if self.state not in GAME_OWNS_SLOTS and prev in GAME_OWNS_SLOTS:
                 self.drop_virtual()
             if self.state == "idle" and prev in GAME_OWNS_SLOTS:
-                # Back in the library: keep the game's numbering for the pads
-                # still here, and number any it didn't; or the order the
-                # player set while it was suspended.
-                if self.ordered:
-                    self.slots.adopt(self.slots.wire(), self.connected_keys())
-                elif self.game_slots:
-                    self.slots.adopt({s: v["key"] for s, v in self.game_slots.items()},
-                                     self.connected_keys())
-                else:
-                    for key in self.connected_keys():
-                        self.slots.assign(key)
+                self.release_game_slots()
                 self.ordered = False
-                self.game_slots = {}
                 self.push_slots()
             elif self.state in GAME_OWNS_SLOTS and prev not in GAME_OWNS_SLOTS:
                 self.game_started()
@@ -2231,6 +2244,8 @@ class Service:
                 return self.sup_lost()
             for msg in msgs:
                 self.handle_sup(msg)
+                if not self.sup:  # a reply failed, dropping this connection
+                    return
 
     def run(self):
         try:
