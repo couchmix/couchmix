@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from game_fixture import Supervisor, fake_runner, fake_starts, stage_game
+from game_fixture import Supervisor, fake_runner, fake_starts, set_fake_mode, stage_game
 from library.registry import directory_record
 from library.store import Store
 from supervisor.clear_parent_pin import clear
@@ -192,7 +192,9 @@ class Family(unittest.TestCase):
         self.assertFalse(self.c.call("parental_clear")["ok"])
         self.ok("parental_unlock", pin=PIN)
         self.assertIn("dev:local", self.ids())
+        set_fake_mode(self.sup.root, "no_save")
         self.start(id="dev:local")
+        self.assertIsNotNone(other.wait_event("game_pid", cart="dev:local"), self.sup.output())
         mark = other.mark()
         self.c.close()
         self.assertIsNotNone(other.wait_event("state", mark, state="paused", game="restricted"))
@@ -251,8 +253,12 @@ class Family(unittest.TestCase):
         self.quit()
 
     def test_setup_while_paused_and_relock_without_switching(self):
+        set_fake_mode(self.sup.root, "no_save")
         gid = self.game["id"]
         self.assertIn("--block-fd", self.start(id=gid)["flags"])
+        # PID discovery runs separately from the running state. Drain this
+        # unrestricted launch event before checking everything sent at setup.
+        self.assertIsNotNone(self.c.wait_event("game_pid", cart=gid), self.sup.output())
         self.ok("home")
         mark = self.c.mark()
         token = self.enable()
