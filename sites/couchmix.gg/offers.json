@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-11T19:54:39Z",
+  "updated_at": "2026-12-12T23:12:12Z",
   "fx_usd": {
-    "date": "2026-12-11",
+    "date": "2026-12-12",
     "rates": {
-      "CAD": 1.4348,
-      "CNY": 6.6733,
-      "EUR": 0.92335,
-      "GBP": 0.77031,
-      "HKD": 7.8377,
+      "CAD": 1.4343,
+      "CNY": 6.6737,
+      "EUR": 0.92404,
+      "GBP": 0.77061,
+      "HKD": 7.8376,
       "USD": 1.0,
-      "VND": 26030.0
+      "VND": 26034.0
     }
   },
   "offers": {
@@ -25,7 +25,7 @@
       "price_usd": 259.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:10:03Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:ayn-odin-2-portal|AYN|Max · 16 GB / 1 TB": {
       "item_type": "device",
@@ -38,7 +38,7 @@
       "price_usd": 449.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:10:03Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:ayn-odin-2-portal|AYN|Pro · 12 GB / 512 GB": {
       "item_type": "device",
@@ -51,7 +51,7 @@
       "price_usd": 369.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:10:03Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:raspberry-pi-5|Adafruit|4 GB": {
       "item_type": "device",
@@ -64,7 +64,7 @@
       "price_usd": 130.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:02:59Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:raspberry-pi-5|BerryBase|4 GB": {
       "item_type": "device",
@@ -74,10 +74,10 @@
       "url": "https://www.berrybase.de/raspberry-pi-5-4gb-ram",
       "price": 127.9,
       "currency": "EUR",
-      "price_usd": 138.39,
+      "price_usd": 138.41,
       "availability": "limited",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:02:59Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:raspberry-pi-5|CanaKit|4 GB": {
       "item_type": "device",
@@ -90,7 +90,7 @@
       "price_usd": 110.0,
       "availability": "unknown",
       "source": "opengraph",
-      "checked_at": "2026-12-11T19:02:59Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:raspberry-pi-5|Pimoroni|4 GB": {
       "item_type": "device",
@@ -100,10 +100,10 @@
       "url": "https://shop.pimoroni.com/products/raspberry-pi-5?variant=41044580204627",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 136.83,
+      "price_usd": 137.03,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:02:59Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:raspberry-pi-5|The Pi Hut|4 GB": {
       "item_type": "device",
@@ -113,10 +113,10 @@
       "url": "https://thepihut.com/products/raspberry-pi-5?variant=42531604922563",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 136.83,
+      "price_usd": 137.03,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:02:59Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:rock-5c|ALLNET China|2 GB": {
       "item_type": "device",
@@ -129,7 +129,7 @@
       "price_usd": 99.99,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:54:39Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:rock-5c|Arace Tech|2 GB": {
       "item_type": "device",
@@ -142,7 +142,7 @@
       "price_usd": 69.0,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:54:39Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:rock-5c|ameriDroid|2 GB": {
       "item_type": "device",
@@ -155,7 +155,7 @@
       "price_usd": 108.95,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:54:39Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:rock-5c|ameriDroid|4 GB": {
       "item_type": "device",
@@ -168,7 +168,7 @@
       "price_usd": 220.95,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:54:39Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:rock-5c|ameriDroid|8 GB": {
       "item_type": "device",
@@ -181,7 +181,7 @@
       "price_usd": 249.95,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-11T19:54:39Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     },
     "device:wo-we-h7|wo-we|8 GB / 256 GB": {
       "item_type": "device",
@@ -194,7 +194,7 @@
       "price_usd": 239.99,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-11T19:02:23Z"
+      "checked_at": "2026-12-12T23:12:12Z"
     }
   }
 }
