@@ -9,12 +9,13 @@ import time
 import unittest
 from unittest.mock import patch
 
-from game_fixture import Client
-from library import itch, itch_directory
+from game_fixture import Client, stage_game
+from library import catalog, itch, itch_catalog, itch_directory
 from library.github import ReleaseError
-from library.itch_player import Player
+from library.itch_player import Player, guarded
 from library.store import Store, fsync_dir
 from supervisor import couchmix_supervisor, itch_config
+from test_itch_directory import document, github_doc
 from test_itch_player import GID, ID, PROJECT, PUBLIC, Provider, LINK, package, upload
 
 PIN = "01374568"
@@ -335,6 +336,54 @@ class Journey(unittest.TestCase):
         self.assertFalse(self.sup.library.installing)
         self.assertFalse(list(self.store.itch_root.glob("*/*")))
 
+    def test_authorized_transfer_survives_launch_and_resume_of_another_game(self):
+        stage_game(self.store.dev, "other")
+        self.store.register("other")
+        self.fake.authorized = True
+        self.detail()
+        original = self.service.player.download
+
+        def during_transfer(*args):
+            # Run the real launch and resume transitions without spawning a game.
+            self.assertEqual(self.sup.launch(GID)["error"], "downloading")
+            with patch.object(self.sup, "start_when_ready"):
+                self.assertIsNone(self.sup.launch("dev:other"))
+            try:
+                self.assertIsNotNone(self.service.active)
+                with self.sup.lock:
+                    self.sup.game.paused = True
+                    self.sup.set_state("paused")
+                self.assertTrue(self.sup.resume()["ok"])
+                self.assertIsNotNone(self.service.active)
+                return original(*args)
+            finally:
+                with self.sup.lock:
+                    self.sup.release_install(self.sup.game)
+                    self.sup.game = None
+                    self.sup.set_state("idle")
+
+        with patch.object(self.service.player, "download", during_transfer):
+            self.start("install")
+            self.state("done")
+        self.assertEqual(self.store.game(GID)["itch_release"]["edition"], "full")
+
+    def test_game_launch_still_cancels_checkout(self):
+        stage_game(self.store.dev, "other")
+        self.store.register("other")
+        self.detail()
+        self.start("buy")
+        self.state("checkout")
+        with patch.object(self.sup, "start_when_ready"):
+            self.assertIsNone(self.sup.launch("dev:other"))
+        try:
+            self.assertIsNone(self.service.active)
+            self.assertFalse(self.c.call("itch_recheck", operation=self.name)["ok"])
+        finally:
+            with self.sup.lock:
+                self.sup.release_install(self.sup.game)
+                self.sup.game = None
+                self.sup.set_state("idle")
+
     def test_disconnect_elsewhere_ends_both_transfer_and_operation(self):
         self.fake.authorized = True
         self.detail()
@@ -461,7 +510,14 @@ class Journey(unittest.TestCase):
             self.fake.has_key = True
             self.ok("itch_recheck", operation=self.name)
             self.state("recovery")
-            clock.return_value = 401
+            with self.sup.lock:
+                op = self.service.active
+                clock.return_value = 401
+                # An authorization guard can observe expiry from inside the
+                # HTTP adapter before the polling loop checks its deadline.
+                with guarded(lambda: self.service._check(op)), self.assertRaises(ReleaseError) as error:
+                    self.service.player.keys(LINK, ID)
+                self.assertEqual(error.exception.kind, "expired")
             self.assertEqual(self.state("error")["error"], "expired")
         self.fake.authorized = True
         self.assertFalse(self.c.call("itch_recheck", operation=self.name)["ok"])
@@ -576,12 +632,40 @@ class Journey(unittest.TestCase):
             directory.notify()
             return original(*args)
 
-        with patch.object(self.service.player, "download", during_transfer):
+        resolve = self.store.itch.resolve
+
+        def republish_during_final_lookup(*args, **kwargs):
+            result = resolve(*args, **kwargs)
+            if directory.state.generation == stamp + 1:
+                # Publish just before the second identity check in live().
+                directory.state = itch_directory.Snapshot(stamp + 2, {GID: row})
+            return result
+
+        with patch.object(self.service.player, "download", during_transfer), \
+                patch.object(self.store.itch, "resolve", republish_during_final_lookup):
             self.start("buy")
             self.state("checkout")
             self.fake.authorized = self.fake.has_key = True
             self.state("done")
+        self.assertEqual(directory.state.generation, stamp + 2)
         self.assertEqual(self.store.games()[0]["edition"], "full")
+
+    def test_retry_migration_keeps_existing_update_hint(self):
+        self.detail()
+        self.start("demo")
+        self.state("done")
+        game = self.store.game(GID)
+        channel = game["itch_release"]["channel"]
+        now = time.time()
+        self.store.itch.observed(game, {"channels": {channel: "v1.1.0"}}, now)
+        db = self.store.db
+        with db:
+            db.execute("ALTER TABLE itch_checks DROP COLUMN retry_at")
+            self.store.itch.schema(db)
+            self.store.itch.schema(db)
+        hint = db.execute("SELECT checked_at, channel, version, retry_at FROM itch_checks WHERE game=?", (GID,))
+        self.assertEqual(tuple(hint.fetchone()), (now, channel, "v1.1.0", None))
+        self.assertIsNone(self.store.itch.next_check(3600))
 
     def test_failed_update_poll_advances_a_future_timestamp(self):
         self.detail()
@@ -590,9 +674,54 @@ class Journey(unittest.TestCase):
         game = self.store.game(GID)
         self.store.itch.observed(game, {"channels": {}}, time.time() + 3600)
         self.assertEqual(self.store.itch.next_check(3600), GID)
-        with patch.object(self.store.itch, "live", side_effect=OSError), self.assertRaises(OSError):
+        now = time.time()
+        with patch("time.time", return_value=now) as clock:
+            with patch.object(self.store.itch, "live", side_effect=OSError), self.assertRaises(OSError):
+                self.service.poll_once()
+            self.assertIsNone(self.store.itch.next_check(3600))
+            clock.return_value += self.sup.library.poll_spacing
+            self.assertEqual(self.store.itch.next_check(3600), GID)
             self.service.poll_once()
-        self.assertIsNone(self.store.itch.next_check(3600))
+            clock.return_value += self.sup.library.poll_spacing
+            self.assertIsNone(self.store.itch.next_check(3600))
+
+    def test_authenticated_poll_outage_keeps_version_and_retries_next_round(self):
+        self.detail()
+        self.start("demo")
+        self.state("done")
+        game = self.store.game(GID)
+        channel = game["itch_release"]["channel"]
+        self.store.itch.observed(game, {"channels": {channel: "v1.0.0"}}, time.time() - 86400)
+        with patch("time.time", return_value=time.time()) as clock:
+            with patch.object(self.service.player, "access", side_effect=ReleaseError("server", "Temporary")):
+                self.service.poll_once()
+            self.assertIsNone(self.store.itch.next_check(3600))
+            self.assertEqual(self.store.db.execute("SELECT version FROM itch_checks").fetchone()[0], "v1.0.0")
+            clock.return_value += self.sup.library.poll_spacing
+            start = clock.return_value
+
+            def busy(*args):
+                clock.return_value += 2
+                raise ReleaseError("busy", "Try later.")
+
+            with patch.object(self.service.player, "access", busy):
+                self.service.poll_once()
+            clock.return_value = start + self.sup.library.poll_spacing
+            self.assertEqual(self.store.itch.next_check(3600), GID)
+            self.fake.demo = upload("demo", seq=2)
+            self.service.poll_once()
+            self.assertTrue(self.service.updates[GID][-1])
+            clock.return_value += self.sup.library.poll_spacing
+            self.assertIsNone(self.store.itch.next_check(3600))
+
+    def test_denied_authenticated_poll_retains_public_version(self):
+        self.detail()
+        self.start("demo")
+        self.state("done")
+        with patch.object(self.service.player, "access", side_effect=ReleaseError("denied", "Not available.")):
+            self.service.poll_once()
+        hint = self.store.db.execute("SELECT version, retry_at FROM itch_checks WHERE game=?", (GID,)).fetchone()
+        self.assertEqual(tuple(hint), ("v1.0.0", None))
 
     def test_non_usd_price_and_partial_processing(self):
         self.fake.public.routes[PUBLIC["links"]["self"] + "/data.json"] = dict(PUBLIC, price="€4,99")
@@ -602,6 +731,142 @@ class Journey(unittest.TestCase):
         actions = self.detail()["itch_actions"]
         self.assertIn("demo", actions)
         self.assertNotIn("buy", actions)
+
+    def test_checkout_survives_republication_but_not_withdrawal(self):
+        directory = self.store.itch.directory
+        directory.clock.marker = self.home / "marker"
+        directory.clock.marker.touch()
+        stamp = int(time.time()) - 10
+        row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
+        directory.state = itch_directory.Snapshot(stamp, {GID: row})
+        self.detail(itch_directory.identity(row, stamp))
+        self.start("buy")
+        self.state("checkout")
+        deadline = self.service.active.deadline
+        directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
+        # A poll can observe the new snapshot before the notification.
+        self.service._check(self.service.active)
+        directory.notify()
+        self.assertEqual(self.service.active.expected, itch_directory.identity(row, stamp + 1))
+        self.assertEqual(self.service.active.deadline, deadline)
+        self.ok("itch_recheck", operation=self.name)
+        self.state("recovery")
+        directory.state = itch_directory.Snapshot(stamp + 2, {})
+        directory.notify()
+        self.assertEqual(self.state("error")["error"], "catalog_mismatch")
+        self.assertIsNone(self.service.active)
+        self.assertFalse(self.c.events("download"))
+
+    def test_pairing_survives_unchanged_refresh_but_rejects_a_new_slug(self):
+        directory = self.store.itch.directory
+        stamp = int(time.time()) - 10
+        row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
+        directory.state = itch_directory.Snapshot(stamp, {GID: row})
+        self.detail(itch_directory.identity(row, stamp))
+        finish = threading.Event()
+        receiver = Receiver()
+
+        def wait_for_phone():
+            if not finish.wait(5):
+                raise TimeoutError()
+            return "code", "verifier"
+
+        receiver.wait = wait_for_phone
+        self.service.receiver = lambda **kw: receiver
+        try:
+            self.start("buy")
+            self.state("pairing")
+            directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
+            self.service._check(self.service.active)
+            directory.notify()
+            self.assertFalse(receiver.canceled)
+            directory.state = itch_directory.Snapshot(stamp + 2, {GID: dict(row, slug="different")})
+            directory.notify()
+            self.assertEqual(self.state("error")["error"], "catalog_mismatch")
+            self.assertTrue(receiver.canceled)
+        finally:
+            finish.set()
+        self.assertFalse(self.ok("itch_account")["connected"])
+
+    def test_stale_page_and_intent_require_a_reload_before_starting(self):
+        directory = self.store.itch.directory
+        stamp = int(time.time()) - 10
+        row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
+        directory.state = itch_directory.Snapshot(stamp, {GID: row})
+        self.detail(itch_directory.identity(row, stamp))
+        directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
+        for cmd, extra in (("itch_start", dict(operation="a" * 16, action="buy")), ("game", {})):
+            reply = self.c.call(cmd, **self.page, **extra)
+            self.assertEqual((reply["error"], reply["itch_generation"]), ("catalog_refresh", stamp + 1))
+        self.assertIsNone(self.service.active)
+        self.assertIsNotNone(directory.state.entry(GID))
+
+    def test_checkout_worker_reports_new_generation_before_notice_on_clock_loss(self):
+        directory = self.store.itch.directory
+        directory.clock.marker = self.home / "marker"
+        directory.clock.marker.touch()
+        stamp = int(time.time()) - 10
+        row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
+        directory.state = itch_directory.Snapshot(stamp, {GID: row})
+        self.detail(itch_directory.identity(row, stamp))
+        self.start("buy")
+        self.state("checkout")
+        with self.sup.lock:
+            directory.clock.marker.unlink()
+            directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
+        error = self.state("error")
+        self.assertEqual((error["error"], error["itch_generation"]), ("catalog_expired", stamp + 1))
+        directory.notify()
+        self.assertNotIn("buy", self.detail(itch_directory.identity(row, stamp + 1))["itch_actions"])
+
+    def test_pre_sync_partial_search_completes_after_other_provider_fails(self):
+        self.store.client.directory.clock.marker = self.home / "not-synced"
+        self.fake.public.routes[itch_catalog.URL] = document(int(time.time()) + 3600)
+        self.store.itch.directory.refresh_background()
+        self.assertTrue(self.store.itch.directory.pending)
+        self.assertTrue(self.store.itch.search("star")["loading"])
+        with self.assertRaises(ReleaseError):
+            self.store.client.directory.refresh_background()
+        result = self.store.itch.search("star")
+        self.assertFalse(result["loading"])
+        self.assertEqual([g["source"] for g in result["games"]], ["itch"])
+
+    def test_cold_search_keeps_loading_until_both_providers_answer(self):
+        stamp = int(time.time()) - 30
+        self.fake.public.routes.update({catalog.URL: github_doc(stamp), itch_catalog.URL: document(stamp)})
+        ready = {url: threading.Event() for url in (catalog.URL, itch_catalog.URL)}
+
+        def fetch(request, timeout):
+            if not ready[request.full_url].wait(5):
+                raise TimeoutError
+            return self.fake.public.open(request, timeout)
+
+        self.store.client.open = fetch
+        try:
+            first = self.ok("github_search", query="star", providers=True)
+            self.assertTrue(first["loading"])
+            self.assertFalse(first["games"])
+            ready[itch_catalog.URL].set()
+            self.assertTrue(self.c.wait_event("catalog_changed", provider="itch", timeout=2))
+            partial = self.ok("github_search", query="star", providers=True)
+            self.assertTrue(partial["loading"])
+            self.assertEqual([g["source"] for g in partial["games"]], ["itch"])
+            ready[catalog.URL].set()
+            self.assertTrue(self.c.wait(lambda m: m.get("event") == "catalog_changed"
+                                        and m.get("provider", "github") == "github", timeout=2))
+            complete = self.ok("github_search", query="star", providers=True)
+            self.assertFalse(complete["loading"])
+            self.assertEqual([g["source"] for g in complete["games"]], ["github", "itch"])
+        finally:
+            for event in ready.values():
+                event.set()
+
+    def test_cold_search_announces_unavailability_only_after_both_fail(self):
+        self.c.call("github_search", query="star", providers=True)
+        self.assertTrue(self.c.wait_event("catalog_changed", provider="itch", timeout=2))
+        self.assertTrue(self.c.wait(lambda m: m.get("event") == "catalog_changed"
+                                    and m.get("provider", "github") == "github", timeout=2))
+        self.assertEqual(self.c.call("github_search", query="star", providers=True)["error"], "catalog_unavailable")
 
     def test_catalog_expiry_and_recycled_address(self):
         directory = self.store.itch.directory

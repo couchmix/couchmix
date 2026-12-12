@@ -24,6 +24,7 @@ ERRORS = {
     "missing_key": "Claim the game from your receipt, then check again.",
     "account_mismatch": "Use the account that owns this game. You can switch in Settings.",
     "catalog_expired": "Reconnect to the internet to refresh this listing before checkout.",
+    "catalog_refresh": "The catalog was refreshed. Try again.",
     "itch_disabled": "itch.io installs are unavailable on this console.",
     "itch_unavailable": "Connect your phone and console to the same private network and try again.",
     "wrong_account": "Use the account that owns the game. You can switch in Settings.",
@@ -268,6 +269,13 @@ class ItchScreens:
                 else:
                     self.say(error_message(msg))
                     if gid:
+                        # The worker can see the new snapshot before catalog_changed.
+                        # Reload the same identity without retrying a purchase.
+                        generation = msg.get("itch_generation")
+                        if (msg.get("error") in ("catalog_expired", "catalog_refresh")
+                                and type(generation) is int and self.page_identity
+                                and "generation" in self.page_identity and generation > self.page_identity["generation"]):
+                            self.page_identity = {**self.page_identity, "generation": generation}
                         self.send_game_cmd("game", gid)
             elif gid:
                 self.send_game_cmd("game", gid)

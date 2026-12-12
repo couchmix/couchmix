@@ -740,13 +740,21 @@ def refusal(r):
 
 
 class LocalConfig:
-    def __init__(self, root, *, slug=None):
+    def __init__(self, root, *, slug=None, publishing=False):
         from kit.new import game_title
-        from library.catalog import load_json
         self.root = Path(root).resolve()
         self.dir = str(self.root)
         self.path = self.root / PROJECT_FILE
-        self.cfg = load_json(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+        # Local commands retain the kit's historical JSON behavior. Never
+        # choose or rewrite a publication destination from ambiguous JSON.
+        if publishing:
+            from library.catalog import load_json as parse
+        else:
+            parse = json.loads
+        try:
+            self.cfg = parse(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+        except (ValueError, RecursionError) as exc:
+            raise Fail(f"Can't read {self.path}: {exc}") from exc
         if not isinstance(self.cfg, dict):
             raise Fail(f"{self.path} must contain a JSON object")
         self.title = self.cfg.get("name") or game_title(slug or self.root.name)
@@ -760,13 +768,17 @@ class LocalConfig:
 
 
 class Project(LocalConfig):
-    def __init__(self, start, game=None):
+    @classmethod
+    def for_publish(cls, start, game=None):
+        return cls(start, game, publishing=True)
+
+    def __init__(self, start, game=None, *, publishing=False):
         from kit import catalog
         start = Path(start).resolve()
         if not start.is_dir():
             raise Fail(f"{start} isn't a game directory")
         self.repo, self.name, root, games = catalog.select(start, game)
-        super().__init__(root, slug=self.name)
+        super().__init__(root, slug=self.name, publishing=publishing)
         self.nested = self.nested_games(games)
         self.manifest_path = self.repo / "couchmix.json"
         self.game = "dev:" + self.name
@@ -1178,7 +1190,7 @@ def cmd_pack(args):
 def cmd_publish_target(args):
     from kit import itch_target
     try:
-        report = itch_target.configure(args, Project(".", args.game))
+        report = itch_target.configure(args, Project.for_publish(".", args.game))
     except (OSError, ValueError, Fail) as error:
         if not args.json:
             raise Fail(str(error)) from error
@@ -1191,13 +1203,13 @@ def cmd_publish_target(args):
 
 def cmd_itch_ci(args):
     from kit import itch_workflow
-    return itch_workflow.run(args, Project)
+    return itch_workflow.run(args, Project.for_publish)
 
 
 def cmd_release(args):
     from kit import itch_target, publish
     try:
-        project = Project(".", args.game)
+        project = Project.for_publish(".", args.game)
         project.arch = args.arch
         target = itch_target.selected(project)
         if target:
@@ -1223,7 +1235,7 @@ def cmd_release(args):
 def cmd_submit(args):
     from kit import submit
     try:
-        report = submit.run(args, project_factory=Project)
+        report = submit.run(args, project_factory=Project.for_publish)
     except (OSError, ValueError, Fail) as e:
         if not args.json:
             raise Fail(str(e)) from e
@@ -1243,7 +1255,7 @@ def cmd_github_action(args):
         argv = action.release_argv(env, arch=args.arch)
         action.credentials(env)
         release_args = args.release_parser.parse_args(argv)
-        project = Project(".", release_args.game)
+        project = Project.for_publish(".", release_args.game)
         from kit import itch_target
         if itch_target.selected(project):
             raise Fail("This game publishes to itch.io. Disable its GitHub Release workflow.")

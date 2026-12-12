@@ -1,9 +1,11 @@
 """Unconnected browsing, independent payment trust and bounded merged replies."""
 
 import base64
+from contextlib import closing
 import io
 import json
 from pathlib import Path
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -54,6 +56,17 @@ class Offline(unittest.TestCase):
         if isinstance(data, Exception):
             raise data
         return io.BytesIO(data)
+
+    def test_corrupt_cache_is_a_cold_start_until_refresh(self):
+        self.directory.refresh()
+        with closing(sqlite3.connect(self.directory.database)) as db, db:
+            db.execute("UPDATE catalog SET body=?", (b"broken",))
+        cold = itch_directory.ItchDirectory(self.client)
+        self.assertTrue(cold.initial_load)
+        cold.refresh_background()
+        self.assertFalse(cold.initial_load)
+        self.assertEqual(cold.state.generation, NOW)
+        self.assertFalse(itch_directory.ItchDirectory(self.client).initial_load)
 
     def test_provider_offline_does_not_delay_other_provider(self):
         waiting = threading.Event()
@@ -146,6 +159,23 @@ class Offline(unittest.TestCase):
         client.directory.clock.marker.touch()
         self.clock.return_value = NOW + 10
         self.assertEqual(cached.freshness(), (NOW, True))
+
+    def test_only_the_same_listing_can_advance_an_active_checkout(self):
+        self.directory.refresh()
+        expected = itch_directory.identity(GAME, NOW)
+        self.routes[itch_catalog.URL] = document(NOW + 1)
+        self.directory.refresh(force=True)
+        self.assertIsNone(self.directory.approved(ID, expected, checkout=True))
+        for change in (dict(project="new/star-hop"), dict(slug="other"), dict(generation=NOW + 2),
+                       dict(generation=-1)):
+            other = {**expected, **change}
+            self.assertIsNone(self.directory.approved(ID, other, checkout=True, advance=True))
+            self.assertEqual(other, {**expected, **change})
+        self.assertEqual(self.directory.approved(ID, expected, checkout=True, advance=True), GAME)
+        self.assertEqual(expected, itch_directory.identity(GAME, NOW + 1))
+        self.assertEqual(self.directory.approved(ID, itch_directory.identity(GAME, 0), advance=True), GAME)
+        self.clock.return_value = NOW + 1 + catalog.SUPPORT_TTL
+        self.assertIsNone(self.directory.approved(ID, expected, checkout=True, advance=True))
 
     def test_freshness_uses_generation_and_isolated_approval(self):
         self.directory.refresh()

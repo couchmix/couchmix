@@ -227,8 +227,18 @@ class PlayerTests(unittest.TestCase):
         with patch("time.time", return_value=1):
             self.assertEqual(itch_player._retry_after("Wed, 21 Oct 2015 07:28:00 GMT"), 3600)
 
+    def test_missing_demo_flag_does_not_confuse_edition_or_grant_access(self):
+        del self.fake.full["demo"]
+        self.assertIsNone(self.player.access(LINK, ID, self.channel).build)
+        self.fake.authorized = True
+        self.assertEqual(self.player.access(LINK, ID, self.channel).build.edition, "full")
+        del self.fake.demo["demo"]
+        with self.assertRaises(ReleaseError):
+            self.player.access(LINK, ID, itch.channel(host_arch(), "demo"))
+
     def test_invalid_upload_and_pending(self):
         for change in (dict(demo=True), dict(preorder=True), dict(storage="external"), dict(id=True),
+                       dict(demo=None), dict(demo=0), dict(demo="false"),
                        dict(build=None), dict(platforms={"linux": "386"}), dict(type="soundtrack"),
                        dict(build=dict(upload()["build"], user_version=None)),
                        dict(build=dict(upload()["build"], game_id=7)), dict(build=dict(upload()["build"], state="queued"))):
@@ -236,6 +246,27 @@ class PlayerTests(unittest.TestCase):
                 itch_player.select([dict(upload(), **change)], ID, self.channel, None)
         with self.assertRaises(ReleaseError):
             itch_player.select([upload(), upload()], ID, self.channel, None)
+
+    def test_steady_transfer_can_exceed_thirty_minutes_and_stalls_still_fail(self):
+        # Each read finishes inside the transport's 12-second socket timeout.
+        response = Response(b"x" * 400)
+        now = 0
+
+        def slow_read(size):
+            nonlocal now
+            now += 5
+            return response.read(1)
+
+        player = itch_player.Player(lambda *args: response, clock=lambda: now)
+        with patch.object(response, "read1", slow_read):
+            player._spool(SIGNED, self.zip, None, lambda: None)
+        self.assertGreater(now, 1800)
+        self.assertEqual(self.zip.read_bytes(), b"x" * 400)
+
+        response = Response()
+        with patch.object(response, "read1", side_effect=[b"x", TimeoutError()]), self.assertRaises(ReleaseError) as cm:
+            player._spool(SIGNED, self.zip.with_suffix(".stalled"), None, lambda: None)
+        self.assertEqual(cm.exception.kind, "offline")
 
     def test_cdn_interruption_and_full_disk(self):
         self.fake.has_key = self.fake.authorized = True

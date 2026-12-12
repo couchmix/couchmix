@@ -107,6 +107,33 @@ class Creator(unittest.TestCase):
         self.write_manifest()
         return self.setup_target(*additional, mode=mode)
 
+    def test_local_config_keeps_legacy_behavior_but_publishing_rejects_ambiguous_json(self):
+        write(self.config, '{"name":"earlier","name":"later"}')
+        self.assertEqual(cmdev.Project(self.root, SLUG).title, "later")
+        write(self.config, '{"publish":{"star-hop":{}},"publish":{}}')
+        for command in (("publish-target",), ("release", "v1.0.0", "--dry-run")):
+            report = self.cli(*command, ok=False)
+            self.assertIn("couchmix-dev.json", report["error"])
+            self.assertIn("Duplicate JSON field", report["error"])
+        self.assertIn("couchmix-dev.json", self.cli("submit", "--dry-run", ok=False)["error"])
+        with mock.patch.dict(os.environ, GITHUB_EVENT_NAME="push", GITHUB_REF_NAME="star-hop/v1",
+                             GITHUB_REF_TYPE="tag", GITHUB_REF_PROTECTED="true", INPUT_GAME=SLUG):
+            for command in (("github-action",),
+                            ("itch-ci", "package", "--stage", str(self.home / "stage"), "--game", SLUG,
+                             "--target", INFO["project"], "--game-id", str(INFO["game_id"]),
+                             "--targets", "web", "--arch", "web")):
+                code, out, err = run(*command, cwd=self.repo)
+                self.assertEqual(code, 1)
+                self.assertIn("couchmix-dev.json", out + err)
+                self.assertIn("Duplicate JSON field", out + err)
+        for invalid in ("NaN", "Infinity"):
+            write(self.config, '{"value":' + invalid + '}')
+            with self.assertRaisesRegex(Fail, "couchmix-dev.json.*Invalid JSON number"):
+                cmdev.Project.for_publish(self.root, SLUG)
+        write(self.config, '{')
+        with self.assertRaisesRegex(Fail, "couchmix-dev.json"):
+            cmdev.Project(self.root, SLUG)
+
     def test_setup_preserves_shared_settings_and_reports_every_change(self):
         self.settings["publish"] = {"sibling": {"preserve": True}}
         original = json.dumps(self.settings)

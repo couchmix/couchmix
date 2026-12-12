@@ -8,6 +8,10 @@ TABS = ("home", "library", "search", "avatar", "gear")
 SEARCH_PLACEHOLDER = "Search catalog or enter owner/repo"
 
 
+def catalog_loading(query):
+    return "Searching catalog…" if query else "Loading catalog…"
+
+
 class LauncherMenus(Console):
     def __init__(self, *args, **kwargs):
         self.first_shelf = 0
@@ -111,10 +115,16 @@ class LauncherMenus(Console):
             if provider == "github":
                 self.clear_support()
             elif self.page_identity and "generation" in self.page_identity:
-                # Keep every reviewed field pinned. The supervisor checks the
-                # complete identity in the new snapshot before restoring actions.
-                self.cancel_itch()
+                if (self.page_identity["generation"] == generation
+                        and self.page in self.pending.get("game", ())):
+                    # A worker may have already requested the new page.
+                    return
                 self.page_identity = {**self.page_identity, "generation": generation}
+                # The supervisor revalidates the operation before notifying us
+                # and sends a scoped error on withdrawal or expiry. Requesting
+                # a new page here would invalidate a surviving operation.
+                if self.itch_flow and self.itch_flow["id"] == self.page:
+                    return
                 self.page_rec["itch_actions"] = []
             else:
                 return
@@ -137,6 +147,14 @@ class LauncherMenus(Console):
     def on_sup(self, msg):
         if msg.get("event") == "catalog_changed":
             return self.catalog_changed(msg.get("catalog_generation"), msg.get("provider", "github"))
+        if msg.get("error") == "catalog_refresh" and (
+                msg.get("reply_to") in ("game", "check_update") or msg.get("event") == "itch_detail"):
+            if (type(msg.get("request_id")) is int and msg["request_id"] == self.page_request
+                    and self.page == msg.get("id") and (self.page or "").startswith("itch:")):
+                if msg.get("reply_to"):
+                    self.replied(msg["reply_to"], self.page)
+                self.catalog_changed(msg.get("itch_generation"), "itch")
+            return
         if (msg.get("error") == "catalog_mismatch"
                 and msg.get("reply_to") in ("game", "check_update", "download", "update")):
             if msg.get("request_id") in (None, self.page_request):
@@ -197,7 +215,9 @@ class LauncherMenus(Console):
             status = "" if rows else ("No games found at that itch.io address." if itch_query else
                                       "No games found at that GitHub address." if direct else
                                       "No matching catalog games." if query else "No games in the catalog yet.")
-            if not msg.get("ok"):
+            if msg.get("ok") and not direct and msg.get("loading") is True:
+                status = catalog_loading(query)
+            elif not msg.get("ok"):
                 fallback = "GitHub lookup failed. Try again." if direct else "Catalog unavailable. Try again."
                 if itch_query:
                     status = (itch_ui.error_message(msg) if msg.get("error") in itch_ui.ERRORS
@@ -393,9 +413,11 @@ class LauncherMenus(Console):
         first = self.item_index // 6 * 6
         direct = "/" in self.search_query
         title = "GitHub results" if direct else "Catalog results" if self.search_query else "Discover"
-        loading = "Looking up GitHub repository…" if direct else "Searching catalog…"
+        loading = "Looking up GitHub repository…" if direct else catalog_loading(self.search_query)
         if self.search_query.lower().startswith("itch:"):
             title, loading = "itch.io results", "Looking up itch.io project…"
+        elif entries and self.search_status == loading:
+            title = loading
         listing = self.listing_label(entries, self.item_index)
         if listing:
             title += "   ·   " + listing

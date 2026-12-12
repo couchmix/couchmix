@@ -919,7 +919,7 @@ class Supervisor:
                 if directory is not None:
                     os.close(directory)
             if getattr(self.library, "itch", None):
-                self.library.itch.cancel()
+                self.library.itch.cancel(keep_download=True)
             self.game = g
             g.data_path = str(data_dir)
             g.internet = internet
@@ -2393,7 +2393,7 @@ class Supervisor:
             if getattr(self, "parental", None) and not self.parental.can_resume(game):
                 return DENIED
             if getattr(getattr(self, "library", None), "itch", None):
-                self.library.itch.cancel()
+                self.library.itch.cancel(keep_download=True)
             if game.kill_reason:
                 # On its way out (a Quit saving, or a kill): in front again
                 # it would show its last moments and drop back to the menu,

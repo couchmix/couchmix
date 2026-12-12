@@ -52,6 +52,31 @@ class ItchController(Base):
     def checkout(self):
         self.emit("checkout", url=PROJECT, username="bob", expires_at=self.clock() + 300, price="$4.99")
 
+    def test_search_does_not_report_no_matches_while_a_provider_is_loading(self):
+        self.c.screen = "search"
+        self.c.search_query = "star"
+        self.c.request_search("star")
+        reply = dict(reply_to="github_search", query="star", ok=True)
+        self.c.on_sup(dict(reply, loading=True, games=[]))
+        self.assertEqual(self.c.home_view()["browse"]["status"], "Searching catalog…")
+        self.c.on_sup(dict(event="catalog_changed", provider="itch", catalog_generation=100))
+        self.c.on_sup(dict(reply, loading=True, games=[GAME]))
+        self.assertEqual(self.c.home_view()["browse"]["count"], 1)
+        self.assertIn("Searching catalog", self.c.home_view()["browse"]["title"])
+        self.c.on_sup(dict(event="catalog_changed", catalog_generation=101))
+        self.c.on_sup(dict(reply, loading=False, games=[GAME]))
+        self.assertNotIn("Searching", self.c.home_view()["browse"]["title"])
+        self.assertFalse(self.c.search_status)
+
+    def test_empty_query_keeps_partial_results_and_loading_indicator(self):
+        self.c.screen = "search"
+        self.c.request_search("")
+        self.assertEqual(self.c.home_view()["browse"]["status"], "Loading catalog…")
+        self.c.on_sup(dict(reply_to="github_search", query="", ok=True, loading=True, games=[GAME]))
+        view = self.c.home_view()["browse"]
+        self.assertEqual(view["count"], 1)
+        self.assertIn("Loading catalog…", view["title"])
+
     def test_browse_boundaries_and_title_collision(self):
         def reply(games, **extra):
             self.c.on_sup(dict(reply_to="github_search", query="", ok=True, games=games, **extra))
@@ -195,8 +220,49 @@ class ItchController(Base):
         self.assertNotIn("itch", dict(self.c.sections()))
         self.assertIsNone(self.c.page_rec)
 
+    def test_catalog_refresh_keeps_the_same_pairing_and_checkout_until_invalidated(self):
+        self.buy()
+        request = self.c.page_request
+        self.emit("pairing", comparison=CODE, url=PAIR, expires_at=self.clock() + 300)
+        self.c.on_sup(dict(event="catalog_changed", provider="itch", catalog_generation=101))
+        self.assertEqual(self.c.dialog_view()["qr"], qr.encode(PAIR))
+        self.emit("connected", continuing=True, username="bob")
+        self.checkout()
+        self.advance(5)
+        self.c.on_sup(dict(event="catalog_changed", provider="itch", catalog_generation=102))
+        self.assertEqual(self.c.dialog_view()["qr"], qr.encode(PROJECT))
+        self.assertEqual(self.c.page_request, request)
+        self.assertNotIn("itch_cancel", self.sup.cmds())
+        self.assertEqual(self.c.page_identity, dict(IDENTITY, generation=102))
+        self.emit("error", error="catalog_expired")
+        self.assertFalse(self.c.dialog_view())
+        self.assertEqual(self.sup.last("game")["catalog_identity"], dict(IDENTITY, generation=102))
+
+    def test_worker_expiry_before_catalog_notice_reloads_once_with_current_generation(self):
+        self.buy()
+        self.checkout()
+        count = self.sup.cmds().count("game")
+        self.emit("error", error="catalog_expired", itch_generation=101)
+        self.assertFalse(self.c.dialog_view())
+        self.assertEqual(self.sup.last("game")["catalog_identity"], dict(IDENTITY, generation=101))
+        self.c.on_sup(dict(event="catalog_changed", provider="itch", catalog_generation=101))
+        self.assertEqual(self.sup.cmds().count("game"), count + 1)
+        self.assertEqual(self.c.page, GID)
+        self.assertEqual(self.sup.cmds().count("itch_start"), 1)
+
+    def test_stale_page_reloads_without_retiring_or_starting_an_action(self):
+        self.open_game()
+        stale = dict(event="itch_detail", id=GID, request_id=self.c.page_request, ok=False,
+                     error="catalog_refresh", itch_generation=101)
+        self.c.on_sup(stale)
+        self.assertEqual(self.sup.last("game")["catalog_identity"], dict(IDENTITY, generation=101))
+        request = self.c.page_request
+        self.c.on_sup(stale)
+        self.assertEqual(self.c.page_request, request)
+        self.assertNotIn("itch_start", self.sup.cmds())
+
     def test_dismiss_sensitive_state(self):
-        for reason in ("back", "home", "off", "external", "changed", "resume", "sleep", "screen_off", "down"):
+        for reason in ("back", "home", "off", "external", "withdrawn", "resume", "sleep", "screen_off", "down"):
             with self.subTest(reason=reason):
                 self.sup.sent.clear()
                 self.c.state, self.c.sleep = "idle", "awake"
@@ -208,8 +274,8 @@ class ItchController(Base):
                     self.c.go_dark("off", 90)
                 elif reason == "external":
                     self.c.set_state(dict(state="running", game="dev:other"), True)
-                elif reason == "changed":
-                    self.c.on_sup(dict(event="catalog_changed", provider="itch", catalog_generation=100))
+                elif reason == "withdrawn":
+                    self.emit("error", error="catalog_mismatch")
                 elif reason == "resume":
                     self.c.on_resume()
                 elif reason in ("sleep", "screen_off"):

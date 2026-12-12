@@ -65,6 +65,7 @@ class CachedDirectory:
         self.fetch_lock = threading.Lock()
         self.state = self.snapshot(0, {})
         self.fetched_at = None
+        self.initial_load = True
         self.pending = False
         self.last_trust = False
         self.retry_at = 0
@@ -87,6 +88,17 @@ class CachedDirectory:
                 self.fetched_at = cached[0]
                 self.clock.sample(startup_floor=self.fetched_at)
                 self.state = self.snapshot(stamp, rows, frozenset(r[0] for r in db.execute("SELECT game FROM retired")))
+                self.initial_load = False
+
+    def refresh_background(self):
+        """Finish cold searches even if the first fetch fails or awaits time sync."""
+        try:
+            self.refresh()
+        finally:
+            if self.initial_load:
+                self.initial_load = False
+                if not self.state.generation:
+                    self.notify()
 
     def notify(self):
         if self.changed:

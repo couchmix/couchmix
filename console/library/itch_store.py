@@ -53,7 +53,9 @@ class ItchLibrary:
             game TEXT PRIMARY KEY, project TEXT NOT NULL, slug TEXT NOT NULL)""")
         db.execute("""CREATE TABLE IF NOT EXISTS itch_checks (
             game TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
-            checked_at REAL NOT NULL, channel TEXT NOT NULL, version TEXT)""")
+            checked_at REAL NOT NULL, channel TEXT NOT NULL, version TEXT, retry_at REAL)""")
+        if "retry_at" not in {column[1] for column in db.execute("PRAGMA table_info(itch_checks)")}:
+            db.execute("ALTER TABLE itch_checks ADD COLUMN retry_at REAL")
 
     @staticmethod
     def validate_install(store, row, number, path):
@@ -78,7 +80,7 @@ class ItchLibrary:
         row = self.store.db.execute("SELECT * FROM itch_projects WHERE game=?", (gid,)).fetchone()
         return dict(row) if row else None
 
-    def expected(self, gid, value, *, checkout=False):
+    def expected(self, gid, value, *, checkout=False, advance=False):
         """Revalidate the original lookup route. Never downgrade a catalog page to direct."""
         if value is None:
             bound = self.project(gid)
@@ -87,12 +89,16 @@ class ItchLibrary:
             return dict(project=bound["project"], slug=bound["slug"], game_id=int(parts(gid)[1]))
         validate_identity(gid, value)
         if "generation" in value:
-            row = self.directory.approved(gid, value)
-            if not row:
-                raise changed()
-            if checkout and not self.directory.approved(gid, value, checkout=True):
+            row = self.directory.approved(gid, value, checkout=checkout, advance=advance)
+            if row:
+                return row
+            if checkout and self.directory.approved(gid, value, advance=advance):
                 raise ReleaseError("catalog_expired", "Refresh Discover and synchronize the clock before buying.")
-            return row
+            if not advance and self.directory.approved(gid, value.copy(), advance=True):
+                # A stale page or new intent must reload. Do not retire an
+                # unchanged listing or silently replay the requested action.
+                raise ReleaseError("catalog_refresh", "The catalog was refreshed. Try again.")
+            raise changed()
         return value
 
     def _remember(self, row):
@@ -120,8 +126,12 @@ class ItchLibrary:
         self._remember(row)
         return row
 
-    def live(self, gid, expected, *, refresh=True, checkout=False, editions=("full", "demo")):
-        original = self.expected(gid, expected, checkout=checkout)
+    def live(self, gid, expected, *, refresh=True, checkout=False, advance=False, editions=("full", "demo")):
+        # Worker lookups revalidate privately. Only the supervisor advances
+        # the operation's own identity, under its lock.
+        if advance and expected:
+            expected = expected.copy()
+        original = self.expected(gid, expected, checkout=checkout, advance=advance)
         try:
             row = self.resolve(original["project"], refresh=refresh, editions=editions)
         except itch.Missing:
@@ -130,7 +140,7 @@ class ItchLibrary:
             if expected and "generation" in expected:
                 self.directory.retire(gid, expected["generation"])
             raise changed()
-        self.expected(gid, expected, checkout=checkout)
+        self.expected(gid, expected, checkout=checkout, advance=advance)
         bound = self.project(gid)
         if (bound and bound["project"].split("/")[0] != original["project"].split("/")[0]
                 and not (expected and "generation" in expected)):
@@ -163,6 +173,7 @@ class ItchLibrary:
         query = query.strip()
         gh = self.store.client.directory
         gg, ig = gh.state.generation, self.directory.state.generation
+        loading = False
         if query.lower().startswith("itch:"):
             games = [self.direct_tile(query[5:])]
         elif re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:\S", query):
@@ -170,11 +181,15 @@ class ItchLibrary:
         elif "/" in query:
             games = self.store.client.search_page(query)[1]
         else:
+            # Both first fetches run independently. Keep any available results
+            # visible and let the final catalog_changed settle a cold search.
             ig, games = self.directory.search_page(query)
+            gg = gh.state.generation
             if gg or gh.pending:
                 gg, github = self.store.client.search_page(query)
                 games += github
-            elif not ig and not self.directory.pending:
+            loading = (not gg and gh.initial_load) or (not ig and self.directory.initial_load)
+            if not loading and not (gg or ig or gh.pending or self.directory.pending):
                 raise ReleaseError("catalog_unavailable", "Catalog unavailable. Try again or enter a game address.")
         installed = {row["id"]: row for row in self.store.games()}
         for i, tile in enumerate(games):
@@ -182,23 +197,28 @@ class ItchLibrary:
                 games[i] = {**installed[tile["id"]], **{k: tile[k] for k in ("catalog_identity", "direct")
                                                         if k in tile}}
         page, following, restart = itch_directory.merge_page(query, gg, ig, games, cursor)
-        return dict(games=page, generations={"github": gg, "itch": ig}, cursor=following, restarted=restart)
+        return dict(games=page, generations={"github": gg, "itch": ig}, cursor=following,
+                    restarted=restart, loading=loading)
 
     def next_check(self, interval):
+        now = time.time()
         row = self.store.db.execute("""SELECT id FROM games LEFT JOIN itch_checks ON game=id
-                WHERE source='itch' AND (checked_at IS NULL OR checked_at<? OR checked_at>?)
-                ORDER BY checked_at, id LIMIT 1""", (time.time()-interval, time.time())).fetchone()
+                WHERE source='itch' AND (checked_at IS NULL OR checked_at<? OR checked_at>? OR retry_at<=?)
+                ORDER BY checked_at, id LIMIT 1""", (now-interval, now, now)).fetchone()
         return row[0] if row else None
 
-    def observed(self, game, row, checked_at):
+    def observed(self, game, row, checked_at, *, retry_at=None):
         channel = game["itch_release"]["channel"]
+        version = row["channels"].get(channel) if row else None
         with self.store.db:
-            self.store.db.execute("""INSERT INTO itch_checks
-                SELECT id, ?, ?, ? FROM games WHERE id=? AND asset_id=?
+            self.store.db.execute("""INSERT INTO itch_checks (game, checked_at, channel, version, retry_at)
+                SELECT id, ?, ?, ?, ? FROM games WHERE id=? AND asset_id=?
                 ON CONFLICT(game) DO UPDATE SET checked_at=excluded.checked_at, channel=excluded.channel,
-                version=excluded.version WHERE itch_checks.checked_at < excluded.checked_at
+                version=CASE WHEN excluded.retry_at IS NOT NULL AND itch_checks.channel=excluded.channel
+                             THEN itch_checks.version ELSE excluded.version END,
+                retry_at=excluded.retry_at WHERE itch_checks.checked_at < excluded.checked_at
                 OR itch_checks.checked_at > ?""",
-                (checked_at, channel, row["channels"].get(channel), game["id"], game["asset_id"], time.time()))
+                (checked_at, channel, version, retry_at, game["id"], game["asset_id"], time.time()))
 
     def install(self, player, link, build, expected, *, previous, check, publish, progress=None):
         """The caller supplies an operation check and a final locked publication context."""
@@ -206,6 +226,8 @@ class ItchLibrary:
 
         store = self.store
         gid = itch.game_id(build.game_id)
+        if expected:
+            expected = expected.copy()
         parent = store.itch_root / str(build.game_id)
         try:
             with store.transfer, store._publication(gid):
@@ -218,7 +240,7 @@ class ItchLibrary:
                 parent.mkdir(exist_ok=True)
                 store._cleanup(gid)
                 bound = self.project(gid)
-                slug = self.expected(gid, expected).get("slug")
+                slug = self.expected(gid, expected, advance=True).get("slug")
                 if bound:
                     if slug and slug != bound["slug"]:
                         raise changed()
@@ -234,7 +256,7 @@ class ItchLibrary:
                     if build.target == "web":
                         check()
                         store.ensure_web_runtime(progress)
-                    row = self.live(gid, expected, editions=(build.edition,))
+                    row = self.live(gid, expected, advance=True, editions=(build.edition,))
                     if row["channels"].get(build.channel) != build.version:
                         raise ReleaseError("itch_changed", "The published version changed. Check again later.")
                     check()

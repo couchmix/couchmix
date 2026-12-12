@@ -114,16 +114,23 @@ class ItchDirectory(CachedDirectory):
                 return
         self.notify()
 
-    def approved(self, gid, expected, *, checkout=False):
+    def approved(self, gid, expected, *, checkout=False, advance=False):
         if (not isinstance(expected, dict) or not itch.numeric_id(expected.get("game_id"))
                 or type(expected.get("generation")) is not int):
             return None
         with self.lock:
             row = self.state.entry(gid)
-            if not row or expected != identity(row, self.state.generation):
+            # Only an operation admitted against an exact snapshot can advance.
+            # A worker can see a new snapshot before its notification arrives.
+            previous, current = expected["generation"], self.state.generation
+            if previous != current and not (advance and 0 <= previous < current):
+                return None
+            if not row or expected != identity(row, previous):
                 return None
             if checkout and not self.freshness()[1]:
                 return None
+            if advance:
+                expected["generation"] = current
             return row
 
     def search_page(self, query):

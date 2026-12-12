@@ -16,7 +16,7 @@ from runner import web_runtime_pins
 from runner.manifest import Refused
 from runner.saves import chmod_dirs_nofollow
 from supervisor.parental import DENIED, identity
-from supervisor.itch_service import COMMANDS as ITCH_COMMANDS, ItchService
+from supervisor.itch_service import COMMANDS as ITCH_COMMANDS, ItchService, failure as itch_failure
 from library.itch_store import validate_identity
 
 PROFILE_COMMANDS = {"profiles", "add_profile", "edit_profile", "set_profile", "delete_profile"}
@@ -118,7 +118,7 @@ class LibraryService:
                     if current == generation and eligible != fresh:
                         directory.notify()
                     generation, fresh = current, eligible
-                    directory.refresh()
+                    directory.refresh_background()
                 except Exception as exc:
                     if not self.poll_stop.is_set():
                         self.sup.events.write("catalog_refresh_error", error=str(exc))
@@ -253,7 +253,7 @@ class LibraryService:
             try:
                 return self.itch.command(cmd, msg, conn)
             except ReleaseError as exc:
-                return dict(ok=False, error=exc.kind, detail=exc.detail, operation=msg.get("operation"))
+                return dict(ok=False, operation=msg.get("operation"), **itch_failure(exc, self.itch.games.directory))
             except ERRORS:
                 return dict(ok=False, error="bad_request", detail="Check the itch.io request and try again.",
                             operation=msg.get("operation"))

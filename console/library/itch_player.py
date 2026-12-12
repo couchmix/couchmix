@@ -130,7 +130,7 @@ def select(uploads, number, channel, key):
     upload = matches[0]
     if (len(matches) != 1 or upload.get("storage") != "build" or upload.get("type") != "default"
             or upload.get("preorder", False) is not False or not numeric_id(upload.get("id"))
-            or upload.get("demo") is not (edition == "demo")):
+            or upload.get("demo", False) is not (edition == "demo")):
         raise invalid()
     platforms = upload.get("platforms", {})
     if not isinstance(platforms, dict):
@@ -361,7 +361,6 @@ class Player:
             raise ReleaseError("itch_changed", "The build changed during the download. Try again.")
 
     def _spool(self, url, archive, progress, check):
-        deadline = self.clock() + 1800
         for _ in range(4):
             check()
             with self._send(url, storage=True) as response:
@@ -377,8 +376,8 @@ class Player:
                 with archive.open("xb") as out:
                     while True:
                         check()
-                        if self.clock() > deadline:
-                            raise ReleaseError("offline", NETWORK)
+                        # read1 uses the socket's inactivity timeout. A steady
+                        # download can take hours on a slow connection.
                         chunk = response.read1(min((1 << 18), WRAPPER_LIMIT - done + 1))
                         if not chunk:
                             break

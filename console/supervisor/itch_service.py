@@ -23,10 +23,13 @@ class Canceled(Exception):
     pass
 
 
-def failure(exc):
+def failure(exc, directory):
     # Never pass through URLs, response bodies, JSON errors, OAuth data or tracebacks.
     if isinstance(exc, ReleaseError):
-        return dict(error=exc.kind, detail=exc.detail)
+        result = dict(error=exc.kind, detail=exc.detail)
+        if exc.kind in ("catalog_expired", "catalog_refresh"):
+            result["itch_generation"] = directory.state.generation
+        return result
     if isinstance(exc, TimeoutError):
         return dict(error="expired", detail="This request expired. Start again on the TV.")
     if isinstance(exc, OSError):
@@ -101,8 +104,10 @@ class ItchService:
 
     def _new(self, conn, msg, action):
         profile = self.store.active
+        expected = msg.get("catalog_identity")
         return Operation(conn, profile, self._revision(profile), msg.get("request_id"), msg.get("id"),
-                         msg.get("catalog_identity"), self.epoch, action, msg.get("operation", ""))
+                         expected.copy() if isinstance(expected, dict) else expected,
+                         self.epoch, action, msg.get("operation", ""))
 
     def _valid(self, op):
         return (not self.library.poll_stop.is_set() and self.epoch == op.epoch
@@ -115,9 +120,11 @@ class ItchService:
             if self.active is not op or not self._valid(op):
                 raise Canceled()
             if op.deadline and elapsed() >= op.deadline:
-                raise TimeoutError()
+                # This guard can run inside the HTTP adapter. Its socket
+                # timeout handler must not turn an expired QR into a retry.
+                raise ReleaseError("expired", "This request expired. Start again on the TV.")
             if op.gid:
-                self.games.expected(op.gid, op.expected, checkout=op.purchasing)
+                self.games.expected(op.gid, op.expected, checkout=op.purchasing, advance=True)
                 if self.sup.running_game_id() == op.gid:
                     raise ReleaseError("running", "Close this game first.")
                 if self.sup.updates.blocked():
@@ -148,8 +155,8 @@ class ItchService:
         """Called under the supervisor lock, also on sleep, profile changes and relock."""
         op = self.active
         if conn is None:
-            # Turning off an unrestricted display invalidates all pending
-            # intents. An already authorized transfer can finish in the dark.
+            # Entering a game or blanking an unrestricted screen ends any QR
+            # session. Only an already authorized transfer may keep running.
             preserve = keep_download and op and op.downloading and self._valid(op)
             self.epoch += 1
             self.updates.clear()
@@ -187,17 +194,19 @@ class ItchService:
     def changed(self, generation):
         with self.sup.lock:
             op = self.active
+            notice = dict(event="catalog_changed", provider="itch", catalog_generation=generation)
             if op and op.expected and "generation" in op.expected:
-                # Keep an authorized transfer alive if only the generation
-                # changed. A withdrawal must still fail the final check.
-                updated = dict(op.expected, generation=generation)
-                if self.games.directory.approved(op.gid, updated, checkout=op.purchasing):
-                    op.expected.update(updated)
-                elif op.purchasing and self.games.directory.approved(op.gid, updated):
-                    self.interrupt("catalog_expired", "Refresh Discover and synchronize the clock before buying.")
-                else:
-                    self.interrupt("catalog_mismatch", "This listing changed. Open it again to continue.")
-            self.sup.broadcast(dict(event="catalog_changed", provider="itch", catalog_generation=generation))
+                try:
+                    self.games.expected(op.gid, op.expected, checkout=op.purchasing, advance=True)
+                except ReleaseError as exc:
+                    if exc.kind == "catalog_expired":
+                        # Give the open page the new generation before closing
+                        # checkout. The ensuing reload must use that generation.
+                        self.sup.broadcast(notice)
+                        self.interrupt(exc.kind, exc.detail)
+                        return
+                    self.interrupt(exc.kind, exc.detail)
+            self.sup.broadcast(notice)
 
     def _loop(self):
         directory = self.games.directory
@@ -209,7 +218,7 @@ class ItchService:
                     if current == generation and fresh != eligible:
                         directory.notify()
                     generation, fresh = current, eligible
-                    directory.refresh()
+                    directory.refresh_background()
             except Exception:
                 if not self.library.poll_stop.is_set():
                     self.sup.events.write("itch_refresh_error")
@@ -243,19 +252,26 @@ class ItchService:
             op = self._new(owner, {"id": gid}, "poll")
         game = self.store.game(gid)
         started = time.time()
+        row = None
         try:
             row = self.games.live(gid, None, editions=(game["itch_release"]["edition"],))
-        except Exception:
-            # A broken project mustn't starve all subsequent games.
-            self.games.observed(game, {"channels": {}}, started)
-            raise
-        self.games.observed(game, row, started)
-        if self.pilot and op.revision:
-            try:
+            if self.pilot and op.revision:
                 with guarded(lambda: self._guard(op)):
                     self._details(op, game, row)
-            except ReleaseError as exc:
+        except Canceled:
+            raise
+        except Exception as exc:
+            # Rotate past failures, but retry network errors at the next poll
+            # opportunity instead of treating them as a successful check.
+            transient = isinstance(exc, OSError) or (
+                isinstance(exc, ReleaseError) and exc.kind in ("offline", "server", "rate_limit", "busy"))
+            retry = started + self.library.poll_spacing if transient else None
+            self.games.observed(game, row, started, retry_at=retry)
+            if isinstance(exc, ReleaseError):
                 self._invalidate(op, exc)
+                return
+            raise
+        self.games.observed(game, row, started)
 
     def _invalidate(self, op, exc):
         if isinstance(exc, ReleaseError) and exc.kind == "itch_auth":
@@ -409,16 +425,16 @@ class ItchService:
             started = time.time()
             editions = ("full",) if installed.get("itch_release", {}).get("edition") == "full" else ("full", "demo")
             row = self.games.live(op.gid, op.expected, refresh=not sent, editions=editions)
-            if installed:
-                self.games.observed(installed, row, started)
             with guarded(lambda: self._guard(op)):
                 tile = self._details(op, installed, row)
+            if installed:
+                self.games.observed(installed, row, started)
             result.update(ok=True, game=tile)
         except Canceled:
             result.update(ok=False, error="expired")
         except Exception as exc:
             invalidated = self._invalidate(op, exc)
-            result.update(ok=False, **failure(exc))
+            result.update(ok=False, **failure(exc, self.games.directory))
         with self.sup.lock:
             if self._valid(op) and (op.action != "page" or self.pages.get(op.conn) is op):
                 if result["ok"]:
@@ -618,7 +634,7 @@ class ItchService:
                 op.signal.clear()
             # Poll only the filtered keys until ownership changes or the player explicitly retries.
             if manual or self.player.keys(link, row["game_id"]):
-                row = self.games.live(op.gid, op.expected, checkout=op.purchasing, editions=("full",))
+                row = self.games.live(op.gid, op.expected, checkout=op.purchasing, advance=True, editions=("full",))
                 if self._target(row, "full") != channel:
                     raise itch_store.changed()
                 access = self._access(op, link, row, channel)
@@ -658,7 +674,7 @@ class ItchService:
             edition = "demo" if op.action == "demo" else "full"
             if installed and (installed["edition"] == "full" or edition == "demo"):
                 raise ReleaseError("edition", "This game is already installed.")
-        row = self.games.live(op.gid, op.expected, editions=(edition,))
+        row = self.games.live(op.gid, op.expected, advance=True, editions=(edition,))
         channel = self._target(row, edition, installed)
         if not channel:
             if op.action == "recheck":
@@ -673,7 +689,7 @@ class ItchService:
         if not link:
             free = "demo" if edition == "demo" else None
             link = self._pair(op, free)
-            row = self.games.live(op.gid, op.expected, editions=(edition,))
+            row = self.games.live(op.gid, op.expected, advance=True, editions=(edition,))
             if self._target(row, edition, installed) != channel:
                 raise itch_store.changed()
         access = self._access(op, link, row, channel)
@@ -750,7 +766,7 @@ class ItchService:
             self._invalidate(op, exc)
             with self.sup.lock:
                 if self.active is op and self._valid(op):
-                    error = failure(exc)
+                    error = failure(exc, self.games.directory)
                     if op.downloading:
                         self.sup.reply(op.conn, dict(event="download", id=op.gid, state="failed",
                                        updating=bool(op.previous),
