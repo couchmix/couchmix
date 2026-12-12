@@ -25,7 +25,7 @@ Fader {
 
     // A pad's status, on the raised panel: coral as fitted against it.
     function ink(tone) {
-        return tone === "bad" ? Theme.coralOnPanel : tone === "ok" ? Theme.text : Theme.muted
+        return tone === "bad" ? Theme.coral : tone === "ok" ? Theme.text : Theme.muted
     }
 
     TaskPane {
@@ -98,7 +98,7 @@ Fader {
             Rectangle {
                 anchors.fill: parent
                 radius: 24 * pair.u
-                color: Theme.glassRow
+                color: Theme.raised
             }
 
             Column {
@@ -245,7 +245,7 @@ Fader {
                             anchors.fill: parent
                             visible: pair.bad
                             path: Theme.icons.bad
-                            color: Theme.coralOnPanel
+                            color: Theme.coral
                             stroke: 2
                         }
                     }
@@ -258,7 +258,7 @@ Fader {
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
                         text: pair.info.status || ""
-                        color: pair.bad ? Theme.coralOnPanel : Theme.muted
+                        color: pair.bad ? Theme.coral : Theme.muted
                         font.family: Theme.sans
                         font.weight: Theme.medium
                         font.pixelSize: 30 * pair.u
@@ -275,7 +275,7 @@ Fader {
             width: 300 * pair.u
             height: 84 * pair.u
             focused: !root.modalOpen
-            fill: focused ? Theme.focusTint : Theme.raised
+            fill: focused ? Theme.accent : Theme.raised
             Text {
                 anchors.centerIn: parent
                 textFormat: Text.PlainText

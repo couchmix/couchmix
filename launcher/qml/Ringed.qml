@@ -5,7 +5,7 @@ Item {
     id: box
     property bool focused
     property color fill: "transparent"
-    readonly property color labelColor: focused ? Theme.focusText : Theme.text
+    readonly property color labelColor: focused ? Theme.accentInk : Theme.text
     property real radius: 18 * root.u
     property real focusOriginX: width / 2
     readonly property real u: root.u

@@ -24,7 +24,7 @@ Fader {
 
     // On a raised panel: muted, and coral as fitted against it.
     function ink(tone) {
-        return tone === "coral" ? Theme.coralOnPanel : tone === "muted" ? Theme.muted : Theme.text
+        return tone === "coral" ? Theme.coral : tone === "muted" ? Theme.muted : Theme.text
     }
 
     TaskPane {
@@ -86,7 +86,7 @@ Fader {
             width: parent.width
             height: 112 * dev.u
             radius: 24 * dev.u
-            color: Theme.glassRow
+            color: Theme.raised
             Text {
                 objectName: "devCommand"
                 anchors.centerIn: parent
@@ -110,7 +110,7 @@ Fader {
             width: parent.width
             height: Math.max(104 * dev.u, words.height + 40 * dev.u)
             radius: 24 * dev.u
-            color: Theme.glassRow
+            color: Theme.raised
 
             Item {
                 id: mark
@@ -165,7 +165,7 @@ Fader {
             Rectangle {
                 anchors.fill: parent
                 radius: 20 * dev.u
-                color: Theme.glassRow
+                color: Theme.raised
             }
             Column {
                 id: list
@@ -259,7 +259,7 @@ Fader {
                     width: 380 * dev.u
                     height: 84 * dev.u
                     focused: !root.modalOpen && index === dev.info.focus
-                    fill: focused ? Theme.focusTint : Theme.raised
+                    fill: focused ? Theme.accent : Theme.raised
                     Text {
                         anchors.centerIn: parent
                         textFormat: Text.PlainText

@@ -47,7 +47,7 @@ Fader {
             width: parent.width
             height: Math.max(104 * join.u, status.height + 40 * join.u)
             radius: 24 * join.u
-            color: Theme.glassRow
+            color: Theme.raised
 
             Item {
                 id: mark
@@ -81,7 +81,7 @@ Fader {
                     anchors.fill: parent
                     visible: join.done
                     path: join.bad ? Theme.icons.bad : Theme.icons.check
-                    color: join.bad ? Theme.coralOnPanel : Theme.text
+                    color: join.bad ? Theme.coral : Theme.text
                     stroke: 2
                 }
             }
@@ -94,7 +94,7 @@ Fader {
                 wrapMode: Text.Wrap
                 textFormat: Text.PlainText
                 text: join.info.line || (join.done ? "Connected" : "")
-                color: join.bad ? Theme.coralOnPanel : join.done ? Theme.text : Theme.muted
+                color: join.bad ? Theme.coral : join.done ? Theme.text : Theme.muted
                 font.family: Theme.sans
                 font.weight: Theme.medium
                 font.pixelSize: 30 * join.u
@@ -115,7 +115,7 @@ Fader {
                 width: 300 * join.u
                 height: 84 * join.u
                 focused: true
-                fill: focused ? Theme.focusTint : Theme.raised
+                fill: focused ? Theme.accent : Theme.raised
                 Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText

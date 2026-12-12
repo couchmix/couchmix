@@ -101,7 +101,7 @@ Fader {
             Rectangle {
                 anchors.fill: parent
                 radius: 24 * ord.u
-                color: Theme.glassRow
+                color: Theme.raised
             }
 
             Column {
@@ -214,7 +214,7 @@ Fader {
                 width: 300 * ord.u
                 height: 84 * ord.u
                 focused: true
-                fill: focused ? Theme.focusTint : Theme.raised
+                fill: focused ? Theme.accent : Theme.raised
                 Text {
                     anchors.centerIn: parent
                     textFormat: Text.PlainText

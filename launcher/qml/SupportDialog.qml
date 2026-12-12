@@ -8,7 +8,7 @@ Item {
 
     ModalBackdrop {}
 
-    RoomGlass {
+    ModalPanel {
         id: panel
         objectName: "supportPanel"
         anchors.centerIn: parent
@@ -78,7 +78,7 @@ Item {
                 width: 336 * support.u
                 height: 84 * support.u
                 focused: support.visible
-                fill: Theme.focusTint
+                fill: Theme.accent
                 Text {
                     anchors.centerIn: parent
                     text: "Done"

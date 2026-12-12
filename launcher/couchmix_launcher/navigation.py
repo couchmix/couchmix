@@ -1,8 +1,8 @@
 """Home shelves, Library filters and Search navigation for the launcher."""
 from collections import OrderedDict
 
-from . import osk
-from .console import Console, dicts
+from . import library_ui as lib, osk
+from .console import PAD_LABELS, Console, dicts
 
 TABS = ("home", "library", "search", "avatar", "gear")
 SEARCH_PLACEHOLDER = "Search catalog or enter owner/repo"
@@ -261,6 +261,30 @@ class LauncherMenus(Console):
             cards.append(self.tile(key, rec))
         return cards
 
+    def shelf_hint(self, title, entry, card):
+        """Describe what confirm and Start do on this shelf for the active pad."""
+        key, rec = entry
+        name = card["name"]
+        layout = self.pad_layout()
+        hint = {"button": self.glyph("A", layout), "label": name}
+        if key[0] == "all":
+            hint["label"] = "Open library"
+        elif key[0] == "game":
+            if title == "Discover":
+                verb = "View"
+            elif key == self.paused_key() and not self.resume_locked:
+                if self.quitting():
+                    return {}
+                verb = "Resume"
+            elif lib.state_of(rec, self.downloads.get(key[1])) == "installed" and key[1] not in self.blocked:
+                verb = "Play"
+            else:
+                verb = "View"
+            hint["label"] = f"{verb} {name}"
+            if self.screen == "home" and self.option_items(key):
+                hint["options"] = PAD_LABELS.get(layout, PAD_LABELS["xbox"])["start"]
+        return hint
+
     def home_view(self):
         # Save the selected place once the library has restored it.
         focus = self.row_index()
@@ -271,7 +295,7 @@ class LauncherMenus(Console):
             self.shelf = min(self.shelf, len(collections) - 1)
             current = 0 if self.screen == "home" else self.shelf
             self.first_shelf = max(current - 1, min(self.first_shelf, current))
-            rows = []
+            rows, hint = [], {}
             for i, (title, entries) in enumerate(collections):
                 selected = focus if i == 0 else self.item_index if i == current else self.shelf_positions.get(i, 0)
                 selected = min(selected, max(0, len(entries) - 1))
@@ -283,7 +307,9 @@ class LauncherMenus(Console):
                     status = "Loading catalog…" if "" in self.search_pending else self.discover_status
                 cards = self.cards(entries[first:first + 6], self.first_shelf <= i <= self.first_shelf + 2)
                 rows.append(dict(title=title, cards=cards, index=selected - first, status=status))
-            return {"browse": dict(rows=rows, current=current, first=self.first_shelf)}
+                if i == current and cards:
+                    hint = self.shelf_hint(title, entries[selected], cards[selected - first])
+            return {"browse": dict(rows=rows, current=current, first=self.first_shelf, hint=hint)}
         if self.screen != "search":
             return {}
         entries = self.entries(self.shelf)

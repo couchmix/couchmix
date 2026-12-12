@@ -152,7 +152,7 @@ Fader {
             model: page.actions
             delegate: Ringed {
                 focused: index === page.sel && !root.modalOpen
-                fill: focused ? Theme.focusTint : "transparent"
+                fill: focused ? Theme.accent : "transparent"
                 required property int index
                 required property string modelData
                 objectName: "pageButton"

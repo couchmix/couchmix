@@ -1,10 +1,9 @@
-// The room scene determines the palette handed over by backend.theme.
+// Shared colors and typography for Soft white and Midnight.
 pragma Singleton
 import QtQuick
 
 QtObject {
     readonly property var v: backend.theme
-    readonly property string roomScene: v.scene
     readonly property bool light: v.light === true
     readonly property color ground: v.ground  // the background
     readonly property color raised: v.raised  // panels, a step from the ground
@@ -12,26 +11,19 @@ QtObject {
     readonly property color keyChar: light ? ground : raised2  // character keycaps
     readonly property color keyAction: light ? raised2 : raised  // modifier/action keycaps
     readonly property color keyBorder: Qt.alpha(text, light ? 0.10 : 0.08)
-    readonly property color glassRow: light ? Qt.alpha(raised, 0.58) : "#dc414a5d"
-    readonly property color focusTint: v.focusTint
-    readonly property color focusText: v.focusText
-    readonly property color focusDetail: v.focusDetail
-    readonly property color focusWarning: v.focusWarning
     readonly property color text: v.text
     readonly property color muted: v.muted
-    readonly property color ring: v.ring  // focus: the accent, deepened to hold 3:1
     readonly property color accent: v.accent
-    readonly property color onAccent: v.onAccent
+    readonly property color accentInk: v.accentInk
     readonly property color sky: v.sky  // downloading
     readonly property color coral: v.coral  // can't be played, failed
-    // Fitted against the neutral panels in theme.py.
-    readonly property color coralOnPanel: v.coralOnPanel
     readonly property color scrim: v.scrim  // behind a menu: translucent charcoal
     readonly property string sans: "Figtree"  // launcher/fonts, loaded by app.py
     // The three weights are Figtree 600, 700 and 800 (launcher/fonts).
     readonly property int medium: Font.DemiBold
     readonly property int semibold: Font.Bold
     readonly property int bold: Font.ExtraBold
+    readonly property real gutter: 48  // layout and modal insets in 1080p pixels
     readonly property int quick: 150  // focus moves
     readonly property int fade: 180  // screens
 

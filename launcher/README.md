@@ -17,13 +17,26 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/parental.py` | Parent PIN entry, action-specific authorization, computer review, shared game permissions and Play once. |
 | `couchmix_launcher/devmode.py` | Developer mode: Settings > About's row, its screen, and Turn off's question, mixed into the Console. |
 | `couchmix_launcher/timezone.py` | Settings > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
-| `couchmix_launcher/theme.py`, `covers.py` | Light and dark graphite palettes, room themes, and deterministic procedural game covers. |
+| `couchmix_launcher/theme.py`, `covers.py` | Soft white and Midnight palettes and deterministic procedural game covers. |
+| `assets/brand/` | The Couchmix wordmarks and first-run illustrations, bundled as PNGs for offline use. |
 | `qml/` | The screens: Home shelves, Library (`AllGames.qml`), Search, Game info with repository and support QR codes, Settings and its pickers, pairing, Change player order, the controller test, the Options menu, the power menu, dialogs, toasts, the starting screen and the veil a sleeping screen dims under. `Theme.qml` has the colours and type. |
 | `fonts/` | Figtree 600 to 800, and its licence (OFL): loaded at start, so nothing depends on the system's fonts. |
 | `systemd/couchmix-launcher.service` | The user unit started by `couchmix.target`. |
 | `tests/` | Unit tests for `Console`/`LauncherMenus`, the keyboard and the sentences; the launcher headless against the fake supervisor; the end-to-end library flow against the real one. |
 
-The room behind setup, Home shelves, Library, Search, Game details, and the launch screen follows the console’s local clock. Dawn starts at 05:00, Midday at 09:00, Golden hour at 16:00, Dusk at 19:00 and Late night at 21:00. Settings → Display → Room background can pin any scene or return to Automatic.
+Choose **Soft white**, **Midnight**, or **Automatic** in **Settings → Display → Appearance**.
+Automatic is the default. It switches to Soft white at 05:00 and Midnight at 19:00
+on the console’s local clock. Setup, Home, Library, menus, and the launch screen share
+the same palette.
+
+In **Settings → Display → Background**, press **Up** or **Down** to preview a
+background across the screen. **Paper waves** starts at 55% strength.
+**Cover light** picks up colors from the highlighted game. Choose **Fading dots**
+for a subtle texture or **Flat** for the palette’s solid background.
+Press **Left** or **Right** to adjust strength in 5% steps from 5% to 100%.
+Press **A** to apply or **B** to cancel. Flat hides the slider and preserves
+your last saved strength. All profiles share these choices, and Automatic
+keeps the same background when it switches palettes.
 
 ## Tests
 
@@ -71,7 +84,7 @@ Ctrl+V go into the field and Home and End move the caret.
 
 ## Pane layouts
 
-Reuse these layouts for new screens. Add a standard layout when an interaction needs a different arrangement. Each layout supplies the glass surface and padding.
+Reuse these layouts for new screens. Each sets the spacing for its contents on the shared page background. Dialogs use a solid `ModalPanel` over a dimmed `ModalBackdrop`.
 
 | Layout | Use it for | Examples |
 | --- | --- | --- |
@@ -79,7 +92,9 @@ Reuse these layouts for new screens. Add a standard layout when an interaction n
 | `SplitPane` | A leading column for navigation or identity and a wider detail column. Supply a Column in each slot. | Settings, Profile |
 | `TaskPane` | A centered stack for one task. Add its title, instructions, and controls in reading order. The panel sizes to its contents. | Pair a controller, Wi-Fi setup, TV setup |
 
-The top-level pages share one header row. The pane title aligns with the leading content below. A vertical hairline separates the title from the navigation buttons. The clock, profile avatar, and Settings button sit together on the right. Focus scales around the center and can extend past that margin. The glass extends past the content columns to leave room at full focus pulse. Home shows its shelves inside the shared glass pane. Selecting a main pane resizes the shared glass with a bounce on all four edges while the content holds its size.
+The shared header places the Couchmix wordmark on the left, the page tabs
+in the center, and the clock, avatar, and Settings button on the right.
+Allow space around cover art for the focus outline and pulse.
 
 ## Home and the buttons
 
@@ -116,10 +131,14 @@ Options or Start on the controller) opens the tile menu, which includes
 Game info. Home suspends a game and returns to the launcher. A or Home
 resumes it, and Options offers Close game.
 
-Up from Continue Playing focuses Home. Up from the first Library row focuses Library. Left and Right move between Home, Library, Search, Profile, and Settings. The focused icon expands into a labeled pill in the room’s accent color. The page heading identifies the open section. Press A
-to open the focused tab, Down to return to the visible page, or B to return
-to the home row. A focused game tile grows and gently pulses. When focus
-moves to the top bar, the game tile returns to its normal size.
+Up from the first Home or Library row focuses the current tab. Left and Right
+move between Home, Library, Search, Profile, and Settings. The current page
+has a black or white pill. Controller focus is blue in Soft white and lime in
+Midnight. Profile and Settings expand to show their labels. Press A to open
+the focused tab, Down to return to the visible page, or B to return to the
+home row. A focused game tile grows, gains an outline, and gently pulses.
+The bottom of Home shows the selected action and any available Options
+shortcut using the connected controller’s button labels.
 
 Confirmation dialogs have two buttons, the action at the left and Cancel at the
 right ("Close and start" | "Cancel"): left and right move the focus, A
@@ -133,11 +152,12 @@ at the right; A or
 right goes in among them, B or left comes back out. Display has the TV
 mode, one row saying what's in use ("Automatic  1920 × 1080 at 60 Hz"),
 whose A opens a picker with every mode the TV offers (Automatic first,
-seven at a time). Room background defaults to Automatic and follows local
-time. Dawn, Midday and Golden hour use the light palette. Dusk and Late
-night use the dark palette. Choosing a room fixes both the artwork and
-palette until Automatic is selected again. The launcher saves the room
-choice in `launcher-state.json` alongside home's place. Sound's volume plays a
+seven at a time). The launcher saves Appearance in `background` and the
+background pattern and strength in `wallpaper` and `wallpaper_strength`
+in `launcher-state.json` alongside home's place. On upgrade, pinned Dawn,
+Midday and Golden hour become Soft white. Dusk and Late night become
+Midnight. If no pattern was saved, the launcher uses Paper waves.
+Sound's volume plays a
 short tick at the new level on each step (couchmix-system). Display also
 has Screen off after (5, 15 or 30 minutes, 1 hour, or Never;
 15 by default), kept in couchmix-system's `settings.json`. Controllers

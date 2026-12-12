@@ -2,7 +2,7 @@
 // tile, 560 px wide, its rows 84 px. The focused row enlarges.
 import QtQuick
 
-RoomGlass {
+ModalPanel {
     id: menu
     property var items: []
     property int current: 0
@@ -28,7 +28,7 @@ RoomGlass {
                 width: actions.width
                 height: 84 * menu.u
 
-                fill: focused ? Theme.focusTint : "transparent"
+                fill: focused ? Theme.accent : "transparent"
                 Text {
                     objectName: "optionLabel"
                     x: 31 * menu.u

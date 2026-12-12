@@ -22,7 +22,7 @@ Item {
         visible: pwr.menu
     }
 
-    RoomGlass {
+    ModalPanel {
         id: panel
         objectName: "powerMenu"
         visible: pwr.menu
@@ -57,7 +57,7 @@ Item {
                     width: rows.width
                     height: 84 * pwr.u
                     focused: index === (pwr.info.focus || 0)
-                    fill: focused ? Theme.focusTint : "transparent"
+                    fill: focused ? Theme.accent : "transparent"
                     Text {
                         x: 31 * pwr.u
                         anchors.verticalCenter: parent.verticalCenter

@@ -86,7 +86,7 @@ from . import updates
 from .installation import InstallationScreens
 from .parental import KEY_COMMANDS, KEY_MODES, Parental
 from . import timezone
-from .theme import room_theme
+from .theme import THEMES
 
 GAME_FRONT = ("launching", "running")
 SCREENS = ("content",)  # the looks with something to choose on them
@@ -128,8 +128,16 @@ PROFILE_ERRORS = {"bad_name": "That name can't be used. Try another.",
                   "too_many": f"There can be {prof.MAX} profiles at most.",
                   "no_such_profile": "That profile isn't there anymore.",
                   "last_profile": "The last profile can't be deleted."}
-ROOM_BACKGROUNDS = {"auto": "Automatic", "dawn": "Dawn", "midday": "Midday",
-                    "golden-hour": "Golden hour", "dusk": "Dusk", "late-night": "Late night"}
+APPEARANCE = {"auto": "Automatic", "light": "Soft white", "dark": "Midnight"}
+# Appearance is stored under the original "background" key. The pattern
+# is independent, so Automatic can switch palettes without replacing it.
+WALLPAPERS = {"waves": "Paper waves", "cover": "Cover light", "dots": "Fading dots", "flat": "Flat"}
+DEFAULT_WALLPAPER = "waves"
+DEFAULT_STRENGTH = 55
+STRENGTH_STEP = 5
+# The original room choices also pinned a palette. Keep that preference on upgrade.
+ROOM_PALETTES = {"dawn": "light", "midday": "light", "golden-hour": "light",
+                 "dusk": "dark", "late-night": "dark"}
 STICK_LIGHT_COLORS = [
     ("#ff6b2c", "Orange"),
     ("#ff2e2e", "Red"),
@@ -380,8 +388,9 @@ def focus_of(focus):
 
 
 def read_place(path):
-    """What launcher-state.json keeps: home's place and the room background,
-    {"focus": (...) or None, "index": n, "background": a room choice,
+    """What launcher-state.json keeps: home's place and display preferences,
+    {"focus": (...) or None, "index": n, "background": an appearance choice,
+    "wallpaper": a pattern, "wallpaper_strength": its intensity in percent,
     "profile": the profile that place is, "places": {profile: {"focus",
     "index"}} for the others}, or None."""
     try:
@@ -392,10 +401,17 @@ def read_place(path):
     if not isinstance(p, dict):
         return None
     background = string(p.get("background"))
+    background = ROOM_PALETTES.get(background, background)
+    wallpaper = string(p.get("wallpaper"))
+    strength = p.get("wallpaper_strength")
+    if type(strength) is not int or not STRENGTH_STEP <= strength <= 100 or strength % STRENGTH_STEP:
+        strength = DEFAULT_STRENGTH
     places = p.get("places") if isinstance(p.get("places"), dict) else {}
     return {**{key: p[key] for key in ("update_notice", "rollback_notice") if isinstance(p.get(key), str)},
             "focus": focus_of(p.get("focus")), "index": slot_of(p.get("index")) or 0,
-            "background": background if background in ROOM_BACKGROUNDS else "auto",
+            "background": background if background in APPEARANCE else "auto",
+            "wallpaper": wallpaper if wallpaper in WALLPAPERS else DEFAULT_WALLPAPER,
+            "wallpaper_strength": strength,
             "profile": string(p.get("profile")),
             "places": {k: {"focus": focus_of(v.get("focus")), "index": slot_of(v.get("index")) or 0}
                        for k, v in places.items() if string(k) and isinstance(v, dict)}}
@@ -416,6 +432,8 @@ def write_place(path, place):
             json.dump({**{key: place[key] for key in ("update_notice", "rollback_notice") if place.get(key)},
                        "focus": list(place["focus"]) if place["focus"] else None, "index": place["index"],
                        "background": place.get("background", "auto"),
+                       "wallpaper": place.get("wallpaper", DEFAULT_WALLPAPER),
+                       "wallpaper_strength": place.get("wallpaper_strength", DEFAULT_STRENGTH),
                        "profile": place.get("profile"),
                        "places": places}, f)
         os.replace(tmp, path)
@@ -579,6 +597,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.page_idx = 0
         self.page_from = "home"  # where B on Game info goes
         self.background = "auto"
+        self.wallpaper = DEFAULT_WALLPAPER
+        self.wallpaper_strength = DEFAULT_STRENGTH
         self.local_hour = time.localtime().tm_hour
         self.confirm = None  # {"cmd", "id", "name"} while asking
         # The dialog on screen (dialog_key) and its focused button, "yes"
@@ -640,7 +660,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.resume_seq = 0  # last seen suspend-resume sequence from couchmix-system
         self.idle_power_sent = False  # idle suspend/poweroff already sent for this idle period
         self.idle_inhibited_was = False  # whether couchmix-system held an active idle inhibit
-        # Home's place and the room background, kept in launcher-state.json
+        # Home's place and display preferences, kept in launcher-state.json
         # across restarts.
         self.place_path = place_path
         self.place_saved = None
@@ -3416,21 +3436,11 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         return {"on": o["on"], "index": keys.index(o["key"]), "items": [label for label, _ in items],
                 "focus": self.options_index(items)}
 
-    def room_scene(self):
-        if self.background != "auto":
-            return self.background
-        if self.local_hour < 5 or self.local_hour >= 21:
-            return "late-night"
-        if self.local_hour < 9:
-            return "dawn"
-        if self.local_hour < 16:
-            return "midday"
-        if self.local_hour < 19:
-            return "golden-hour"
-        return "dusk"
-
     def theme_view(self):
-        return room_theme(self.room_scene())
+        mode = self.background
+        if mode == "auto":
+            mode = "light" if 5 <= self.local_hour < 19 else "dark"
+        return {**THEMES[mode], "wallpaper": self.wallpaper, "strength": self.wallpaper_strength}
 
     def header_view(self):
         """The active player badge, or the startup monogram until profiles arrive."""
@@ -4540,8 +4550,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         elif what in ("update_check", "update_cancel", "update_ack_rollback"):
             if not self.sup.send(cmd=what):
                 self.say(NOT_ANSWERING)
-        elif what in ("modes", "screen_off", "auto_sleep", "auto_poweroff", "background", "channel_default",
-                      "update_channel", "stick_lights_color", "stick_lights_mode"):
+        elif what in ("modes", "screen_off", "auto_sleep", "auto_poweroff", "background", "wallpaper",
+                      "channel_default", "update_channel", "stick_lights_color", "stick_lights_mode"):
             self.open_picker(what)
         elif what == "padmenu":
             self.open_picker("pad", address=act[1], key=act[2])
@@ -4605,7 +4615,9 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
                 out.append((r["tag"], r["tag"], " · ".join(words)))
             return out
         if kind == "background":
-            return [(key, label, "Local time" if key == "auto" else "") for key, label in ROOM_BACKGROUNDS.items()]
+            return [(key, label, "Local time" if key == "auto" else "") for key, label in APPEARANCE.items()]
+        if kind == "wallpaper":
+            return [(key, label, "Follows game art" if key == "cover" else "") for key, label in WALLPAPERS.items()]
         if kind == "screen_off":
             return [(s, label, "") for s, label in SCREEN_OFF_CHOICES]
         if kind == "auto_sleep":
@@ -4653,6 +4665,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             return lib.installed_tag(self.picker_game() or {})
         if kind == "background":
             return self.background
+        if kind == "wallpaper":
+            return self.wallpaper
         if kind == "screen_off":
             return self.screen_setting()
         if kind == "auto_sleep":
@@ -4680,6 +4694,9 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     def open_picker(self, kind="modes", focus=None, **more):
         """The list for kind, on the one chosen, or on focus."""
         self.picker = {"kind": kind, **more}  # what picker_items reads for a pad's list
+        if kind == "wallpaper":
+            # Both preview values live only in the picker until confirmed.
+            self.picker["strength"] = self.wallpaper_strength
         items = self.picker_items(kind)
         if not items:
             self.picker = None
@@ -4698,6 +4715,11 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.picker = None
             return
         i = max(0, min(self.picker["idx"], len(items) - 1))
+        if self.picker["kind"] == "wallpaper" and action in ("left", "right"):
+            if items[i][0] != "flat":
+                step = STRENGTH_STEP if action == "right" else -STRENGTH_STEP
+                self.picker["strength"] = max(STRENGTH_STEP, min(100, self.picker["strength"] + step))
+            return
         if action in ("up", "down") or (action in ("lb", "rb") and self.picker["kind"] == "tzcity"):
             if action in ("up", "down"):
                 j = max(0, min(len(items) - 1, i + (1 if action == "down" else -1)))
@@ -4733,6 +4755,11 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
                 self.choose_version(p["id"], chosen)
             elif p["kind"] == "background":
                 self.set_background(chosen)
+            elif p["kind"] == "wallpaper":
+                self.wallpaper = chosen
+                if chosen != "flat":
+                    self.wallpaper_strength = p["strength"]
+                self.keep_place()
             elif p["kind"] == "screen_off":
                 self.send_system("set_screen_off", seconds=chosen)
             elif p["kind"] == "auto_sleep":
@@ -4767,7 +4794,9 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     def picker_title(self):
         p = self.picker or {}
         if p.get("kind") == "background":
-            return "Room background"
+            return "Appearance"
+        if p.get("kind") == "wallpaper":
+            return "Background"
         if p.get("kind") == "screen_off":
             return "Screen off after"
         if p.get("kind") == "auto_sleep":
@@ -4825,16 +4854,20 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         rows = [{"label": safe(name, 80), "detail": safe(detail, 80), "check": mid == chosen, "focused": k == i,
                  "swatch": mid if is_color and mid != "off" else ""}
                 for k, (mid, name, detail) in enumerate(items)][first:first + PICKER_SHOWN]
-        return {"title": self.picker_title(), "rows": rows,
+        view = {"title": self.picker_title(), "rows": rows,
                 "more": f"{first + 1}–{min(n, first + PICKER_SHOWN)} of {n}" if n > PICKER_SHOWN else ""}
+        if self.picker["kind"] == "wallpaper":
+            view.update(wallpaper=items[i][0], strength=self.picker["strength"],
+                        apply=self.glyph("A"), cancel=self.glyph("B"))
+        return view
 
-    def set_background(self, scene):
-        if scene in ROOM_BACKGROUNDS and scene != self.background:
-            self.background = scene
+    def set_background(self, mode):
+        if mode in APPEARANCE and mode != self.background:
+            self.background = mode
             self.keep_place()
 
     # A section's settings: groups of rows, each group under a label, as
-    # the TV mode and room background. A row's act is what A (or left
+    # the TV mode and appearance. A row's act is what A (or left
     # and right) does on it: a tuple, also how its focus is kept while the
     # rows change under it; None on a row that's only to read.
     @staticmethod
@@ -4876,7 +4909,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     def display_groups(self):
         """Brightness (on handhelds with an internal panel), the display/TV mode
-        picker, Screen off after, and Room background."""
+        picker, Screen off after, Appearance, and Background."""
         R, G = self.setting_row, self.setting_group
         out = []
         br = (self.sys.get("display") or {}).get("brightness")
@@ -4905,8 +4938,10 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         # opens the choices. It dims a third of the way in.
         off = self.screen_setting()
         label = dict(SCREEN_OFF_CHOICES).get(off) or lib.plural(round(off / 60), "minute")
+        strength = "" if self.wallpaper == "flat" else f"{self.wallpaper_strength}%"
         return [*out, modes, G("Screen off after", [R("picker", label, "", ("screen_off",))]),
-                G("Room background", [R("picker", ROOM_BACKGROUNDS[self.background], "", ("background",))])]
+                G("Appearance", [R("picker", APPEARANCE[self.background], "", ("background",))]),
+                G("Background", [R("picker", WALLPAPERS[self.wallpaper], strength, ("wallpaper",))])]
 
     def sound_groups(self):
         R, G = self.setting_row, self.setting_group
@@ -5155,7 +5190,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.say(f"Storage is almost full: {lib.fmt_size(free)} free. Delete a game to make room.")
         self.low_storage = free < LOW_STORAGE or (self.low_storage and free < LOW_STORAGE * 1.25)
 
-    # ── home's place and the room background, across restarts (launcher-state.json) ──
+    # ── home's place and display preferences, across restarts (launcher-state.json) ──
     def restore_place(self):
         p = read_place(self.place_path) if self.place_path else None
         if not p:
@@ -5163,6 +5198,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.update_notified = p.get("update_notice")
         self.rollback_notified = p.get("rollback_notice")
         self.background = p["background"]
+        self.wallpaper = p["wallpaper"]
+        self.wallpaper_strength = p["wallpaper_strength"]
         self.row_key, self.row_idx = p["focus"], p["index"]
         self.places = {k: dict(v) for k, v in p["places"].items() if k != p["profile"]}
         self.place_pending = self.place_saved = p
@@ -5181,18 +5218,19 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     def place(self):
         """Home's place for the profile playing (and which it is, once the
-        supervisor has said), the other profiles' places, the room background."""
+        supervisor has said), the other profiles' places, and display preferences."""
         return {**({"update_notice": self.update_notified} if self.update_notified else {}),
                 **({"rollback_notice": self.rollback_notified} if self.rollback_notified else {}),
                 "focus": self.row_key, "index": self.row_idx,
                 "background": self.background,
+                "wallpaper": self.wallpaper, "wallpaper_strength": self.wallpaper_strength,
                 "profile": self.profile if self.profile is not None else (self.place_saved or {}).get("profile"),
                 "places": {k: dict(v) for k, v in self.places.items()}}
 
     def keep_place(self):
         """Book a save of the place, if it moved. Called on every refresh
         (home_view), once the restored place has met the library, and when
-        the room background changes."""
+        display preferences change."""
         if self.place_path and not self.place_due and self.place() != self.place_saved:
             self.place_due = True
             self.timer(PLACE_SAVE_S, self.save_place)

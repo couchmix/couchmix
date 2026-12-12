@@ -97,7 +97,7 @@ class Base(Driver):
 
 @unittest.skipIf(qt is None, "needs PySide6")
 class Design(Base, unittest.TestCase):
-    """Library content, glass and footer visibility in both room palettes."""
+    """Library content in both palettes."""
 
     def test_all_games_in_both_modes(self):
         la = self.start("design")
@@ -113,7 +113,7 @@ class Design(Base, unittest.TestCase):
         for mode in MODES:
             self.look(mode)
             self.shot(f"design-all-{mode}")
-            self.assertTrue(self.item("mainPaneGlass").isVisible())
+            self.assertTrue(self.item("pageBackground").isVisible())
 
 
 @unittest.skipIf(qt is None, "needs PySide6")
@@ -261,11 +261,11 @@ class AllGames(Base, unittest.TestCase):
             samples.append((ring, cover))
         self.assertNotEqual(samples[0][0], samples[1][0])
         self.assertEqual(samples[0][1], samples[1][1])
-        for scene in ("dawn", "midday", "golden-hour", "dusk", "late-night"):
-            with self.subTest(scene=scene):
-                self.backend.wrap(la.set_background)(scene)
+        for mode in MODES:
+            with self.subTest(mode=mode):
+                self.look(mode)
                 fill = self.draw().pixelColor(*ring_point)
-                self.assertEqual(fill.name().upper(), la.theme_view()["focusTint"])
+                self.assertEqual(fill.name().upper(), la.theme_view()["accent"])
 
 
 @unittest.skipIf(qt is None, "needs PySide6")
@@ -355,40 +355,32 @@ class GameInfo(Base, unittest.TestCase):
                 self.assertEqual(cover_left, frame.width() // 16)
                 buttons = self.under("buttons", "pageButton")
                 self.assertEqual(len(buttons), 4)
-                self.assertEqual(round(self.box(self.item("homeTab"))[0]), cover_left)
+                self.assertEqual(round(self.box(self.item("wordmark"))[0]), cover_left)
                 for item in buttons:
                     _, top, _, bottom = self.box(item)
                     # Scan nearby columns for the first visible stroke, including
                     # the side bearing of the glyph and the live focus transform.
+                    ink = item.property("labelColor").red()
                     first_ink = next((x for x in range(cover_left - 15, cover_left + 40)
-                                      if any(frame.pixelColor(x, y).lightness() < 75
+                                      if any(abs(frame.pixelColor(x, y).red() - ink) < 8
                                              for y in range(round(top) + 2, round(bottom) - 1))), None)
                     self.assertIsNotNone(first_ink, item.objectName())
                     self.assertAlmostEqual(first_ink, cover_left, delta=1, msg=item.objectName())
 
-    def test_room_glass_is_tinted_once_in_both_modes(self):
-        from PySide6.QtGui import QImage
-
-        self.start(seed="design")
+    def test_game_page_shares_the_home_background_and_flat_is_solid(self):
+        la = self.start(seed="design")
+        self.look("light")
+        home = self.draw()
         self.open("Mansion")
-        for mode, scene, opacity in (("light", "midday", 0.43), ("dark", "late-night", 0.35)):
+        page = self.draw()
+        self.assertNotEqual(page.pixelColor(48, 624), self.view.rootObject().property("ground"))
+        self.assertEqual(page.copy(0, 400, 64, 680), home.copy(0, 400, 64, 680))
+        la.wallpaper = "flat"
+        for mode in MODES:
             self.look(mode)
             frame = self.draw()
-            root = self.view.rootObject()
-            texture = root.property("glassTexture").toLocalFile()
-            self.assertTrue(texture.endswith(f"/room/glass/{scene}.jpg"))
-            art = QImage(texture)
-            self.assertFalse(art.isNull())
-            # Sample unobstructed glass in the right half of the panel. The room
-            # fills the screen, zoomed about its bottom-right corner.
-            x, y = 1500, 320
-            w, h = (side * root.property("roomZoom") for side in (frame.width(), frame.height()))
-            source = art.pixelColor(int((x - frame.width() + w) / w * art.width()),
-                                    int((y - frame.height() + h) / h * art.height()))
-            ground = root.property("ground")
-            actual = frame.pixelColor(x, y).getRgb()[:3]
-            for value, bg, fg in zip(actual, ground.getRgb(), source.getRgb()):
-                self.assertAlmostEqual(value, bg + opacity * (fg - bg), delta=3)
+            for x, y in [(0, 0), (48, 624), (1500, 320), (1919, 1079)]:
+                self.assertEqual(frame.pixelColor(x, y), self.view.rootObject().property("ground"))
 
     def test_every_state_in_both_modes(self):
         """Installed, asking for the network, downloading, failed, can't be
@@ -538,6 +530,33 @@ class CoverArt(Base, unittest.TestCase):
 
     def tile_named(self, name):
         return next(t for t in self.continue_playing_tiles() if t.property("name") == name)
+
+    def test_cover_light_follows_generated_and_local_art_on_home_and_in_library(self):
+        la = self.start("design")
+        la.wallpaper = "cover"
+        la.wallpaper_strength = 100
+        self.look("dark")
+
+        def corner():
+            return self.draw().pixelColor(20, 20)
+
+        before = corner()
+        art = self.png(os.path.join(self.tmp, "pink.png"), self.ART)
+        self.fake_call({"cmd": "fake", "op": "cover", "id": "breakout", "file": art})
+        self.assertTrue(self.pump(lambda: la.game_rec("breakout").get("cover_file") == art))
+        pink = corner()
+        self.assertGreater(pink.red(), pink.green() + 40)
+        self.assertNotEqual(before, pink)
+        self.tap("right")
+        next_game = corner()
+        self.assertNotEqual(next_game, pink)
+        self.tap("up")
+        self.tap("right")
+        self.tap("a")
+        self.assertEqual(la.screen, "all")
+        self.assertEqual(corner(), pink)
+        self.tap("right")
+        self.assertEqual(corner(), next_game)
 
     def test_discover_uses_generated_art_until_the_cached_image_arrives(self):
         from pathlib import Path
