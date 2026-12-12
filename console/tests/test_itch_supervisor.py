@@ -11,8 +11,9 @@ from unittest.mock import patch
 
 from game_fixture import Client
 from library import itch, itch_directory
+from library.github import ReleaseError
 from library.itch_player import Player
-from library.store import Store
+from library.store import Store, fsync_dir
 from supervisor import couchmix_supervisor, itch_config
 from test_itch_player import GID, ID, PROJECT, PUBLIC, Provider, LINK, package, upload
 
@@ -187,6 +188,41 @@ class Journey(unittest.TestCase):
     def test_parental_purchase(self):
         self.run_story(True)
 
+    def test_reinstall_requires_fresh_access_and_approval_but_keeps_progress(self):
+        self.ok("parental_setup", pin=PIN)
+        self.ok("parental_unlock", pin=PIN)
+        self.fake.authorized = True
+        self.detail()
+        self.start("install")
+        self.state("done")
+        self.approve()
+        save = self.store.save_dir(GID) / "slot"
+        data = self.store.data_dir(GID) / "levels"
+        cache = self.store.cache_dir(GID) / "thumbnail"
+        for file in (save, data, cache):
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("stage 3")
+        self.assertTrue(self.ok("clear_data", id=GID)["had_data"])
+        self.assertFalse(data.exists())
+        self.assertTrue(self.ok("remove", id=GID)["save_kept"])
+        self.assertFalse(cache.exists())
+        self.assertFalse(self.store.db.execute("SELECT * FROM approvals").fetchall())
+        self.fake.calls.clear()
+        self.fake.has_key, self.fake.authorized = True, False
+        self.assertNotIn("buy", self.detail()["itch_actions"])
+        self.start("install")
+        self.assertEqual(self.state("error")["error"], "pending")
+        self.assertFalse(any(path == "/paid" for _, path, *_ in self.fake.calls))
+        self.assertFalse(self.store.games())
+        self.fake.authorized = True
+        self.assertIn("install", self.detail()["itch_actions"])
+        self.start("install")
+        self.state("done")
+        self.assertFalse(self.ok("parental_games")["games"][0]["approved"])
+        self.assertEqual(save.read_text(), "stage 3")
+        self.assertTrue(self.ok("clear_save", id=GID)["had_save"])
+        self.assertFalse(save.exists())
+
     def test_link_alone_rename_replace_and_cancel(self):
         self.connect()
         self.fake.username = "renamed"
@@ -218,10 +254,12 @@ class Journey(unittest.TestCase):
 
     def test_profile_switch_invalidates_pairing_even_when_phone_finishes_late(self):
         finish = threading.Event()
+        delivered = threading.Event()
 
         class Delayed(Receiver):
             def wait(receiver):
-                finish.wait(2)
+                if finish.wait(5):
+                    delivered.set()
                 return super().wait()
 
         self.service.receiver = Delayed
@@ -232,6 +270,7 @@ class Journey(unittest.TestCase):
         self.ok("set_profile", id=jo)
         finish.set()
         self.service.library.pool.shutdown(wait=True)
+        self.assertTrue(delivered.is_set())
         self.assertFalse(self.fake.calls)
         self.assertIsNone(self.service.credentials.get(bob))
         self.assertIsNone(self.service.credentials.get(jo))
@@ -271,23 +310,70 @@ class Journey(unittest.TestCase):
         self.detail()
         reached = threading.Event()
         finish = threading.Event()
-        original = self.service.player.download
+        resumed = threading.Event()
 
-        def slow(*args):
-            original(*args)
-            reached.set()
-            finish.wait(2)
+        def before_commit(path):
+            fsync_dir(path)
+            if path == self.store.itch_root:
+                reached.set()
+                if finish.wait(5):
+                    resumed.set()
 
-        with patch.object(self.service.player, "download", side_effect=slow):
-            self.start("buy")
-            self.assertTrue(reached.wait(2))
-            self.assertFalse(self.other.call("library")["downloads"])
-            self.ok("parental_lock")
-            finish.set()
+        with patch("library.store.fsync_dir", before_commit):
+            try:
+                self.start("buy")
+                self.assertTrue(reached.wait(3))
+                self.assertEqual(len(list(self.store.itch_root.glob("*/release-*"))), 1)
+                self.assertFalse(self.store.games())
+                self.assertFalse(self.other.call("library")["downloads"])
+                self.ok("parental_lock")
+            finally:
+                finish.set()
             self.service.library.pool.shutdown(wait=True)
+        self.assertTrue(resumed.is_set())
         self.assertEqual(self.store.games(), [])
         self.assertFalse(self.sup.library.installing)
         self.assertFalse(list(self.store.itch_root.glob("*/*")))
+
+    def test_disconnect_elsewhere_ends_both_transfer_and_operation(self):
+        self.fake.authorized = True
+        self.detail()
+        finish = threading.Event()
+        original = self.service.player.download
+
+        def paused(*args):
+            finish.wait(5)
+            return original(*args)
+
+        with patch.object(self.service.player, "download", paused):
+            try:
+                self.start("install")
+                self.state("installing")
+                self.ok("parental_lock", reason="screen_off")
+                self.assertEqual(self.ok("library")["downloads"][GID]["state"], "downloading")
+                self.assertTrue(self.other.call("itch_disconnect")["ok"])
+                self.assertEqual(self.state("error")["error"], "itch_auth")
+                failed = self.c.wait_event("download", since=self.mark, id=GID, state="failed", timeout=2)
+                self.assertTrue(failed, self.c.msgs[self.mark:])
+                self.assertEqual(failed["error"]["kind"], "itch_auth")
+            finally:
+                finish.set()
+            self.service.library.pool.shutdown(wait=True)
+        self.assertFalse(self.sup.library.installing)
+        self.assertFalse(self.store.games())
+        self.assertFalse(any(path == "/paid" for _, path, *_ in self.fake.calls))
+
+    def test_remove_demo_elsewhere_closes_checkout(self):
+        self.detail()
+        self.start("demo")
+        self.state("done")
+        self.detail(None)
+        self.start("buy")
+        self.state("checkout")
+        self.assertTrue(self.other.call("remove", id=GID)["ok"])
+        self.assertEqual(self.state("error")["error"], "itch_changed")
+        self.assertFalse(self.c.call("itch_recheck", operation=self.name)["ok"])
+        self.assertFalse(self.store.games())
 
     def test_no_client_never_asks_for_a_credential(self):
         with patch.object(itch_config, "CLIENT_ID", ""):
@@ -310,6 +396,24 @@ class Journey(unittest.TestCase):
             self.state("done")
             self.assertFalse(self.c.events("itch", state="checkout"))
 
+    def test_recheck_without_a_key_refreshes_the_page_without_recovery(self):
+        self.detail()
+        self.start("demo")
+        self.state("done")
+        channel = itch.channel(self.store.client.arch)
+        full = f"{itch.API}/wharf/latest?game_id={ID}&channel_name={channel}"
+        for version, buy in (("v1.0.0", True), ("v1.0.0", False), (None, True)):
+            with self.subTest(version=version, buy=buy), patch.object(itch_config, "BUY_INSTALL", buy):
+                self.fake.public.routes[full] = {"latest": version}
+                self.ok("check_update", id=GID)
+                actions = self.detail(None)["itch_actions"]
+                self.assertIn("buy" if version and buy else "recheck", actions)
+                self.start("recheck")
+                self.state("done")
+                self.assertFalse(self.c.events("itch", since=self.mark, state="recovery"))
+                self.assertFalse(self.c.events("itch", since=self.mark, state="checkout"))
+                self.assertFalse(self.c.events("download", since=self.mark))
+
     def test_no_price_still_requires_the_exact_authorized_upload(self):
         data = PUBLIC.copy()
         del data["price"]
@@ -324,6 +428,49 @@ class Journey(unittest.TestCase):
         self.start("install")
         self.state("done")
 
+    def test_wrong_account_cannot_resume_buy_or_use_a_valid_key(self):
+        self.connect()
+        self.assertIn("buy", self.detail()["itch_actions"])
+        self.fake.calls.clear()
+        self.fake.account, self.fake.username = 72, "jo"
+        self.fake.has_key = self.fake.authorized = True
+        self.start("buy")
+        self.assertEqual(self.state("error")["error"], "account_mismatch")
+        self.assertEqual([path for _, path, *_ in self.fake.calls], ["/profile"])
+        self.assertFalse(self.c.events("itch", since=self.mark, state="checkout"))
+        self.assertEqual(self.ok("itch_account")["username"], "bob")
+        self.assertFalse(self.store.games())
+
+    def test_revoked_link_reports_reconnect_before_invalidating_the_page(self):
+        self.connect()
+        mark = self.c.mark()
+        with patch.object(self.service.player, "profile", side_effect=ReleaseError("itch_auth", "Reconnect.")):
+            self.ok("game", id=GID, request_id=12, catalog_identity=DIRECT)
+            error = self.c.wait_event("itch_detail", since=mark, request_id=12, timeout=2)
+        self.assertEqual(error["error"], "itch_auth")
+        changed = self.c.wait_event("library_changed", since=mark, timeout=2)
+        messages = self.c.msgs[mark:]
+        self.assertLess(messages.index(error), messages.index(changed))
+        self.assertFalse(self.ok("itch_account")["connected"])
+
+    def test_expired_checkout_late_authorization_only_offers_install(self):
+        self.detail()
+        with patch("supervisor.itch_service.elapsed", return_value=100) as clock:
+            self.start("buy")
+            self.state("checkout")
+            self.fake.has_key = True
+            self.ok("itch_recheck", operation=self.name)
+            self.state("recovery")
+            clock.return_value = 401
+            self.assertEqual(self.state("error")["error"], "expired")
+        self.fake.authorized = True
+        self.assertFalse(self.c.call("itch_recheck", operation=self.name)["ok"])
+        actions = self.detail()["itch_actions"]
+        self.assertIn("install", actions)
+        self.assertNotIn("buy", actions)
+        self.assertFalse(self.store.games())
+        self.assertFalse(any(path == "/paid" for _, path, *_ in self.fake.calls))
+
     def test_duplicate_request_requires_same_intent_and_route(self):
         self.detail()
         self.start("buy")
@@ -331,6 +478,11 @@ class Journey(unittest.TestCase):
         self.ok("itch_start", action="buy", operation=self.name, **self.page)
         self.assertEqual(self.c.call("itch_start", action="demo", operation=self.name,
                                      **self.page)["error"], "busy")
+        for changes in ({"request_id": self.seq + 1}, {"catalog_identity": dict(DIRECT, project="alice/other")}):
+            self.assertEqual(self.c.call("itch_start", action="buy", operation=self.name,
+                                         **{**self.page, **changes})["error"], "busy")
+        self.assertEqual(self.other.call("itch_start", action="buy", operation=self.name,
+                                         **self.page)["error"], "busy")
         self.ok("itch_cancel", operation=self.name)
 
     def test_approval_and_actions_survive_checking_a_demo(self):
@@ -368,9 +520,19 @@ class Journey(unittest.TestCase):
         self.approve()
         self.fake.authorized = True
         self.detail()
-        with patch.object(self.store, "_upsert", side_effect=OSError("simulated interruption")):
+        upsert = self.store._upsert
+        in_transaction = []
+
+        def interrupted(record):
+            upsert(record)
+            # Interruption after the outgoing approval cascades, before commit.
+            in_transaction.append(self.store.db.execute("SELECT COUNT(*) FROM approvals").fetchone()[0])
+            raise OSError("simulated interruption")
+
+        with patch.object(self.store, "_upsert", interrupted):
             self.start("install")
             self.state("error")
+        self.assertEqual(in_transaction, [0])
         self.assertTrue(self.ok("parental_games")["games"][0]["approved"])
         self.assertEqual(self.store.games()[0]["edition"], "demo")
         self.fake.archives[81] = package(slug="wrong")
@@ -390,26 +552,34 @@ class Journey(unittest.TestCase):
         listing, = self.ok("github_search", query="itch:" + address, providers=True)["games"]
         self.assertEqual(listing["catalog_identity"]["project"], address)
         self.assertEqual(self.store.itch.project(GID)["project"], PROJECT)
-        with self.assertRaisesRegex(ValueError, "creator changed"):
-            self.store.itch.live(GID, listing["catalog_identity"])
+        mark = self.c.mark()
+        self.ok("game", id=GID, request_id=17, catalog_identity=listing["catalog_identity"])
+        detail = self.c.wait_event("itch_detail", since=mark, request_id=17, timeout=2)
+        self.assertEqual(detail["error"], "creator_changed")
         self.assertEqual(self.store.itch.project(GID)["project"], PROJECT)
 
     def test_unchanged_listing_and_lost_clock_do_not_kill_an_authorized_transfer(self):
         directory = self.store.itch.directory
+        directory.clock.marker = self.home / "marker"
+        directory.clock.marker.touch()
         stamp = int(time.time()) - 30
         row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
         directory.state = itch_directory.Snapshot(stamp, {GID: row})
-        self.fake.authorized = True
+        self.assertTrue(directory.freshness()[1])
         self.detail(itch_directory.identity(row, stamp))
         original = self.service.player.download
 
         def during_transfer(*args):
+            directory.clock.marker.unlink()
+            self.assertFalse(directory.freshness()[1])
             directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
             directory.notify()
             return original(*args)
 
         with patch.object(self.service.player, "download", during_transfer):
-            self.start("install")
+            self.start("buy")
+            self.state("checkout")
+            self.fake.authorized = self.fake.has_key = True
             self.state("done")
         self.assertEqual(self.store.games()[0]["edition"], "full")
 
@@ -446,6 +616,7 @@ class Journey(unittest.TestCase):
         self.state("checkout")
         directory.clock.marker.unlink()
         directory.notify()
+        self.assertEqual(self.state("error")["error"], "catalog_expired")
         self.assertIsNone(self.service.active)
         self.assertNotIn("buy", self.detail(expected)["itch_actions"])
         self.fake.public.routes[PUBLIC["links"]["self"] + "/data.json"] = dict(PUBLIC, id=ID+1)

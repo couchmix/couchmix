@@ -11,6 +11,14 @@ NOT_KNOWN = "Not known until it's downloaded"
 
 # One sentence per download error kind.
 ERRORS = {
+    "itch_auth": "Reconnect this profile to itch.io to continue.",
+    "itch_changed": "The itch.io project or build changed. Look it up again.",
+    "missing_upload": "This build is missing from itch.io. Contact its creator.",
+    "rate_limit": "itch.io asked us to wait. Check again later.",
+    "denied": "This account cannot download that file.",
+    "processing": "The build is still processing on itch.io.",
+    "expired_url": "The download expired. Try again.",
+    "server": "itch.io is unavailable. Try again later.",
     "offline": "This console isn't connected to the internet.",
     "host_not_found": "Couldn't find that website. Check the address.",
     "publisher_unavailable": "The game's website isn't working. Try again later.",
@@ -644,13 +652,45 @@ def support_destination(value):
     return None
 
 
+def itch_actions(rec):
+    """A page can offer only the operations verified by the supervisor."""
+    offered = rec.get("itch_actions")
+    if not isinstance(offered, list):
+        return []
+    installed = rec.get("state") == "installed"
+    full = installed and rec.get("edition") == "full"
+    actions = []
+    if installed and "update" in offered:
+        actions.append(("Update", "itch_update"))
+    if not installed and "demo" in offered:
+        actions.append(("Install demo", "itch_demo"))
+    if not full:
+        if "install" in offered:
+            actions.append(("Install full game", "itch_install"))
+        elif "buy" in offered:
+            actions.append(("Buy & install on itch.io", "itch_buy"))
+    if "connect" in offered:
+        label = "Already own it? Connect account" if "buy" in offered else "Connect itch.io account"
+        actions.append((label, "itch_connect"))
+    if "reload" in offered:
+        actions.append(("Check again", "itch_reload"))
+    elif "recheck" in offered:
+        actions.append(("Check again", "itch_recheck"))
+    if installed and "update" not in offered:
+        actions.append(("Check for update", "check_update"))
+    return actions
+
+
 def actions(rec, dl=None, *, support=False):
     state = state_of(rec, dl)
     if state == "downloading":
         return []
+    is_itch = str(rec.get("id", "")).startswith("itch:")
     if state == "installed":
-        out = [("Play", "play")]
-        if support:
+        out = [("Play demo" if is_itch and rec.get("edition") == "demo" else "Play", "play")]
+        if is_itch:
+            out.extend(itch_actions(rec))
+        if support and not is_itch:
             out.append(("Support developer", "support"))
         if is_updatable(rec):
             update = update_info(rec)
@@ -669,10 +709,12 @@ def actions(rec, dl=None, *, support=False):
         return out + [("Uninstall", "remove")]
     if state == "unplayable":
         return [("Uninstall", "remove")]
+    if is_itch:
+        return itch_actions(rec)
     out = []
     if is_updatable(rec) and (rec.get("installable") or state == "failed" and rec.get("installable") is not False):
         out.append(("Install", "download"))
-        if support:
+        if support and not is_itch:
             out.append(("Support developer", "support"))
     return out + release_actions(rec)
 

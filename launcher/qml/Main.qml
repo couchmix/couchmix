@@ -31,7 +31,7 @@ Item {
     // Something to choose is on screen: dialogs, the power menu and toasts
     // go only over it.
     readonly property bool screens: look === "content"
-    readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || power.visible || parentPanel.visible
+    readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || itch.visible || power.visible || parentPanel.visible
     readonly property bool shelfHome: screen === "home" && !profilePage
     readonly property bool browsePage: shelfHome || ["shelves", "search"].includes(root.screen)
     readonly property bool profilePage: screen === "home" && (backend.pmenu.rows || []).length > 0
@@ -66,7 +66,7 @@ Item {
                      : root.screen === "all" ? "Library" : ""
             focused: root.modalOpen ? "" : root.tabFocus
             buttons: root.screen !== "whos"
-            toastVisible: toast.visible && !toast.atBottom
+            toastVisible: (toast.visible && !toast.atBottom) || (connected.visible && !connected.atBottom)
         }
 
         AllGames { id: library; anchors.fill: parent; active: root.screen === "all" }
@@ -110,13 +110,52 @@ Item {
     Dialog {
         id: dialog
         anchors.fill: parent
-        shown: root.screens && backend.dialog.kind !== undefined && backend.dialog.kind !== "support"
+        shown: root.screens && backend.dialog.kind !== undefined && backend.dialog.kind !== "support" && backend.dialog.kind !== "itch"
     }
 
     SupportDialog {
         id: support
         anchors.fill: parent
         visible: root.screens && backend.dialog.kind === "support" && !power.visible
+    }
+
+    ItchDialog {
+        id: itch
+        anchors.fill: parent
+        visible: root.screens && backend.dialog.kind === "itch" && !power.visible && !root.asleep
+    }
+
+    Rectangle {
+        id: connected
+        objectName: "itchNotice"
+        // Account details must disappear immediately on a profile change.
+        // Use the toast slot without retaining text for a fade-out.
+        readonly property bool atBottom: !itch.visible && toast.atBottom
+        readonly property real leftLimit: itch.visible ? root.pageMargin : toast.leftLimit
+        readonly property real rightLimit: itch.visible ? root.width - root.pageMargin : toast.rightLimit
+        visible: root.screens && !root.asleep && !power.visible && !picker.visible && !dialog.visible
+                 && !support.visible && !parentPanel.visible && connection.text !== ""
+        x: Math.max(leftLimit, Math.min((root.width - width) / 2, rightLimit - width))
+        y: itch.visible ? Math.max(0, Math.min(24 * root.u, (itch.panelTop - height) / 2))
+           : atBottom ? root.height - height - 44 * root.u : 80 * root.u - height / 2
+        width: Math.max(64 * root.u, Math.min(rightLimit - leftLimit, connection.implicitWidth + 64 * root.u))
+        height: connection.height + (itch.visible ? 16 : 26) * root.u
+        radius: Math.min(height / 2, 32 * root.u)
+        color: Theme.raised2
+        Text {
+            id: connection
+            objectName: "itchConnected"
+            width: parent.width - 64 * root.u
+            anchors.centerIn: parent
+            text: backend.header.itchNotice || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.WrapAnywhere
+            horizontalAlignment: Text.AlignHCenter
+            font.family: Theme.sans
+            font.weight: Theme.semibold
+            font.pixelSize: (text.length > 60 ? 20 : 28) * root.u
+            color: Theme.text
+        }
     }
 
     // The power menu, and the screen while the console restarts or shuts
@@ -132,7 +171,7 @@ Item {
         atBottom: root.tabFocus !== ""
         leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
         rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
-        shown: root.screens
+        shown: root.screens && !itch.visible && !connected.visible
     }
 
     ParentPanel {

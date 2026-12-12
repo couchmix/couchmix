@@ -174,7 +174,7 @@ Fader {
                     color: parent.labelColor
                     font.family: Theme.sans
                     font.weight: Theme.semibold
-                    font.pixelSize: 30 * page.u
+                    font.pixelSize: (text.length > 25 ? 24 : 30) * page.u
                     TextMetrics { id: actionMetrics; font: actionLabel.font; text: actionLabel.text }
                 }
             }
@@ -278,7 +278,7 @@ Fader {
         id: repoQr
         objectName: "repoQr"
         readonly property bool hasCode: (page.info.qr || {}).size > 0
-        visible: hasCode && backend.dialog.kind !== "support"
+        visible: hasCode && backend.dialog.kind !== "support" && backend.dialog.kind !== "itch"
         width: 256 * page.u
         x: page.width - page.edge - width
         y: page.below + 22 * page.u

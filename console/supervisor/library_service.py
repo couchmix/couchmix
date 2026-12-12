@@ -389,7 +389,7 @@ class LibraryService:
                         self.itch.updates.pop(gid, None)
                         active = self.itch.active
                         if active and active.gid == gid:
-                            self.itch.cancel(active.conn)
+                            self.itch.interrupt("itch_changed", "The installed game was removed.")
                     self.failed_downloads.pop(gid, None)
                     self.sup.failures.pop(gid, None)
                     self.sup.save_failures(gid)

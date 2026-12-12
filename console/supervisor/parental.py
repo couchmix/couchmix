@@ -204,7 +204,7 @@ class ParentalControls:
 
     def lock(self, reason):
         if getattr(self.sup.library, "itch", None):
-            self.sup.library.itch.cancel()
+            self.sup.library.itch.cancel(keep_download=reason == "screen_off" and not self.enabled)
         self.owner = None
         self.grants.clear()
         if reason in ("sleep", "profile", "setup"):

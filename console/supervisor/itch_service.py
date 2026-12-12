@@ -127,17 +127,38 @@ class ItchService:
         with self.sup.lock:
             self._check(op)
             op.state = state
+            if state == "done" or state == "connected" and not data["continuing"]:
+                self._finish(op)
             self.sup.reply(op.conn, dict(event="itch", operation=op.name, state=state, **data))
 
-    def cancel(self, conn=None):
+    def _finish(self, op):
+        """Retire the operation under the same lock as its terminal reply.
+
+        For a canceled transfer the worker retains the install slot until it
+        has actually unwound staging. Never release a later transfer's slot.
+        """
+        if self.active is op:
+            self.active = None
+        if op.downloading:
+            op.downloading = False
+            self.library.installing.pop(op.gid, None)
+            self.library.changed()
+
+    def cancel(self, conn=None, *, keep_download=False):
         """Called under the supervisor lock, also on sleep, profile changes and relock."""
+        op = self.active
         if conn is None:
+            # Turning off an unrestricted display invalidates all pending
+            # intents. An already authorized transfer can finish in the dark.
+            preserve = keep_download and op and op.downloading and self._valid(op)
             self.epoch += 1
             self.updates.clear()
             self.pages.clear()
+            if preserve:
+                op.epoch = self.epoch
+                return
         else:
             self.pages.pop(conn, None)
-        op = self.active
         if op and (conn is None or op.conn is conn):
             self.active = None
             if op.receiver:
@@ -150,6 +171,19 @@ class ItchService:
         if op and op.conn is conn and not op.downloading:
             self.cancel(conn)
 
+    def interrupt(self, kind, detail):
+        """End a flow from another socket or background job. Notify only its owner."""
+        op = self.active
+        if not op:
+            return
+        if op.conn in self.sup.clients and self.permitted(op.conn) and op.profile == self.store.active:
+            if op.downloading:
+                self.sup.reply(op.conn, dict(event="download", id=op.gid, state="failed",
+                               updating=bool(op.previous), error=dict(kind=kind, detail=detail)))
+            self.sup.reply(op.conn, dict(event="itch", operation=op.name, state="error",
+                           error=kind, detail=detail))
+        self.cancel(op.conn)
+
     def changed(self, generation):
         with self.sup.lock:
             op = self.active
@@ -159,15 +193,10 @@ class ItchService:
                 updated = dict(op.expected, generation=generation)
                 if self.games.directory.approved(op.gid, updated, checkout=op.purchasing):
                     op.expected.update(updated)
+                elif op.purchasing and self.games.directory.approved(op.gid, updated):
+                    self.interrupt("catalog_expired", "Refresh Discover and synchronize the clock before buying.")
                 else:
-                    if self._valid(op):
-                        detail = "This listing changed. Open it again to continue."
-                        if op.downloading:
-                            self.sup.reply(op.conn, dict(event="download", id=op.gid, state="failed",
-                                           updating=bool(op.previous), error=dict(kind="catalog_mismatch", detail=detail)))
-                        self.sup.reply(op.conn, dict(event="itch", operation=op.name, state="error",
-                                       error="catalog_mismatch", detail=detail))
-                    self.cancel(op.conn)
+                    self.interrupt("catalog_mismatch", "This listing changed. Open it again to continue.")
             self.sup.broadcast(dict(event="catalog_changed", provider="itch", catalog_generation=generation))
 
     def _loop(self):
@@ -232,9 +261,16 @@ class ItchService:
         if isinstance(exc, ReleaseError) and exc.kind == "itch_auth":
             with self.sup.lock:
                 if self._valid(op) and op.revision and self.credentials.invalidate(op.profile, op.revision):
+                    # An active request reports its own failure in _run. A
+                    # concurrent check must first close any superseded QR.
+                    if self.active is not op:
+                        self.interrupt("itch_auth", "Reconnect this profile to itch.io.")
                     self.updates.clear()
                     op.revision = self._revision(op.profile)
+                    if op.action in ("page", "check"):
+                        return True  # Deliver the scoped failure before refreshing the library.
                     self.library.changed()
+        return False
 
     def command(self, cmd, msg, conn):
         if not self.permitted(conn):
@@ -248,6 +284,7 @@ class ItchService:
         if cmd in ("itch_account", "itch_disconnect"):
             profile = self.store.active
             if cmd == "itch_disconnect":
+                self.interrupt("itch_auth", "Reconnect this profile to itch.io.")
                 self.cancel()
                 self.credentials.disconnect(profile)
                 self.library.changed()
@@ -351,7 +388,7 @@ class ItchService:
 
     def _detail(self, op):
         result = dict(id=op.gid, request_id=op.request)
-        sent = False
+        sent = invalidated = False
         try:
             installed = self._installed(op.gid)
             if op.action == "page":
@@ -380,7 +417,7 @@ class ItchService:
         except Canceled:
             result.update(ok=False, error="expired")
         except Exception as exc:
-            self._invalidate(op, exc)
+            invalidated = self._invalidate(op, exc)
             result.update(ok=False, **failure(exc))
         with self.sup.lock:
             if self._valid(op) and (op.action != "page" or self.pages.get(op.conn) is op):
@@ -393,6 +430,8 @@ class ItchService:
             elif not sent and op.conn in self.sup.clients:
                 self.sup.reply(op.conn, dict(reply_to="check_update" if op.action == "check" else "game",
                                ok=False, error="expired", request_id=op.request))
+            if invalidated:
+                self.library.changed()
 
     def _account(self, op):
         with self.sup.lock:
@@ -557,9 +596,10 @@ class ItchService:
         return link
 
     def _checkout(self, op, link, row, channel, *, recovery=False):
-        if not recovery and not itch_config.BUY_INSTALL:
+        if not itch_config.BUY_INSTALL:
             raise ReleaseError("itch_disabled", "Purchases are not enabled on this console.")
-        op.purchasing = not recovery
+        # The same project URL is shown for recovery and checkout.
+        op.purchasing = True
         op.deadline = elapsed() + 300
         project = row["project"]
         target = dict(username=link.username, url=itch.project_url(project), expires_at=int(time.time()+300),
@@ -588,7 +628,6 @@ class ItchService:
                         return None
                     return access.build
                 if manual or access.owned and not recovery:
-                    op.purchasing = False
                     self._emit(op, "recovery", **target,
                                detail=f"Sign in as @{link.username}, or claim the game from your receipt. "
                                       "Check again without paying twice.")
@@ -622,6 +661,9 @@ class ItchService:
         row = self.games.live(op.gid, op.expected, editions=(edition,))
         channel = self._target(row, edition, installed)
         if not channel:
+            if op.action == "recheck":
+                self._emit(op, "done")
+                return
             raise ReleaseError("unsupported_arch", "No compatible Couchmix build was published for this console.")
         self._check(op)
         link = self._account(op)
@@ -636,7 +678,7 @@ class ItchService:
                 raise itch_store.changed()
         access = self._access(op, link, row, channel)
         build = access.build
-        if op.action == "recheck" and build:
+        if op.action == "recheck" and (build or not access.owned or not itch_config.BUY_INSTALL):
             self._emit(op, "done")
             return
         if not build:
@@ -644,7 +686,7 @@ class ItchService:
                 raise ReleaseError("denied", "This file is not available to this account. Check itch.io.")
             if op.action not in ("buy", "recheck") or not row.get("price"):
                 raise ReleaseError("pending", "Check access or claim your purchase from your itch.io receipt.")
-            build = self._checkout(op, link, row, channel, recovery=access.owned or op.action == "recheck")
+            build = self._checkout(op, link, row, channel, recovery=access.owned)
             if not build:
                 self._emit(op, "done")
                 return
@@ -696,6 +738,7 @@ class ItchService:
                     event.update(renew_approval=True, previous_notes=before.get("content_notes"))
                 self.sup.reply(op.conn, event)
                 self.sup.reply(op.conn, dict(event="itch", operation=op.name, state="done"))
+            self._finish(op)
 
     def _run(self, op):
         try:
@@ -713,11 +756,8 @@ class ItchService:
                                        updating=bool(op.previous),
                                        error=dict(kind=error["error"], detail=error["detail"])))
                     self.sup.reply(op.conn, dict(event="itch", operation=op.name, state="error", **error))
+                self._finish(op)
         finally:
             with closing(self.store), self.sup.lock:
-                if self.active is op:
-                    self.active = None
-                if op.downloading:
-                    self.library.installing.pop(op.gid, None)
-                    self.library.changed()
+                self._finish(op)  # Canceled or failed before reaching a terminal reply.
             self.library.slots.release()
