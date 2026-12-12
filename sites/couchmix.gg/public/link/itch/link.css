@@ -1,0 +1,45 @@
+:root {
+  color-scheme: light;
+  color: #0a0a0c;
+  background: #f1f2f4;
+  font: 500 1rem/1.5 system-ui, sans-serif;
+}
+body { margin: 0; }
+main { width: min(92%, 26rem); margin: clamp(1.25rem, 7vh, 4rem) auto; }
+header { display: flex; align-items: center; gap: .75rem; padding: 0 .75rem 1.25rem; }
+header strong { font-size: 1.5rem; font-weight: 900; letter-spacing: -.06em; }
+header span {
+  font-weight: 750;
+  padding-left: .75rem;
+  border-left: 2px solid #ccd0d6;
+}
+section { background: white; padding: clamp(1.25rem, 6vw, 2rem); border-radius: 1.5rem; }
+h1 { font-size: 1.85rem; line-height: 1.13; letter-spacing: -.04em; margin: 0; }
+p { margin: .875rem 0 0; }
+#note { color: #434958; font-size: .95rem; }
+output {
+  font: 800 clamp(2rem, 10vw, 3rem)/1.4 ui-monospace, monospace;
+  letter-spacing: .09em;
+  color: #153485;
+  background: #eef3ff;
+  text-align: center;
+  padding: .5rem;
+  border-radius: 1rem;
+  margin: 1.25rem 0;
+}
+output:not([hidden]) { display: block; }
+button {
+  border: 0;
+  border-radius: 2rem;
+  color: white;
+  background: #1750db;
+  font: inherit;
+  font-weight: 750;
+  padding: .875rem;
+  margin-top: 1.5rem;
+  width: 100%;
+}
+button, summary { cursor: pointer; }
+:focus-visible { outline: .2rem solid #ff4f17; outline-offset: .15rem; }
+details { padding: 1.25rem .75rem; color: #434958; font-size: .92rem; }
+summary { color: #0a0a0c; font-weight: 650; }
