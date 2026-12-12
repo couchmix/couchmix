@@ -198,17 +198,20 @@
             {{ estimate(part.price_usd, 'shop-price-tag') }}
           </div>
           {% if part.note is defined %}<p>{{ part.note }}</p>{% endif %}
-          <ul class="shop-compatibility" aria-label="Compatible devices">
-            {% for slug in part.devices %}
-            {% set device = listings[slug] %}
-            <li>
-              <a class="shop-parts-link" href="?device={{ slug }}&amp;items=accessories#catalog">
-                <img src="{{ root }}{{ asset('assets/' ~ device.guide.photo.file) }}" alt="" width="42" height="28" loading="lazy" decoding="async">
-                <span><span class="sr-only">Filter accessories for </span>{{ device.name }}</span>
-              </a>
-            </li>
-            {% endfor %}
-          </ul>
+          <div class="shop-compatibility">
+            <span id="works-with-{{ part.slug }}" class="shop-compatibility-label">Works with:</span>
+            <ul aria-labelledby="works-with-{{ part.slug }}">
+              {% for slug in part.devices %}
+              {% set device = listings[slug] %}
+              <li>
+                <a class="shop-parts-link" href="?device={{ slug }}&amp;items=accessories#catalog">
+                  <img src="{{ root }}{{ asset('assets/' ~ device.guide.photo.file | replace('.webp', '-cutout.webp')) }}" alt="" width="36" height="24" loading="lazy" decoding="async">
+                  <span><span class="sr-only">Filter accessories for </span>{{ device.name }}</span>
+                </a>
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
         </article>
         {% endfor %}
       </section>

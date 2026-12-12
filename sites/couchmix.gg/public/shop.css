@@ -646,12 +646,33 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: .3rem 1rem;
-  margin: .55rem 0 0;
-  padding: 0;
-  list-style: none;
+  gap: .1rem .7rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: .65rem 0 0;
+  padding: .4rem .8rem;
+  border-radius: .6rem;
+  background: var(--surface);
   color: var(--ink);
   font-size: .875rem;
+}
+
+.shop-compatibility-label {
+  color: var(--muted);
+}
+
+.shop-compatibility ul {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .3rem 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.shop-compatibility li {
+  display: flex;
 }
 
 .shop-compatibility a {
@@ -667,11 +688,9 @@
 }
 
 .shop-compatibility img {
-  width: 2.625rem;
-  height: 1.75rem;
+  width: 2.25rem;
+  height: 1.5rem;
   object-fit: contain;
-  border-radius: .25rem;
-  background: #fff;
 }
 
 /* Empty state */
@@ -733,7 +752,12 @@
 
 @media (max-width: 680px) {
   .shop-compatibility:has(li + li) {
+    width: auto;
+  }
+
+  .shop-compatibility ul:has(li + li) {
     display: grid;
+    flex-basis: 100%;
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
     column-gap: .75rem;
   }

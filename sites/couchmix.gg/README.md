@@ -56,7 +56,11 @@ Preview mode also serves the design studies in `concepts/`.
   Schema.org JSON-LD and OpenGraph) without wiping prior results on transient
   errors.
 - For a new guide, add its intro, setup time and product photo to the catalog
-  entry and create `templates/guides/<slug>.html.j2`. Extend `guide.html.j2`
+  entry and create `templates/guides/<slug>.html.j2`. The shop's accessory list
+  shows a transparent thumbnail of each photo. Make it with
+  `python sites/couchmix.gg/cutout_photo.py sites/couchmix.gg/public/assets/<photo>.webp`,
+  which needs Pillow and writes `<photo>-cutout.webp`. The Raspberry Pi 5
+  cutout uses `--threshold 220` to drop the photo's shadow. Extend `guide.html.j2`
   and fill its `accessories`, `setup`, `troubleshooting` and `tested`
   blocks. The layout supplies the headings, page navigation and tested-hardware
   disclosure. End the device instructions when Couchmix boots. The layout links
