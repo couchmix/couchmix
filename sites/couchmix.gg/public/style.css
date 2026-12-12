@@ -616,7 +616,9 @@ a:focus-visible {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: 0 4px;
+  /* Let the tap targets use the card gutter so the visible legend aligns with the heading. */
+  margin: -12px -8px;
   font-size: 0.82rem;
   font-weight: 600;
   color: var(--muted);
@@ -654,6 +656,23 @@ a:focus-visible {
 
 @media (pointer: coarse) {
   .legend-item { min-height: 44px; }
+}
+
+@media (max-width: 600px) {
+  .byoh-legend {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), max-content));
+    justify-items: start;
+    max-width: 23rem;
+  }
+
+  .legend-item {
+    display: inline-grid;
+    grid-template-columns: 22px auto;
+    gap: 4px;
+    text-align: start;
+    white-space: normal;
+  }
 }
 
 .hardware-icon {
