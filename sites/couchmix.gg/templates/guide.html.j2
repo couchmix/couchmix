@@ -62,6 +62,12 @@
         <p>{{ device.guide.intro }}</p>
         <dl class="manual-facts">
           <div><dt>Setup time</dt><dd>{{ device.guide.setup_time }}</dd></div>
+          <div>
+            <dt>Setup difficulty</dt>
+            {% for rating in device.guide.difficulty %}
+            <dd>{{ setup_difficulty(rating) }}</dd>
+            {% endfor %}
+          </div>
         </dl>
       </div>
       <img src="{{ root }}{{ asset('assets/' ~ device.guide.photo.file) }}" width="{{ device.guide.photo.width }}" height="{{ device.guide.photo.height }}" alt="{{ device.guide.photo.alt }}" fetchpriority="high">

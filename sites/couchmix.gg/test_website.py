@@ -1,6 +1,7 @@
 """Unit tests for the website catalog, offer refresher, and static build."""
 
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -214,6 +215,36 @@ class BuildIntegrationTests(unittest.TestCase):
         for device in devices:
             self.assertIn("specs", device)
             self.assertTrue(device["specs"], f"{device['slug']} is missing [specs]")
+
+    def test_setup_difficulty_shows_all_methods_only_in_the_guide(self):
+        pages = build.render_pages()
+        directory = pages[build.DIST / "devices/guides/index.html"]
+        shop = pages[build.DIST / "devices/shop/index.html"]
+        self.assertIn('<th scope="col">Setup difficulty</th>', directory)
+
+        def text(html):
+            return " ".join(re.sub(r"<[^>]+>", " ", html).split())
+
+        for device in build.load_devices():
+            if "guide" not in device:
+                continue
+            slug = device["slug"]
+            with self.subTest(slug=slug):
+                ratings = device["guide"]["difficulty"]
+                guide = pages[build.DIST / f"devices/{slug}/index.html"]
+                facts = guide.split('<dl class="manual-facts">')[1].split("</dl>")[0]
+                self.assertIn("Setup difficulty", facts)
+                listings = [directory.split(f'href="../../devices/{slug}/"')[1].split("</tr>")[0]]
+                if "shop" in device:
+                    listings.append(shop.split(f'data-models="{slug}"')[1].split("</article>")[0])
+                for index, rating in enumerate(ratings):
+                    label = rating["level"]
+                    self.assertIn(label, ("Beginner", "Intermediate", "Advanced"))
+                    if len(ratings) > 1 or "method" in rating:
+                        label += f' ({rating["method"]})'
+                    self.assertIn(label, text(facts))
+                    for listing in listings:
+                        self.assertEqual(label in text(listing), index == 0, label)
 
     def test_build_separates_public_files_and_preview_concepts(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):

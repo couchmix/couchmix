@@ -177,6 +177,7 @@
             <h2>{{ device.shop.title | default(device.full_name) }}</h2>
             {{ estimate(device.shop.effective_price_usd, 'shop-price-tag') }}
           </div>
+          <p class="shop-difficulty">Setup difficulty {{ setup_difficulty(device.guide.difficulty[0]) }}</p>
           <div class="shop-actions">
             {{ disclosure('Where to buy', 'the ' ~ device.name, 'retailers-' ~ slug, 'shop-buy') }}
             {{ disclosure('Info', 'about ' ~ device.name, 'info-' ~ slug, 'shop-info') }}

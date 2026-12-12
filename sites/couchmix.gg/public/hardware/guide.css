@@ -7,6 +7,31 @@
   gap: var(--gap);
 }
 
+.setup-difficulty,
+.setup-method {
+  white-space: nowrap;
+}
+
+.setup-difficulty::before {
+  content: "";
+  display: inline-block;
+  width: .6em;
+  height: .6em;
+  margin-right: .4em;
+  border-radius: 50%;
+  vertical-align: .06em;
+  background: var(--level-color);
+}
+
+.setup-difficulty--beginner { --level-color: var(--emerald); }
+.setup-difficulty--intermediate { --level-color: #edaa13; }
+.setup-difficulty--advanced { --level-color: #f25454; }
+
+.setup-method {
+  color: var(--muted);
+  font-weight: 600;
+}
+
 .manual-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -900,7 +925,7 @@ code {
   line-height: 1.4;
 }
 
-.directory-table thead th {
+.directory-table th {
   white-space: nowrap;
 }
 

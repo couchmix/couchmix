@@ -17,6 +17,7 @@
           <thead>
             <tr>
               <th scope="col">Device</th>
+              <th scope="col">Setup difficulty</th>
               <th scope="col">Type</th>
               <th scope="col" class="num">Estimated Cost</th>
               <th scope="col">Architecture</th>
@@ -27,6 +28,7 @@
             {% for device in guides %}
             <tr>
               <th scope="row"><a class="hw-table__link" href="{{ devices_url }}{{ device.slug }}/">{{ device.full_name }}</a></th>
+              <td>{{ setup_difficulty(device.guide.difficulty[0]) }}</td>
               <td class="device-type">
                 <button type="button" class="device-type-button" aria-controls="device-type-label" aria-expanded="false">
                   <img class="hardware-icon" src="{{ root }}assets/{{ type_icons[device.type] }}" width="24" height="16" alt="{{ device.type }}">
