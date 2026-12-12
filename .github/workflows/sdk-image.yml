@@ -14,6 +14,8 @@ on:
       - dev/tests/fake_release_gh.py
       - console/library/__init__.py
       - console/library/catalog.py
+      - console/library/itch.py
+      - console/library/itch_catalog.py
       - console/library/registry.py
       - console/library/release_assets.py
       - console/pi/steps/packages.sh
@@ -34,6 +36,8 @@ on:
       - dev/tests/fake_release_gh.py
       - console/library/__init__.py
       - console/library/catalog.py
+      - console/library/itch.py
+      - console/library/itch_catalog.py
       - console/library/registry.py
       - console/library/release_assets.py
       - console/pi/steps/packages.sh

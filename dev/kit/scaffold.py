@@ -2,10 +2,12 @@
 GitHub release workflow that publish it for Couchmix."""
 from dataclasses import dataclass, field
 from functools import partial
+import errno
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 
 from cli_common import Fail
 from kit import catalog
@@ -549,7 +551,33 @@ def write(path, text, force):
     if path.exists() and not force:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    temp.write_text(text, encoding="utf-8", newline="\n")
-    os.replace(temp, path)
+    temp = path.with_name(f".{path.name}.{secrets.token_hex(12)}.tmp")
+    try:
+        with temp.open("x", encoding="utf-8", newline="\n") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        if force:
+            os.replace(temp, path)
+        else:
+            # A creator may have added a workflow since the preview. Link
+            # the complete file into place only if the name is still free.
+            try:
+                os.link(temp, path)
+            except FileExistsError:
+                return False
+            except OSError as error:
+                if error.errno not in (errno.EPERM, errno.ENOTSUP, errno.ENOSYS, errno.EACCES):
+                    raise
+                # FAT and some shared filesystems have no hard links.
+                # Preserve the exclusive create even on these volumes.
+                try:
+                    with path.open("xb") as out:
+                        out.write(temp.read_bytes())
+                        out.flush()
+                        os.fsync(out.fileno())
+                except FileExistsError:
+                    return False
+    finally:
+        temp.unlink(missing_ok=True)
     return True

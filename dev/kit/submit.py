@@ -27,6 +27,10 @@ mutation SubmitGames($input: CreateCommitOnBranchInput!) {
 """
 
 
+class _LoginRequired(Fail):
+    """An itch.io preview can still show the manual approval without a GitHub login."""
+
+
 def _api(endpoint, data=None, *, missing_ok=False, initializing=False):
     """Use gh only for authenticated API requests, never its current repo or Git remotes."""
     gh = shutil.which("gh")
@@ -55,6 +59,8 @@ def _api(endpoint, data=None, *, missing_ok=False, initializing=False):
             if isinstance(body, dict) and body.get("errors"):
                 return body
         reason = clean_text(result.stderr.decode("utf-8", errors="replace"), 512)
+        if b"(HTTP 401)" in result.stderr or "gh auth login" in reason or "not logged in" in reason.lower():
+            raise _LoginRequired("Sign in with gh auth login to access the catalog.")
         raise Fail(f"GitHub request failed for {endpoint}: {reason}. Check gh auth login and repository access.")
     value = directory.load_json(result.stdout)
     if not isinstance(value, (dict, list)):
@@ -321,12 +327,21 @@ def _open_pr(entry, path, base, content):
     if upstream["full_name"].lower() != CATALOG or _base() != base:
         raise Fail("The upstream catalog changed. Rerun submit to review the new diff.")
     target = _fork(upstream, base)
-    stem = f"submit-{entry['repo_id']}-{hashlib.sha256(content).hexdigest()[:16]}"
+    if "game_id" in entry:
+        from library.itch import project_url
+        key = f"itch-{entry['game_id']}"
+        title = f"Update itch.io listing for {entry['project']}"
+        body = f"Please verify creator attribution and access for {project_url(entry['project'])}."
+    else:
+        # Preserve the existing GitHub branch namespace for safe retries.
+        key = entry["repo_id"]
+        title = f"Update catalog listing for {entry['repo']}"
+        body = f"Please review the selected games in https://github.com/{entry['repo']}."
+    stem = f"submit-{key}-{hashlib.sha256(content).hexdigest()[:16]}"
     existing, branch, sha = _submission(target, stem, base, path, content)
     if existing:
         return existing
     head = f"{target.split('/')[0]}:{branch}"
-    title = f"Update catalog listing for {entry['repo']}"
     remote = f"repos/{target}"
     if not sha:
         ref = _api(f"{remote}/git/refs", {"ref": "refs/heads/" + branch, "sha": base})
@@ -354,16 +369,150 @@ def _open_pr(entry, path, base, content):
         raise Fail("The upstream catalog changed. Rerun submit to review the new diff.")
     pr = _api(f"repos/{CATALOG}/pulls", {
         "base": BASE, "head": head, "title": title,
-        "body": f"Please review the selected games in https://github.com/{entry['repo']}.",
+        "body": body,
     })
     return pr["html_url"]
 
 
-def run(args):
+def _publish_slugs(folder):
+    """Skip local build/watch validation for GitHub games. Never guess past a broken target."""
+    path = folder / "couchmix-dev.json"
+    if path.is_symlink():
+        raise Fail("Use a regular couchmix-dev.json or specify --repo OWNER/REPO for GitHub.")
+    if not path.exists():
+        return set()
     try:
+        cfg = directory.load_json(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as error:
+        raise Fail("Can't read couchmix-dev.json. Fix it or specify --repo OWNER/REPO for GitHub.") from error
+    table = cfg.get("publish", {}) if isinstance(cfg, dict) else None
+    if not isinstance(table, dict) or any(not manifest.SLUG.fullmatch(k) or k != k.lower() for k in table):
+        raise Fail("Check the publish settings in couchmix-dev.json or specify --repo OWNER/REPO for GitHub.")
+    return set(table)
+
+
+def _itch_games(args, factory):
+    """Resolve local publication choices before touching the source remote."""
+    if args.repo or not factory:
+        return []
+    from kit import itch_target
+    cwd = Path.cwd()
+    root = catalog.locate(cwd)
+    requested = [name.lower() for flags in (args.game, args.support, args.no_support) for name in flags or []]
+    try:
+        games = catalog.read(root)
+    except (Fail, OSError):
+        # The local manifest may be a work in progress. A visible target in
+        # this game folder still takes precedence over the source remote.
+        for folder in (cwd, *cwd.parents):
+            local = _publish_slugs(folder)
+            if local and (not requested or local.intersection(requested)):
+                raise Fail("Check couchmix.json for the local publish target or specify --repo OWNER/REPO for GitHub.")
+            if folder == root:
+                break
+        return []  # GitHub can submit from its public manifest without a local one.
+    ambiguous = False
+    if not requested:
+        try:
+            requested = [catalog.choose(cwd, None, root, games)]
+        except Fail:
+            # Without any local itch targets, keep the GitHub submitter's
+            # default-branch selection and interactive behavior unchanged.
+            requested = list(games)
+            ambiguous = True
+    selected = []
+    for slug in dict.fromkeys(requested):
+        if slug in games and slug in _publish_slugs(catalog.game_root(root, games[slug])):
+            project = factory(cwd, slug)
+            target = itch_target.selected(project)
+            if target is None:
+                raise Fail(f"The publish settings for {slug} changed. Check couchmix-dev.json and retry.")
+            selected.append((project, target))
+    if selected:
+        if ambiguous:
+            raise Fail("Select a game with --game SLUG. Repeat --game for more games.")
+        missing = set(requested) - games.keys()
+        if missing:
+            raise Fail("Unknown game in couchmix.json: " + ", ".join(sorted(missing)) + ". Check the slugs.")
+        names = {project.name for project, _ in selected}
+        other = set(requested) - names
+        if other:
+            raise Fail("Submit providers separately. Run couchmix submit --game " + sorted(names)[0]
+                       + " and couchmix submit --game " + sorted(other)[0] + ".")
+        if args.support or args.no_support:
+            raise Fail("--support and --no-support are only for GitHub games.")
+        if len(selected) != len({target.game_id for _, target in selected}):
+            raise Fail("Only one game can be listed per itch.io game ID.")
+    return selected
+
+
+def _itch_submit(args, selected):
+    from library import itch, itch_catalog
+    stream = sys.stderr if args.json else sys.stdout
+    source = itch.Source()
+    manual = not shutil.which("gh")
+    try:
+        base = None if manual else _base()
+    except _LoginRequired:
+        if not args.dry_run:
+            raise
+        manual = True
+        base = None
+    reports = []
+    changes = []
+    for project, target in selected:
+        info = source.resolve(target.project)
+        if not isinstance(info, dict) or not directory.numeric_id(info.get("game_id")):
+            raise Fail("Unexpected itch.io project data. Check the public project and retry.")
+        if info["game_id"] != target.game_id:
+            raise Fail("The public project ID changed. Verify the destination with couchmix publish-target.")
+        channels = itch_catalog.validate_channels(source.channels(target.game_id, target.targets))
+        entry = itch_catalog.approval(target.game_id, target.project, project.name, project.entry())
+        path = "itch/" + itch_catalog.approval_filename(target.game_id)
+        raw = None if manual else _contents(CATALOG, path, base, missing_ok=True)
+        current = None if raw is None else itch_catalog.validate_approval(directory.load_json(raw))
+        if current and any(entry[key] != current[key] for key in ("game_id", "project", "slug")):
+            raise Fail(f"{path} has a different project or slug. Request a manual review.")
+        content = (json.dumps(entry, indent=2, ensure_ascii=False, sort_keys=True) + "\n").encode()
+        before = json.dumps(current, indent=2, ensure_ascii=False, sort_keys=True) if current else ""
+        diff = "\n".join(difflib.unified_diff(before.splitlines(), content.decode().splitlines(),
+                                               fromfile=path if current else "/dev/null", tofile=path, lineterm=""))
+        report = {"ok": True, "provider": "itch", "dry_run": args.dry_run, "manual": manual,
+                  "project_url": itch.project_url(target.project), "entry": entry, "path": path,
+                  "channels": channels, "changed": entry != current, "diff": diff, "url": None}
+        reports.append(report)
+        say(f"Confirm developer attribution for {report['project_url']} (ID {target.game_id}).", stream)
+        say("Visible channels: " + ", ".join(sorted(channels)), stream)
+        say(f"Only these public fields leave this checkout in {path}:\n" + content.decode().rstrip(), stream)
+        if diff:
+            say(diff, stream)
+            changes.append((report, content))
+        else:
+            say("The catalog already matches. No changes.", stream)
+        if manual:
+            say(f"Without a GitHub CLI login, compare {path} manually and open a one-file PR "
+                f"to https://github.com/{CATALOG}.", stream)
+    if changes and not manual and not args.dry_run:
+        if not args.yes:
+            if args.json or not sys.stdin.isatty():
+                raise Fail("Use --dry-run to preview or --yes to open the catalog PRs.")
+            if not _confirm(f"Open {len(changes)} separate catalog PR(s), creating a personal fork if needed?"):
+                raise Fail("Submission cancelled.")
+        for report, content in changes:
+            report["url"] = _open_pr(report["entry"], report["path"], base, content)
+            say(f"Catalog pull request: {report['url']}", stream)
+    return (reports[0] if len(reports) == 1 else
+            {"ok": True, "provider": "itch", "dry_run": args.dry_run, "submissions": reports})
+
+
+def run(args, *, project_factory=None):
+    try:
+        selected = _itch_games(args, project_factory)
+        if selected:
+            return _itch_submit(args, selected)
         return _submit(args)
     except (KeyError, AttributeError, TypeError, IndexError) as error:
-        raise Fail("Unexpected GitHub response. Check gh auth status and retry.") from error
+        raise Fail("Unexpected submission data. Check the publishing target and catalog access, then retry.") from error
 
 
 def _submit(args):

@@ -304,6 +304,41 @@ def matches_arch(path, arch):
     return header.startswith(b"\x7fELF\x02\x01") and int.from_bytes(header[18:20], "little") == MACHINE[arch]
 
 
+def export_itch(arch):
+    """Export runtime files only. A demo needs its own build and assets."""
+    edition = os.environ.get("COUCHMIX_EDITION")
+    if not edition:
+        return
+    if edition != "full":
+        raise Failed("Provide a separate demo exporter before enabling a demo.")
+    folder = ROOT / "dist" / arch
+    dest = folder / "full"
+    if dest.resolve() != dest or PROGRAM.is_symlink():
+        raise Failed("Refusing a linked export directory or executable.")
+    folder.mkdir(parents=True, exist_ok=True)
+    # Never clear a pre-existing creator-owned folder. Refuse stale assets
+    # after a removal, so they cannot leak into a subsequent release.
+    files = {"bin/game": PROGRAM}
+    assets = ROOT / "assets"
+    if assets.is_symlink():
+        raise Failed("Use a regular assets directory.")
+    if assets.exists():
+        for path in assets.rglob("*"):
+            if path.is_symlink():
+                raise Failed("Use regular files in assets.")
+            if path.is_file():
+                files[path.relative_to(ROOT).as_posix()] = path
+    for path in dest.rglob("*"):
+        if (path.is_symlink() or (not path.is_dir() and
+                (path.relative_to(dest).as_posix() not in files or path.stat().st_nlink != 1))):
+            raise Failed(f"Clean unexpected or linked files from {dest} first.")
+    for name, source in files.items():
+        out = dest / name
+        out.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, out)
+    print(f"Exported {len(files)} runtime files to dist/{arch}/full")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--arch", type=str.lower, choices=(*ARCH_NAMES, "auto"), help="target architecture (default: COUCHMIX_ARCH or arm64)")
@@ -332,6 +367,7 @@ def main():
         have = None
     if not args.force and have == want and matches_arch(PROGRAM, arch):
         print(f"bin/game is up to date for {arch}")
+        export_itch(arch)
         return 0
     temporary = PROGRAM.with_name(f".game.{os.getpid()}.new")
     try:
@@ -354,8 +390,12 @@ def main():
         temporary.unlink(missing_ok=True)
     STAMP.write_text(want + "\n", encoding="ascii")
     print("Built bin/game")
+    export_itch(arch)
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, Failed) as error:
+        sys.exit(str(error))
