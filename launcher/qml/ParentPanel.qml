@@ -21,7 +21,7 @@ Item {
 
     ModalBackdrop {}
 
-    RoomGlass {
+    ModalPanel {
         id: panel
         objectName: "parentPanel"
         anchors.centerIn: parent
@@ -87,9 +87,9 @@ Item {
                         width: 188 * pane.u
                         height: (pane.keypad ? 86 : 142) * pane.u
                         radius: 18 * pane.u
-                        color: here ? Theme.focusTint : Theme.glassRow
+                        color: here ? Theme.accent : Theme.raised
                         border.width: here ? 4 * pane.u : 0
-                        border.color: Theme.ring
+                        border.color: Theme.accent
                         Column {
                             anchors.centerIn: parent
                             spacing: 8 * pane.u
@@ -98,7 +98,7 @@ Item {
                                 text: parent.parent.modelData
                                 font.pixelSize: 36 * pane.u
                                 font.weight: Theme.bold
-                                color: parent.parent.here ? Theme.focusText : Theme.text
+                                color: parent.parent.here ? Theme.accentInk : Theme.text
                             }
                             Label {
                                 visible: !pane.keypad
@@ -129,7 +129,7 @@ Item {
                     width: parent.width
                     height: 82 * pane.u
                     focused: pane.info.focus === index
-                    fill: focused ? Theme.focusTint : Theme.glassRow
+                    fill: focused ? Theme.accent : Theme.raised
                     Column {
                         anchors.verticalCenter: parent.verticalCenter
                         x: 24 * pane.u
@@ -142,7 +142,7 @@ Item {
                         }
                         Label {
                             width: parent.width
-                            color: row.focused ? Theme.focusDetail : Theme.muted
+                            color: row.focused ? Theme.accentInk : Theme.muted
                             text: row.modelData.detail
                             font.pixelSize: 24 * pane.u
                             minimumPixelSize: 16 * pane.u
@@ -185,7 +185,7 @@ Item {
             x: panel.padding
             width: panel.available
             text: pane.info.message || ""
-            color: Theme.coralOnPanel
+            color: Theme.coral
             horizontalAlignment: Text.AlignHCenter
         }
         Label {

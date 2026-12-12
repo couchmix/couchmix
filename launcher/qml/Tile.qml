@@ -43,6 +43,8 @@ Item {
         pulseGain: root.focusPulseAmount
     }
 
+    TileFrame { selected: tile.ring; corner: tile.radius }
+
     // The tile's colour, or the cover (which brings its own).
     Rectangle {
         anchors.fill: parent
@@ -53,6 +55,7 @@ Item {
 
     Cover {
         id: jacket
+        objectName: "tileCover"
         visible: tile.art
         width: tile.side
         height: tile.side
@@ -72,7 +75,7 @@ Item {
         height: width
         scale: tile.k
         transformOrigin: Item.TopLeft
-        path: tile.kind === "repo" ? Theme.icons.add : ""
+        path: tile.kind === "all" ? Theme.icons.all : tile.kind === "repo" ? Theme.icons.add : ""
         color: Theme.text
         stroke: 1.6
     }
@@ -106,7 +109,7 @@ Item {
         objectName: "tileBadge"
         readonly property real inset: Math.max(14, Math.round(tile.s * 0.035)) * tile.u
         readonly property bool downloading: tile.progress >= -1
-        readonly property color ink: downloading ? Theme.focusTint : Theme.tone(tile.tone)
+        readonly property color ink: downloading ? Theme.accent : Theme.tone(tile.tone)
         readonly property string words: downloading ? "" : tile.brief
         readonly property bool bare: words === ""
         visible: tile.badge !== ""
@@ -116,7 +119,7 @@ Item {
         // 14 px, the icon, 10 px, the words, 20 px.
         width: bare ? height : Math.min(tile.size - 2 * inset, badgeText.implicitWidth + 70 * tile.u)
         radius: height / 2
-        color: downloading ? Theme.focusText : Theme.ground
+        color: downloading ? Theme.accentInk : Theme.ground
         Accessible.role: downloading ? Accessible.ProgressBar : Accessible.StaticText
         Accessible.name: tile.badge
 

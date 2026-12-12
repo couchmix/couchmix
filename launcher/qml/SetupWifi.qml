@@ -91,7 +91,7 @@ Fader {
             Rectangle {
                 anchors.fill: parent
                 radius: 24 * sw.u
-                color: Theme.glassRow
+                color: Theme.raised
             }
 
             Column {
@@ -113,7 +113,7 @@ Fader {
                         height: sw.rowH
                         z: focused ? 1 : 0
                         focused: !root.modalOpen && modelData.focused === true
-                        fill: focused ? Theme.focusTint : "transparent"
+                        fill: focused ? Theme.accent : "transparent"
 
                         Rectangle {
                             visible: row.index > 0
@@ -167,7 +167,7 @@ Fader {
                             width: 28 * sw.u
                             height: width
                             path: visible ? Theme.icons.lock : ""
-                            color: row.focused ? Theme.focusDetail : Theme.muted
+                            color: row.focused ? Theme.accentInk : Theme.muted
                             stroke: 2
                         }
                         Text {
@@ -177,7 +177,7 @@ Fader {
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
                             text: row.modelData.detail || ""
-                            color: row.focused ? Theme.focusDetail : Theme.muted
+                            color: row.focused ? Theme.accentInk : Theme.muted
                             font.family: Theme.sans
                             font.weight: Theme.medium
                             font.pixelSize: 28 * sw.u

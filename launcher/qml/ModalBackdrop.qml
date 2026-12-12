@@ -1,22 +1,6 @@
 import QtQuick
 
-// Soften the inactive screen with the same room sampled by the glass.
-Item {
+Rectangle {
     anchors.fill: parent
-
-    Image {
-        readonly property real zoom: root.roomZoom
-        anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        width: parent.width * zoom
-        height: parent.height * zoom
-        source: visible ? root.glassTexture : ""
-        fillMode: Image.PreserveAspectCrop
-        opacity: 0.68
-    }
-
-    Rectangle {
-        anchors.fill: parent
-        color: Theme.scrim
-    }
+    color: Theme.scrim
 }

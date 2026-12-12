@@ -194,22 +194,22 @@ class Headless(Driver, unittest.TestCase):
         self.tap("left")
         self.assertTrue(self.pump(lambda: la.sys["sound"]["volume"] == 85 and not la.sys["sound"]["muted"]))
 
-    def test_room_changes_theme_immediately_and_survives_restart(self):
+    def test_appearance_changes_theme_immediately_and_survives_restart(self):
         state = os.path.join(self.tmp, "launcher-state.json")
         la = self.ready(state=state, system=False)
         self.backend.setLocalHour(12)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#f4f4f1")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#f4f5f7")
         self.open_settings()
         self.tap("a")  # Screen off after, with no TV modes available
         self.tap("down")
         self.tap("a")
-        self.tap("down", 4)  # Dusk
+        self.tap("down", 2)  # Midnight
         self.tap("a")
-        self.assertEqual(self.backend.views["theme"]["ground"], "#121316")
+        self.assertEqual(self.backend.views["theme"]["ground"], "#101527")
         self.pump(timeout=0.1)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#121316")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#101527")
         self.shot("settings-appearance-dark")
-        self.assertTrue(self.pump(lambda: (read_place(state) or {}).get("background") == "dusk", timeout=2))
+        self.assertTrue(self.pump(lambda: (read_place(state) or {}).get("background") == "dark", timeout=2))
         self.tap("b")
         self.tap("b")
         self.tap("b")
@@ -217,7 +217,46 @@ class Headless(Driver, unittest.TestCase):
         self.shot("home-dark")
         self.close_launcher()
         la = self.launcher(state=state)
-        self.assertEqual(self.view.rootObject().property("ground").name(), "#121316", "dark from the first frame")
+        self.assertEqual(self.view.rootObject().property("ground").name(), "#101527", "dark from the first frame")
+
+    def test_background_previews_in_place_and_cancel_restores_the_page(self):
+        la = self.ready(system=False)
+        self.backend.setLocalHour(12)
+        self.view.resize(1280, 720)
+        self.input({"event": "pads", "pads": [dict(self.PAD, layout="playstation")]})
+        self.open_settings()
+        self.tap("a")
+        self.tap("down", 2)
+        self.tap("a")
+        self.assertFalse(self.item("setPane").isVisible())
+        self.on_screen("picker")
+        picker = self.backend.views["picker"]
+        self.assertEqual((picker["apply"], picker["cancel"]), ("×", "○"))
+        self.tap("left", 2)
+        self.assertEqual(self.item("wallpaperPercent").property("text"), "45%")
+        wallpaper = self.item("wallpaper")
+        previews = []
+        for i, key in enumerate(("waves", "cover", "dots", "flat")):
+            if i:
+                self.tap("down")
+            self.assertEqual(wallpaper.property("pattern"), key)
+            self.assertEqual(wallpaper.property("active"), key != "flat")
+            self.assertEqual(self.item("wallpaperStrength").isVisible(), key != "flat")
+            preview = self.draw().copy(0, 0, 350, 720)
+            self.assertNotIn(preview, previews, key)
+            previews.append(preview)
+        self.assertEqual(previews[-1].pixelColor(25, 660).name(), "#f4f5f7")
+        self.tap("b")
+        self.assertTrue(self.item("setPane").isVisible())
+        self.assertEqual((wallpaper.property("pattern"), wallpaper.property("strength")), ("waves", 55))
+        self.tap("a")
+        self.tap("down", 2)
+        self.tap("right")
+        self.tap("a")
+        self.tap("home")
+        self.backend.setLocalHour(23)
+        self.assertEqual((la.screen, wallpaper.property("pattern"), wallpaper.property("strength")), ("home", "dots", 60))
+        self.assertFalse(self.item("wallpaperArt").property("day"))
 
     def test_restart_from_settings_is_a_dry_run_here(self):
         la = self.ready()

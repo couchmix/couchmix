@@ -64,8 +64,8 @@ Item {
                 width: modelData.span * osk.colW + (modelData.span - 1) * osk.gap
                 height: rspan * osk.keyH + (rspan - 1) * osk.gap
                 radius: (osk.compact ? 11 : 14) * osk.u
-                color: selected ? Theme.focusTint
-                       : done ? Theme.accent
+                color: selected ? Theme.accent
+                       : done ? Theme.text
                        : lit ? Theme.text
                        : actionKey ? Theme.keyAction
                        : Theme.keyChar
@@ -79,8 +79,8 @@ Item {
                     width: (osk.compact ? 24 : key.iconName === "backspace" ? (key.rspan > 1 ? 42 : 36) : 30) * osk.u
                     height: width
                     path: visible ? (Theme.icons[key.iconName] || "") : ""
-                    color: key.selected ? Theme.focusText
-                           : key.done ? Theme.onAccent
+                    color: key.selected ? Theme.accentInk
+                           : key.done ? Theme.ground
                            : key.lit ? Theme.ground
                            : Theme.text
                     stroke: 2.2
@@ -95,7 +95,7 @@ Item {
                     width: (osk.compact ? 20 : 26) * osk.u
                     height: (osk.compact ? 3.5 : 4) * osk.u
                     radius: height / 2
-                    color: key.selected ? Theme.focusText : Theme.accent
+                    color: key.selected ? Theme.accentInk : Theme.accent
                 }
 
                 Text {
@@ -106,8 +106,8 @@ Item {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     text: key.caption
-                    color: key.selected ? Theme.focusText
-                           : key.done ? Theme.onAccent
+                    color: key.selected ? Theme.accentInk
+                           : key.done ? Theme.ground
                            : key.lit ? Theme.ground
                            : Theme.text
                     font.family: Theme.sans

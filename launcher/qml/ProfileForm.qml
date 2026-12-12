@@ -81,7 +81,7 @@ Fader {
             width: keys.coreWidth
             height: 96 * form.u
             radius: 18 * form.u
-            color: selected ? Theme.focusTint : Theme.raised
+            color: selected ? Theme.accent : Theme.raised
             border.width: selected ? 0 : Math.max(1, Math.round(form.u))
             border.color: Theme.keyBorder
 
@@ -96,7 +96,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 textFormat: Text.PlainText
                 text: form.f.text || ""
-                color: field.selected ? Theme.focusText : Theme.text
+                color: field.selected ? Theme.accentInk : Theme.text
                 font.family: Theme.sans
                 font.weight: Theme.medium
                 font.pixelSize: 36 * form.u
@@ -107,7 +107,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 3 * form.u
                 height: 48 * form.u
-                color: field.selected ? Theme.focusText : Theme.text
+                color: field.selected ? Theme.accentInk : Theme.text
             }
         }
 
@@ -122,7 +122,7 @@ Fader {
             width: keys.railWidth
             height: field.height
             radius: 18 * form.u
-            color: selected ? Theme.focusTint : Theme.keyAction
+            color: selected ? Theme.accent : Theme.keyAction
             border.width: selected ? 0 : Math.max(1, Math.round(form.u))
             border.color: Theme.keyBorder
 
@@ -140,7 +140,7 @@ Fader {
                     anchors.verticalCenter: parent.verticalCenter
                     textFormat: Text.PlainText
                     text: "Avatar"
-                    color: chooseAvatar.selected ? Theme.focusText : Theme.text
+                    color: chooseAvatar.selected ? Theme.accentInk : Theme.text
                     font.family: Theme.sans
                     font.weight: Theme.semibold
                     font.pixelSize: 28 * form.u

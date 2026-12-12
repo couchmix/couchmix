@@ -19,11 +19,6 @@ Item {
 
     visible: shown
 
-    RoomGlass {
-        anchors.fill: launchContent
-        anchors.margins: -padding
-    }
-
     Column {
         id: launchContent
         anchors.horizontalCenter: parent.horizontalCenter

@@ -1139,14 +1139,26 @@ details[open] > summary::before {
   min-height: 35px;
 }
 
-.footer-socials a {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
+.site-footer .footer-socials {
+  display: flex;
+  gap: 2px;
+  margin-inline-start: -6px;
 }
 
-.footer-socials svg {
+.site-footer .footer-socials a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
   color: var(--ink);
+  transition: background-color 0.14s ease;
+}
+
+.site-footer .footer-socials a:hover {
+  background: var(--surface);
 }
 
 .footer-nav {
@@ -1192,6 +1204,11 @@ details[open] > summary::before {
 @media (pointer: coarse) {
   .site-footer li a {
     padding-block: 12px;
+  }
+
+  .site-footer .footer-socials a {
+    width: 44px;
+    height: 44px;
   }
 }
 
@@ -1288,27 +1305,12 @@ details[open] > summary::before {
   }
 
   .site-footer .footer-socials {
-    display: flex;
-    margin-inline-end: -8px;
+    margin-inline: 0 -8px;
   }
 
-  .footer-socials a {
+  .site-footer .footer-socials a {
     width: 44px;
     height: 44px;
-    justify-content: center;
-  }
-
-  .footer-socials svg {
-    width: 22px;
-    height: 22px;
-  }
-
-  .footer-socials span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
   }
 
   .footer-gamepad {

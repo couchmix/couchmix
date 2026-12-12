@@ -5,8 +5,6 @@
 // slow to start) or "clear" (nothing: a game is starting or in front).
 // frozen is true while a game is in front: every animation stops, and
 // Behaviors jump straight to their end.
-//
-// Graphite and signal orange, light or dark (Theme.qml), Figtree, glass.
 import QtQuick
 
 Item {
@@ -18,7 +16,6 @@ Item {
     // narrower shape than 16:9 scales by its width.
     readonly property real u: Math.min(height / 1080, width / 1920)
     readonly property real pageMargin: 120 * u
-    readonly property real pagePaneTop: (shelfHome || screen === "shelves" ? 112 : 160) * u
     property real focusPulseAmount: 0.045
     readonly property bool frozen: backend.frozen
     readonly property string look: backend.look
@@ -42,31 +39,17 @@ Item {
 
     readonly property int fade: Theme.fade  // Fader.qml's
     readonly property color ground: Theme.ground  // what test_settings_ui reads
-    readonly property url glassTexture: Qt.resolvedUrl("../assets/room/glass/" + Theme.roomScene + ".jpg")
 
-    // Keep the night room’s moon above the avatar.
-    readonly property real roomZoom: Theme.roomScene === "late-night" ? 1.075 : 1
-
-    Item {
+    Rectangle {
+        objectName: "pageBackground"
         anchors.fill: parent
         visible: root.screens || root.look === "launching"
-
-        Rectangle {
-            anchors.fill: parent
-            color: Theme.ground
-        }
-
-        Image {
-            id: roomFallback
-            objectName: "roomFallback"
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            width: parent.width * root.roomZoom
-            height: parent.height * root.roomZoom
-            source: "../assets/room/menu/" + Theme.roomScene + ".jpg"
-            fillMode: Image.PreserveAspectCrop
-            // Give every pane the same surrounding exposure as the main tabs.
-            opacity: Theme.light ? 0.46 : 0.36
+        color: root.ground
+        Wallpaper {
+            id: pageArt
+            pattern: picker.preview ? picker.info.wallpaper : backend.theme.wallpaper
+            strength: picker.preview ? picker.info.strength : backend.theme.strength
+            libraryCover: pattern === "cover" && root.screen === "all" ? library.selectedCover : null
         }
     }
 
@@ -74,7 +57,7 @@ Item {
         id: content
         enabled: !root.modalOpen
         anchors.fill: parent
-        visible: root.screens
+        visible: root.screens && !picker.preview
 
         TopBar {
             id: bar
@@ -83,26 +66,13 @@ Item {
                      : root.screen === "all" ? "Library" : ""
             focused: root.modalOpen ? "" : root.tabFocus
             buttons: root.screen !== "whos"
+            toastVisible: toast.visible && !toast.atBottom
         }
 
-        MainPaneGlass {
-            id: paneGlass
-            objectName: "mainPaneGlass"
-            pane: browseLoader.item ? browseLoader.item.surfaceItem : root.profilePage ? profiles.surfaceItem : root.screen === "all" ? library.surfaceItem
-                  : root.screen === "settings" ? settings.surfaceItem : null
-        }
-
-        // Reveal the incoming content at its final size as the glass grows.
-        Item {
-            width: content.width
-            height: clip ? paneGlass.y + paneGlass.height : content.height
-            clip: paneGlass.resizing && !root.modalOpen && !library.menuOpen
-            AllGames { id: library; width: parent.width; height: content.height; active: root.screen === "all" }
-            Settings { id: settings; width: parent.width; height: content.height; active: root.screen === "settings" }
-            ProfileMenu { id: profiles; width: parent.width; height: content.height; active: root.profilePage }
-        }
+        AllGames { id: library; anchors.fill: parent; active: root.screen === "all" }
+        Settings { anchors.fill: parent; active: root.screen === "settings" }
+        ProfileMenu { anchors.fill: parent; active: root.profilePage }
         Loader {
-            id: browseLoader
             anchors.fill: parent
             active: root.browsePage
             sourceComponent: Component { BrowseShelves {} }
@@ -158,8 +128,10 @@ Item {
     }
 
     Toast {
-        leftLimit: bar.visible && bar.buttons && !bar.step ? bar.navRight + 20 * root.u : 0
-        rightLimit: bar.visible && !bar.step ? bar.clockLeft - 20 * root.u : root.width
+        id: toast
+        atBottom: root.tabFocus !== ""
+        leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
+        rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
         shown: root.screens
     }
 

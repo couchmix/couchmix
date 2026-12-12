@@ -14,17 +14,19 @@ Item {
     readonly property var info: backend.picker
     readonly property var rows: info.rows || []
     readonly property bool open: rows.length > 0
+    readonly property bool preview: visible && !!info.wallpaper
 
     visible: shown && open
 
-    ModalBackdrop {}
+    // Leave the actual background unobstructed while a pattern is being tried.
+    ModalBackdrop { visible: !pick.preview }
 
-    RoomGlass {
+    ModalPanel {
         id: panel
         objectName: "picker"
         anchors.centerIn: parent
         width: 760 * pick.u
-        height: list.y + list.height + padding
+        height: list.y + list.height + padding + controls.height
 
         Text {
             objectName: "pickerTitle"
@@ -71,7 +73,7 @@ Item {
                     width: list.width
                     height: 84 * pick.u
                     focused: modelData.focused === true
-                    fill: focused ? Theme.focusTint : "transparent"
+                    fill: focused ? Theme.accent : "transparent"
                     readonly property bool hasSwatch: (modelData.swatch || "") !== ""
                     readonly property real rightEdge: width - 31 * pick.u - (modelData.check === true ? 56 * pick.u : 0) - (hasSwatch ? 44 * pick.u : 0)
                     readonly property real textAvail: Math.max(0, rightEdge - 31 * pick.u)
@@ -103,7 +105,7 @@ Item {
                         textFormat: Text.PlainText
                         text: row.modelData.detail || ""
                         // Muted as fitted against the panel and its focused row.
-                        color: row.focused ? Theme.focusDetail : Theme.muted
+                        color: row.focused ? Theme.accentInk : Theme.muted
                         font.family: Theme.sans
                         font.weight: Theme.medium
                         font.pixelSize: 28 * pick.u
@@ -135,6 +137,16 @@ Item {
                     }
                 }
             }
+        }
+
+        Loader {
+            id: controls
+            active: pick.preview
+            anchors.top: list.bottom
+            anchors.left: list.left
+            anchors.right: list.right
+            height: active ? 172 * pick.u : 0
+            sourceComponent: WallpaperControls { info: pick.info }
         }
     }
 

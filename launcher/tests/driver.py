@@ -128,8 +128,7 @@ class Driver:
         self.pump(timeout=0.03)
 
     def look(self, mode):
-        scene = "midday" if mode == "light" else "late-night"
-        self.backend.wrap(self.la.set_background)(scene)
+        self.backend.wrap(self.la.set_background)(mode)
 
     def tap(self, name, n=1):
         """A button by name. The A button confirms."""

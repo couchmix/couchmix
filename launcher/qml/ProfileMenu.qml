@@ -4,11 +4,10 @@ Fader {
     id: pm
     readonly property var info: backend.pmenu
 
-    readonly property alias surfaceItem: panel
 
     SplitPane {
         id: panel
-        sharedGlass: true
+        contentTop: 208 * u
         objectName: "profileMenu"
         readonly property real portraitSize: 136 * u
         leading: Column {
@@ -25,7 +24,7 @@ Fader {
                     width: parent.width + focusOriginX
                     height: 84 * panel.u
                     focused: here && !pm.info.inside && root.tabFocus === ""
-                    fill: focused ? Theme.focusTint : here ? Theme.glassRow : "transparent"
+                    fill: focused ? Theme.accent : here ? Theme.raised : "transparent"
                     Text {
                         textFormat: Text.PlainText
                         x: parent.focusOriginX
@@ -78,13 +77,13 @@ Fader {
                             width: editor.width
                             height: 84 * panel.u
                             focused: pm.info.inside === true && pm.info.editRow === index && !root.modalOpen
-                            fill: focused ? Theme.focusTint : Theme.glassRow
+                            fill: focused ? Theme.accent : Theme.raised
                             Text {
                                 textFormat: Text.PlainText
                                 x: 26 * panel.u
                                 anchors.verticalCenter: parent.verticalCenter
                                 text: row.modelData
-                                color: row.index === 2 ? (row.focused ? Theme.focusWarning : Theme.coralOnPanel) : row.labelColor
+                                color: row.index === 2 ? (row.focused ? Theme.accentInk : Theme.coral) : row.labelColor
                                 font.family: Theme.sans
                                 font.weight: Theme.semibold
                                 font.pixelSize: 30 * panel.u
@@ -117,13 +116,13 @@ Fader {
                     width: parent.width
                     height: 74 * panel.u
                     radius: 16 * panel.u
-                    color: pm.info.keyRow === -1 ? Theme.focusTint : Theme.glassRow
+                    color: pm.info.keyRow === -1 ? Theme.accent : Theme.raised
                     Text {
                         textFormat: Text.PlainText
                         x: 24 * panel.u
                         anchors.verticalCenter: parent.verticalCenter
                         text: (pm.info.before || "") + "│" + (pm.info.after || "")
-                        color: pm.info.keyRow === -1 ? Theme.focusText : Theme.text
+                        color: pm.info.keyRow === -1 ? Theme.accentInk : Theme.text
                         font.family: Theme.sans
                         font.pixelSize: 32 * panel.u
                     }
@@ -231,13 +230,13 @@ Fader {
                                 width: 112 * panel.u
                                 height: width
                                 radius: width / 2
-                                color: tile.focused ? Theme.focusTint : Qt.alpha(Theme.text, 0.16)
+                                color: tile.focused ? Theme.accent : Qt.alpha(Theme.text, 0.16)
                                 Icon {
                                     anchors.centerIn: parent
                                     width: 88 * panel.u
                                     height: width
                                     path: Theme.icons.add
-                                    color: tile.focused ? Theme.focusText : Theme.text
+                                    color: tile.focused ? Theme.accentInk : Theme.text
                                     stroke: 1.7
                                 }
                             }
@@ -252,7 +251,7 @@ Fader {
                             height: 54 * panel.u
                             radius: height / 2
                             readonly property real tickSpace: tile.modelData.check ? 32 * panel.u : 0
-                            color: tile.focused ? Theme.focusTint : "transparent"
+                            color: tile.focused ? Theme.accent : "transparent"
 
                             Icon {
                                 visible: tile.modelData.check
@@ -273,7 +272,7 @@ Fader {
                                 text: tile.modelData.label
 
                                 elide: Text.ElideRight
-                                color: tile.focused ? Theme.focusText : Theme.text
+                                color: tile.focused ? Theme.accentInk : Theme.text
                                 font.family: Theme.sans
                                 font.weight: Theme.semibold
                                 font.pixelSize: 30 * panel.u

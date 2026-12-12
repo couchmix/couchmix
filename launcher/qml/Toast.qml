@@ -6,6 +6,8 @@ import QtQuick
 Rectangle {
     id: toast
     property bool shown
+    // Never cover the navigation the player is using.
+    required property bool atBottom
     readonly property real u: root.u
     readonly property string text: backend.toast
     property real offset: 40 * u
@@ -16,7 +18,7 @@ Rectangle {
     required property real rightLimit
     x: Math.max(leftLimit, Math.min((parent.width - width) / 2, rightLimit - width))
     // Keep the toast clear of the clock and above the title even on two lines.
-    y: 56 * u - offset
+    y: atBottom ? parent.height - height - 44 * u + offset : 80 * u - height / 2 - offset
     width: Math.min(1040 * u, label.width + 64 * u)
     height: Math.max(64 * u, label.height + 26 * u)
     radius: Math.min(height / 2, 32 * u)

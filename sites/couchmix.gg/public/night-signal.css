@@ -21,7 +21,8 @@
   color: var(--headline);
 }
 
-.topbar .icon-link:hover {
+.topbar .icon-link:hover,
+.site-footer .footer-socials a:hover {
   background: #2c3852;
 }
 
