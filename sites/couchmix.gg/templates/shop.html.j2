@@ -41,19 +41,27 @@
   </ul>
 {% endmacro %}
 
-{% macro filter_option(name, value, text, icon=none, data={}) %}
+{% macro filter_option(name, value, text, icon=none, data={}, short=none) %}
   <label class="shop-option">
     <input type="radio" name="{{ name }}" value="{{ value }}"{% if not value %} checked{% endif %}{{ data | xmlattr }}>
-    <span class="shop-option-label">{% if icon %}<img src="{{ root }}{{ asset('assets/' ~ icon) }}" width="21" height="14" alt="">{% endif %}{{ text }}</span>
+    <span class="shop-option-label">
+      {% if icon %}<img src="{{ root }}{{ asset('assets/' ~ icon) }}" width="21" height="14" alt="">{% endif %}
+      {% if short %}
+      <span class="shop-option-full">{{ text }}</span>
+      <span class="shop-option-short" title="{{ text }}">{{ short }}</span>
+      {% else %}
+      {{ text }}
+      {% endif %}
+    </span>
   </label>
 {% endmacro %}
 
-{% macro filter_menu(name, label, default, data={}) %}
+{% macro filter_menu(name, label, default, data={}, short=none) %}
   <details class="shop-menu shop-{{ name }}-filter" name="shop-panel"{% if name == 'model' %} hidden{% endif %}>
     <summary><span class="sr-only">{{ label }}, </span><span class="shop-option-label">{{ default }}</span></summary>
     <fieldset class="shop-panel shop-options">
       <legend class="sr-only">{{ label }}</legend>
-      {{ filter_option(name, '', default, data=data) }}
+      {{ filter_option(name, '', default, data=data, short=short) }}
       {{ caller() }}
     </fieldset>
   </details>
@@ -120,15 +128,15 @@
         <div id="shop-controls" class="shop-controls">
           {% call filter_menu('country', 'Shopping country', 'All countries', {'data-currency': 'USD', 'data-rate': 1}) %}
             {% for code, country in countries.items() %}
-            {{ filter_option('country', code, country.flag ~ ' ' ~ country.name, data={'aria-label': country.name, 'data-currency': country.currency, 'data-rate': rates[country.currency]}) }}
+            {{ filter_option('country', code, country.flag ~ ' ' ~ country.name, short=country.flag ~ ' ' ~ code, data={'aria-label': country.name, 'data-currency': country.currency, 'data-rate': rates[country.currency]}) }}
             {% endfor %}
           {% endcall %}
-          {% call filter_menu('type', 'Device type', 'All device types') %}
+          {% call filter_menu('type', 'Device type', 'All device types', short='All types') %}
             {% for type in listings.values() | map(attribute='type') | unique | sort %}
-            {{ filter_option('type', type, type, icon=type_icons[type]) }}
+            {{ filter_option('type', type, type, icon=type_icons[type], short='SBC' if type == 'Single-board computer') }}
             {% endfor %}
           {% endcall %}
-          {% call filter_menu('tier', 'Game category', 'All game categories') %}
+          {% call filter_menu('tier', 'Game category', 'All game categories', short='All categories') %}
             {% for tier in listings.values() | map(attribute='tier') | unique | sort %}
             {{ filter_option('tier', tier, tier) }}
             {% endfor %}

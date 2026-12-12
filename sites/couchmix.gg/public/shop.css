@@ -183,6 +183,10 @@
   font-family: "Shop flags", var(--font-sans);
 }
 
+.shop-option-short {
+  display: none;
+}
+
 .shop-option {
   position: relative;
   justify-content: space-between;
@@ -835,6 +839,25 @@
     padding-block: 1rem;
   }
 
+  .shop-menu > summary,
+  .shop-stock-filter {
+    font-size: .875rem;
+  }
+
+  .shop-menu > summary {
+    gap: .375rem;
+    padding-inline: .5rem;
+  }
+
+  /* Keep the pills beside the tabs, with full labels in the menus. */
+  .shop-menu > summary .shop-option-full,
+  .shop-menu > summary img {
+    display: none;
+  }
+
+  .shop-menu > summary .shop-option-short {
+    display: inline;
+  }
 }
 
 @media (max-width: 360px) {
