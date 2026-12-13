@@ -69,11 +69,15 @@ class OrangePi6(unittest.TestCase):
         tune = board / "couchmix-opi6-tune.sh"
         subprocess.run(["/bin/sh", "-n", str(tune)], check=True)
         tune_text = tune.read_text()
-        self.assertIn("hugepages-64kB/enabled", tune_text)
-        self.assertIn("zram0", tune_text)
-        self.assertNotIn("power_allocator", tune_text)
-        self.assertNotIn("smp_affinity_list", tune_text)
-        self.assertNotIn("sched_energy_aware", tune_text)
+        tune_code = "\n".join(ln for ln in tune_text.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertIn("hugepages-64kB/enabled", tune_code)
+        self.assertIn("zram0", tune_code)
+        self.assertIn("scaling_governor", tune_code)
+        self.assertIn("CIXH5000:00/power/control", tune_code)
+        self.assertIn("smp_affinity_list", tune_code)
+        self.assertNotIn("scaling_min_freq", tune_code)
+        self.assertNotIn("power_allocator", tune_code)
+        self.assertNotIn("sched_energy_aware", tune_code)
 
         svc = (board / "couchmix-opi6-tune.service").read_text()
         self.assertIn("ExecStart=/usr/local/libexec/couchmix-opi6-tune", svc)
@@ -102,10 +106,43 @@ class OrangePi6(unittest.TestCase):
             zram.mkdir(parents=True)
             (zram / "comp_algorithm").write_text("lzo [lz4]\n")
             (zram / "disksize").write_text("0\n")
+            for pol in ("policy0", "policy2", "policy6"):
+                p = root / "sys/devices/system/cpu/cpufreq" / pol
+                p.mkdir(parents=True)
+                (p / "scaling_governor").write_text("schedutil\n")
+            for cpu in ("cpu0", "cpu6"):
+                for st in ("state0", "state1", "state2"):
+                    p = root / "sys/devices/system/cpu" / cpu / "cpuidle" / st
+                    p.mkdir(parents=True)
+                    (p / "disable").write_text("0\n")
+            gpu_pm = root / "sys/bus/platform/devices/CIXH5000:00/power"
+            gpu_pm.mkdir(parents=True)
+            (gpu_pm / "control").write_text("auto\n")
+            gpu_df = root / "sys/class/devfreq/CIXH5000:00"
+            gpu_df.mkdir(parents=True)
+            (gpu_df / "available_governors").write_text("simple_ondemand\n")
+            (gpu_df / "available_frequencies").write_text(
+                "72000000 216000000 350000000 600000000 800000000 1000000000\n"
+            )
+            (gpu_df / "governor").write_text("simple_ondemand\n")
+            (gpu_df / "max_freq").write_text("1000000000\n")
+            (gpu_df / "min_freq").write_text("72000000\n")
             proc = root / "proc"
             proc.mkdir()
             (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n")
             (proc / "meminfo").write_text("MemTotal:       16384000 kB\n")
+            (proc / "interrupts").write_text("\n".join([
+                "           CPU0       CPU1",
+                " 79:     574490          0    GICv3 356 Level     CIXH5010:04",
+                " 80:    5080615          0    GICv3 269 Level     panthor-job",
+                " 82:     171401          0    GICv3 271 Level     panthor-gpu",
+                "115:      86844          0    PDCv1 278 Level     CIXH2031:08, xhci-hcd:usb3",
+                "117:     100623          0    PDCv1 281 Level     CIXH2031:09, xhci-hcd:usb4",
+            ]) + "\n")
+            for irq in ("79", "80", "82", "115", "117"):
+                p = proc / "irq" / irq
+                p.mkdir(parents=True)
+                (p / "smp_affinity_list").write_text("0-11\n")
             calls = root / "calls.log"
             bin_dir = root / "bin"
             bin_dir.mkdir()
@@ -131,6 +168,32 @@ class OrangePi6(unittest.TestCase):
                 "mkswap -q /dev/zram0",
                 "swapon -p 100 /dev/zram0",
             ])
+            for pol in ("policy0", "policy2", "policy6"):
+                self.assertEqual(
+                    (root / "sys/devices/system/cpu/cpufreq" / pol / "scaling_governor").read_text().strip(),
+                    "performance",
+                )
+            for cpu in ("cpu0", "cpu6"):
+                self.assertEqual((root / "sys/devices/system/cpu" / cpu / "cpuidle/state0/disable").read_text().strip(), "0")
+                self.assertEqual((root / "sys/devices/system/cpu" / cpu / "cpuidle/state1/disable").read_text().strip(), "1")
+                self.assertEqual((root / "sys/devices/system/cpu" / cpu / "cpuidle/state2/disable").read_text().strip(), "1")
+            self.assertEqual((gpu_pm / "control").read_text().strip(), "on")
+            self.assertEqual((gpu_df / "governor").read_text().strip(), "simple_ondemand")
+            self.assertEqual((gpu_df / "min_freq").read_text().strip(), "600000000")
+            self.assertEqual((proc / "irq/79/smp_affinity_list").read_text().strip(), "7")
+            self.assertEqual((proc / "irq/80/smp_affinity_list").read_text().strip(), "6")
+            self.assertEqual((proc / "irq/82/smp_affinity_list").read_text().strip(), "6")
+            self.assertEqual((proc / "irq/115/smp_affinity_list").read_text().strip(), "2")
+            self.assertEqual((proc / "irq/117/smp_affinity_list").read_text().strip(), "2")
+
+            # Keep simple_ondemand DVFS even if a future kernel builds the performance governor,
+            # and skip clamping min_freq if the expected 600 MHz OPP is absent.
+            (gpu_df / "available_governors").write_text("simple_ondemand performance\n")
+            (gpu_df / "available_frequencies").write_text("72000000 1000000000\n")
+            (gpu_df / "min_freq").write_text("72000000\n")
+            subprocess.run(["/bin/sh", str(tune)], env=env, check=True)
+            self.assertEqual((gpu_df / "governor").read_text().strip(), "simple_ondemand")
+            self.assertEqual((gpu_df / "min_freq").read_text().strip(), "72000000")
 
     def test_session_uses_the_card_with_the_tv_and_panthor_when_present(self):
         # Each Linlon controller has a separate DRM device. Reproduce the

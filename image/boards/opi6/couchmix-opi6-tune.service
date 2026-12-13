@@ -1,5 +1,5 @@
 [Unit]
-Description=Orange Pi 6 memory tuning (64 KiB mTHP and LZ4 ZRAM)
+Description=Orange Pi 6 CPU, GPU, IRQ, and memory performance tuning
 After=local-fs.target
 Before=getty@tty1.service multi-user.target
 
