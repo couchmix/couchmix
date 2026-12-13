@@ -319,8 +319,10 @@ Item {
     }
     Item {
         id: keyboard
+        objectName: "searchKeyboard"
         readonly property real keyGap: 10 * browse.u
         readonly property real columnPitch: (width + keyGap) / 12
+        readonly property real rowPitch: 80 * browse.u
         visible: browse.search && browse.info.editing === true
         anchors.left: searchField.left
         anchors.right: searchField.right
@@ -329,10 +331,11 @@ Item {
             model: parent.visible ? backend.kbLayout : []
             delegate: Ringed {
                 required property var modelData
+                objectName: "searchKey"
                 x: modelData.col * keyboard.columnPitch
-                y: modelData.row * 80 * browse.u
+                y: modelData.row * keyboard.rowPitch
                 width: modelData.span * keyboard.columnPitch - keyboard.keyGap
-                height: 70 * browse.u
+                height: modelData.rowspan * keyboard.rowPitch - keyboard.keyGap
                 focused: browse.info.keyRow === modelData.row && browse.info.keyCol === modelData.col
                 fill: focused ? Theme.accent : Theme.raised
                 Label {

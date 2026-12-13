@@ -628,7 +628,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.system = system or NoSocket()
         self.sys = {}  # its latest state: display, sound, power, battery
         self.seen_displays = None  # {(name, display)} from the last system event, to notice hotplugs
-        self.sound_key_seq = 0  # last seen hardware volume-key sequence number
+        self.sound_key_seq = None  # last seen hardware volume-key sequence number
         self.volume_toast = None  # last hardware volume toast text, replaced in place on repeats
         self.sys_info = None  # its answer to "info": versions and facts
         # Settings: the focused section; whether its rows have the focus
@@ -658,7 +658,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.power_last = None  # (when, via) of the last power press, for its echo
         self.low_storage = False  # said, until there's room again
         self.low_battery = False  # said, until charged or above hysteresis threshold
-        self.resume_seq = 0  # last seen suspend-resume sequence from couchmix-system
+        self.resume_seq = None  # last seen suspend-resume sequence from couchmix-system
         self.idle_power_sent = False  # idle suspend/poweroff already sent for this idle period
         self.idle_inhibited_was = False  # whether couchmix-system held an active idle inhibit
         # Home's place and display preferences, kept in launcher-state.json
@@ -4062,10 +4062,10 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if self.install_busy():
             self.install_error("Connection to the installer was interrupted. Check the selected drive before retrying.")
         self.sys = {}
-        self.sound_key_seq = 0
+        self.sound_key_seq = None
         self.volume_toast = None
         self.low_battery = False
-        self.resume_seq = 0
+        self.resume_seq = None
         self.idle_power_sent = False
         self.idle_inhibited_was = False
         self.on_dev_state(None)
@@ -4098,12 +4098,18 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
                         "stick_lights": self.clean_stick_lights(msg.get("stick_lights")),
                         "idle_power": idle_power,
                         "power": power if isinstance(power, dict) else None}
-            key_seq = sound.get("key_seq") or 0
-            if key_seq > self.sound_key_seq:
+            # The first snapshot on each connection includes earlier key
+            # presses and resumes. Only act on advances we see from here.
+            key_seq = sound["key_seq"]
+            if self.sound_key_seq is None:
+                self.sound_key_seq = key_seq
+            elif key_seq > self.sound_key_seq:
                 self.sound_key_seq = key_seq
                 self.on_volume_key_state(sound)
-            rseq = idle_power.get("resume_seq") or 0
-            if rseq > self.resume_seq:
+            rseq = idle_power["resume_seq"]
+            if self.resume_seq is None:
+                self.resume_seq = rseq
+            elif rseq > self.resume_seq:
                 self.resume_seq = rseq
                 self.on_resume()
             now_inhibited = bool(idle_power.get("inhibited"))

@@ -1593,6 +1593,8 @@ class Service:
             self.publish()
 
     def client_io(self, c, mask):
+        if c not in self.clients:
+            return
         if mask & selectors.EVENT_WRITE:
             if not c.flush():
                 return self.drop_client(c)
@@ -1603,6 +1605,8 @@ class Service:
             if msgs is None:
                 return self.drop_client(c)
             for msg in msgs:
+                if c not in self.clients:  # send or publish dropped this connection
+                    return
                 # Never a Wi-Fi password: only that there was one.
                 self.log("cmd", **{k: (bool(v) if k == "password" else v) for k, v in msg.items()
                                    if k not in ("t", "pin", "new_pin", "confirm_pin", "digits", "token")})

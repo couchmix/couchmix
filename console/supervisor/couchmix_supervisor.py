@@ -824,9 +824,12 @@ class Supervisor:
         t0 = time.monotonic()
         ok = True
         if self.args.focus == "wlrctl":
-            r = subprocess.run(["wlrctl", "toplevel", "focus", f"app_id:{app_id}"],
-                               capture_output=True, text=True)
-            ok = r.returncode == 0
+            try:
+                r = subprocess.run(["wlrctl", "toplevel", "focus", f"app_id:{app_id}"],
+                                   capture_output=True, timeout=1.0)
+                ok = r.returncode == 0
+            except (OSError, subprocess.TimeoutExpired):
+                ok = False
         self.events.write("focus", app_id=app_id, ok=ok, took=time.monotonic() - t0)
         return ok
 
@@ -2643,10 +2646,14 @@ class Supervisor:
     def reap_stale(self):
         """Ask a game orphaned by a supervisor crash to save and exit."""
         if self.args.scope:
-            r = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
-                                "couchmix-game-*.scope"],
-                               capture_output=True, text=True)
-            units = [line.split()[0] for line in r.stdout.splitlines() if line.split()]
+            try:
+                r = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
+                                    "couchmix-game-*.scope"],
+                                   capture_output=True, text=True, timeout=2.0, check=True)
+                units = [line.split()[0] for line in r.stdout.splitlines() if line.split()]
+            except (OSError, subprocess.SubprocessError) as e:
+                self.events.write("reap_stale_failed", detail=str(e))
+                units = []  # Still try the pidfile below.
             for unit in units:
                 try:
                     cg_r = subprocess.run(
@@ -2659,7 +2666,11 @@ class Supervisor:
                 if cg_rel:
                     self._thaw_cgroup_path("/sys/fs/cgroup/" + cg_rel.lstrip("/"), unit)
                 self.events.write("reap_stale", unit=unit)
-                subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+                try:
+                    subprocess.run(["systemctl", "--user", "stop", unit],
+                                   capture_output=True, timeout=5.0, check=True)
+                except (OSError, subprocess.SubprocessError) as e:
+                    self.events.write("reap_stale_failed", unit=unit, detail=str(e))
         try:
             # bwrap's pid, its unit, the game's pid, the jail's first
             # process, and their start_ticks (see write_pidfile).
@@ -2888,6 +2899,10 @@ class Supervisor:
                     for key in list(sel.get_map().values()):
                         c = key.data
                         if isinstance(c, Client):
+                            if c not in self.clients:
+                                sel.unregister(c.sock)
+                                c.sock.close()
+                                continue
                             want = selectors.EVENT_READ | (selectors.EVENT_WRITE if c.out else 0)
                             if key.events != want:
                                 sel.modify(c.sock, want, c)
@@ -2942,6 +2957,10 @@ class Supervisor:
                             self.reply(c, {"ok": False, "error": "bad json"})
                             continue
                         with self.lock:
+                            # A reply or another thread may have disconnected
+                            # this client with commands still buffered.
+                            if c not in self.clients:
+                                break
                             try:
                                 resp = self.handle(c, msg)
                             except Exception as e:  # noqa: BLE001

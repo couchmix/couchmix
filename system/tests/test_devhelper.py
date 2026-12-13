@@ -606,6 +606,18 @@ class Boot(HelperBase):
         self.assertTrue(self.exists(self.boot_key + ".bad"))
         self.assertFalse(self.exists(self.keys()))
         self.assertFalse(self.exists(self.paths.sudoers))
+        self.assertEqual(self.state()["how"], "default")
+
+    def test_bad_key_still_reconciles_a_new_slot(self):
+        os.makedirs(os.path.dirname(self.paths.override))
+        open(self.paths.override, "w").close()
+        self.helper().on(system=True)
+        os.unlink(self.paths.sudoers)
+        self.put("not a key\n")
+        with self.assertRaisesRegex(Failed, "no public key"):
+            self.helper().boot()
+        self.assertTrue(self.exists(self.paths.sudoers))
+        self.assertFalse(self.exists(self.keys()))
 
     def test_on_a_setup_sh_console_only_the_key(self):
         self.mark()

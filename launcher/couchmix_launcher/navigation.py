@@ -423,13 +423,14 @@ class LauncherMenus(Console):
             title += "   ·   " + listing
         status = loading if self.search_query in self.search_pending and not entries else self.search_status
         kb = self.search_keys
+        key = kb.focused()
         cards = self.cards(entries[first:first + 6], not self.editing_search)
         return {"browse": dict(title=title, cards=cards, index=self.item_index - first,
                                count=len(entries), query=kb.text, before=kb.before(), status=status,
                                placeholder=("Search catalog, owner/repo or itch:creator/project" if self.itch_enabled else
                                             "Enter owner/repo or owner/repo/slug" if self.repo_search else SEARCH_PLACEHOLDER),
                                field=self.search_field, editing=self.editing_search,
-                               keyRow=kb.row, keyCol=kb.focused().col if kb.focused() else -1, shift=kb.shift)}
+                               keyRow=key.row if key else osk.FIELD, keyCol=key.col if key else -1, shift=kb.shift)}
 
     def press_home(self, action):
         if self.screen not in ("shelves", "search"):

@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import runpy
 import struct
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -104,6 +105,49 @@ class Sm8550Selector(unittest.TestCase):
                  patch.object(slot, "partition_uuid", side_effect=lambda p: uuids[p]):
                 info = slot.boot_status()
         self.assertEqual(info, {"running": "A", "default": "A", "trial": False, "pending": "clear"})
+
+    def test_fastboot_repair_recovers_both_selectors_once_without_losing_panel(self):
+        slot.init_card(self.card, "11111111-2222-3333-4444-555555555555",
+                       "66666666-7777-8888-9999-aaaaaaaaaaaa", self.root, panel="icna3512")
+        state = self.card / slot.STATE_DIR
+        layout = (state / "slots.cfg").read_bytes()
+        pending = self.root / "fastboot-pending"
+        (self.root / "dev").write_text("8:19\n")
+        current = {"VERSION": "1.2.3", "SLOT": "A"}
+        with (patch.object(slot, "CARD", self.card), patch.object(slot, "PENDING", pending),
+              patch.object(slot, "running_slots") as mounted,
+              patch.object(slot.subprocess, "run") as read):
+            mounted.return_value = ("A", [], self.root)
+            # A blank factory B, a different release or a consumed marker on
+            # the old root cannot turn a real trial into a repair.
+            for sibling in (b"", b"different\n"):
+                pending.write_bytes(b"pair\n")
+                slot.write_env(state / "grubenv", committed_slot="B", trial_slot="A")
+                read.return_value = subprocess.CompletedProcess([], 0, sibling)
+                self.assertFalse(slot.finish_repair(current))
+                self.assertFalse(pending.exists())
+                self.assertFalse((self.card / "couchmix-repaired").exists())
+                self.assertEqual(slot.read_env(state / "grubenv")["trial_slot"], "A")
+
+            read.return_value = subprocess.CompletedProcess([], 0, b"pair\n")
+            for running, args, reboot in (("A", [], False), ("A", ["couchmix.trial=1"], True), ("B", [], True)):
+                current["SLOT"] = running
+                mounted.return_value = (running, args, self.root)
+                pending.write_bytes(b"pair\n")
+                (state / "grubenv").write_bytes(b"broken")
+                (state / "backup.env").write_bytes(b"broken")
+                with patch.object(slot, "write_env", side_effect=OSError("power cut")), self.assertRaises(OSError):
+                    slot.finish_repair(current)
+                self.assertTrue(pending.exists())
+                self.assertEqual(slot.finish_repair(current), reboot)
+                self.assertEqual((self.card / "couchmix-repaired").read_bytes(), b"1.2.3\n")
+                self.assertEqual(slot.read_env(state / "grubenv"), {"committed_slot": "A", "trial_slot": ""})
+                self.assertEqual(slot.read_env(state / "backup.env"), {"backup_record": "CMXA"})
+                self.assertEqual((state / "slots.cfg").read_bytes(), layout)
+                self.assertFalse(pending.exists())
+                (self.card / "couchmix-repaired").unlink()
+                self.assertFalse(slot.finish_repair(current))
+                self.assertFalse((self.card / "couchmix-repaired").exists())
 
 
 class Sm8550BoardRegistration(unittest.TestCase):

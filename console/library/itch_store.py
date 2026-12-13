@@ -255,7 +255,8 @@ class ItchLibrary:
                     archive.unlink()
                     if build.target == "web":
                         check()
-                        store.ensure_web_runtime(progress)
+                        # check raises on cancellation, even between stalled retries.
+                        store.ensure_web_runtime(progress, interrupted=check)
                     row = self.live(gid, expected, advance=True, editions=(build.edition,))
                     if row["channels"].get(build.channel) != build.version:
                         raise ReleaseError("itch_changed", "The published version changed. Check again later.")

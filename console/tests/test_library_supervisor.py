@@ -208,16 +208,34 @@ class GitHubReleases(unittest.TestCase):
             self.assertTrue(self.c.call("install_web_runtime", stage=stage)["installed"])
             install.assert_called_once_with(archive=store.meta / stage / "bundle")
 
-    def test_web_launch_missing_new_slot_pin_can_retry(self):
-        from library.github import ReleaseError
-        store = self.sup.library.store
-        game = store.dev / "test-web"
+    def register_web_game(self):
+        game = self.sup.library.store.dev / "test-web"
         game.mkdir()
         (game / "index.html").write_text("<title>game</title>")
         (game / "couchmix.json").write_text(json.dumps({"games": {game.name: {"entry": "index.html"}}}))
-        gid = self.c.call("dev_register", slug=game.name, title="Example", pinned=True)["id"]
+        return self.c.call("dev_register", slug=game.name, title="Example", pinned=True)["id"]
 
-        def disconnected(progress):
+    def test_cancelled_web_launch_does_not_retry_a_stalled_download(self):
+        gid = self.register_web_game()
+
+        def stalled(request, timeout):
+            self.c.call("quit")
+            raise TimeoutError()
+
+        with mock.patch.object(self.sup.library.store.client, "open", side_effect=stalled) as request, \
+                mock.patch("updater.releases.time") as clock:
+            self.assertEqual(self.c.call("launch", game=gid)["ended"], "cancelled")
+            request.assert_called_once()
+            clock.sleep.assert_not_called()
+        self.assertEqual(self.c.call("status")["state"], "idle")
+
+    def test_web_launch_missing_new_slot_pin_can_retry(self):
+        from library.github import ReleaseError
+        store = self.sup.library.store
+        gid = self.register_web_game()
+
+        def disconnected(progress, interrupted):
+            self.assertFalse(interrupted())
             progress("web_runtime", 5, 10)
             raise ReleaseError("web_runtime_offline", "Offline")
 
@@ -1753,7 +1771,8 @@ class GameStorage(Base):
         self.assertEqual(original.read_bytes(), b"player one")
         clear = self.c.call("clear_save", id=gid)
         self.assertTrue(clear["ok"] and clear["had_save"], clear)
-        self.assertEqual(Path(clear["moved_to"], "save.bin").read_bytes(), b"fakesave")
+        self.assertIsNone(clear["moved_to"])
+        self.assertFalse(Path(second["/save"]).exists())
         self.assertFalse(self.game(gid)["has_save"])
         self.assertTrue(self.c.call("set_profile", id="default")["ok"])
         self.assertEqual(original.read_bytes(), b"player one")

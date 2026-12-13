@@ -449,10 +449,14 @@ class LibraryService:
             return installed
         last = 0
 
+        def interrupted():
+            with self.sup.lock:
+                return bool(game.kill_reason or self.sup.game is not game)
+
         def progress(state, got, total):
             nonlocal last
             with self.sup.lock:
-                if game.kill_reason or self.sup.game is not game:
+                if interrupted():
                     raise ReleaseError("cancelled", "Launch cancelled.")
                 now = time.monotonic()
                 if got and got != total and now - last < 0.25:
@@ -464,7 +468,7 @@ class LibraryService:
 
         try:
             progress("web_runtime", 0, 0)
-            runtime = self.store.ensure_web_runtime(progress=progress)
+            runtime = self.store.ensure_web_runtime(progress=progress, interrupted=interrupted)
             progress("ready", 0, 0)
             return runtime
         finally:

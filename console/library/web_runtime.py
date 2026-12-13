@@ -183,7 +183,7 @@ def _extract(source, stage, pin):
     tree.finish()
 
 
-def _install(directory, client, progress, archive):
+def _install(directory, client, progress, archive, interrupted):
     pin = _pin()
 
     def report(fraction):
@@ -194,8 +194,11 @@ def _install(directory, client, progress, archive):
     if archive is None:
         url = f"https://github.com/{pins.REPO}/releases/download/{pins.RELEASE}/{pin['asset']}"
         # A digest-specific partial survives a lost connection or cancelled launch.
-        source = releases.download(client, url, directory, pin, lambda: False, report,
-                                   keep_free=saves.DISK_RESERVE + pin["unpacked_size"], retry_delay=0.5)
+        try:
+            source = releases.download(client, url, directory, pin, interrupted, report,
+                                       keep_free=saves.DISK_RESERVE + pin["unpacked_size"], retry_delay=0.5)
+        except InterruptedError as error:
+            raise ReleaseError("cancelled", "Launch cancelled.") from error
     else:
         source = Path(archive)
     destination = _destination(directory)
@@ -226,12 +229,12 @@ def _install(directory, client, progress, archive):
     return destination
 
 
-def ensure(directory, client, progress=None, *, archive=None):
+def ensure(directory, client, progress=None, *, archive=None, interrupted=None):
     try:
         directory.mkdir(parents=True, exist_ok=True)
         with _lock(directory, wait=True, progress=progress):
             _collect_locked(directory)
-            return installed(directory) or _install(directory, client, progress, archive)
+            return installed(directory) or _install(directory, client, progress, archive, interrupted)
     except ReleaseError as error:
         if error.kind == "cancelled":
             raise

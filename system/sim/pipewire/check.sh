@@ -84,6 +84,20 @@ check_pulse_hardening() {
   fi
   echo "ok   paplay playback on pulse/native succeeded"
 
+  # The monitor is a source even on machines without microphones.
+  for kind in sink source; do
+    target=alsa_output.platform-107c701400.hdmi.hdmi-stereo
+    if [ "$kind" = source ]; then target="$target.monitor"; fi
+    before=$(pactl get-"$kind"-volume "$target")
+    if pactl set-"$kind"-volume "$target" 17% 2>/dev/null ||
+       pactl set-"$kind"-mute "$target" toggle 2>/dev/null ||
+       [ "$(pactl get-"$kind"-volume "$target")" != "$before" ]; then
+      echo "FAIL Pulse client could change $kind volume or mute"
+      exit 1
+    fi
+    echo "ok   Pulse $kind volume and mute changes blocked"
+  done
+
   if [ -n "${COUCHMIX_TEST_FADER:-}" ]; then
     python3 "$HERE/check_game_bus.py"
   fi

@@ -85,6 +85,11 @@ login and live purchases.
   to refresh tracked prices and stock from structured vendor data (Shopify JSON,
   Schema.org JSON-LD and OpenGraph) without wiping prior results on transient
   errors.
+- Set each guide’s `difficulty` in `devices.toml`. Use a list such as
+  `[{ level = "Beginner" }]`. Choose Beginner, Intermediate or Advanced and
+  explain the key step in the intro. If setup options differ, give each a
+  `method` and a `level` as in the ROCK 5C entry. Put the default option
+  first. The directory and shop show that rating, and the guide shows them all.
 - For a new guide, add its intro, setup time and product photo to the catalog
   entry and create `templates/guides/<slug>.html.j2`. The shop's accessory list
   shows a transparent thumbnail of each photo. Make it with

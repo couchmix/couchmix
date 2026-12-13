@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import io
 import json
+import sqlite3
 import subprocess
 from pathlib import Path
 import sys
@@ -130,6 +131,89 @@ class Updates(unittest.TestCase):
             self.assertTrue(worker.wait(5))
         self.assertEqual(service.status()["state"], "ready")
         self.assertEqual(service.status()["available"], {"version": "1.2.0"})
+
+    def run_command(self, cmd):
+        with self.sup.lock:
+            self.assertTrue(self.service.command(cmd, {})["ok"])
+            worker = self.service.worker
+        worker.join(5)
+        self.assertIsNone(self.service.worker)
+        return self.service.status()
+
+    def test_sqlite_check_failure_and_unexpected_install_failure_leave_transient_states(self):
+        service = self.service
+        service.root = {"state": "rolled_back", "attempt": "previous"}
+        with patch.object(releases, "candidate", return_value=None), \
+                patch.object(service, "setting", side_effect=sqlite3.OperationalError("database is full")):
+            status = self.run_command("update_check")
+        self.assertFalse(status["rollback"]["seen"])
+        self.assertEqual((status["state"], status["error"]), ("error", "database is full"))
+        service.state = "ready"
+        service.available = {"version": "1.2.0", "channel": "stable"}
+        self.sup.game = object()
+        self.sup.quit.side_effect = RuntimeError("unexpected failure")
+        status = self.run_command("update_apply")
+        self.assertEqual((status["state"], status["error"]), ("error", "unexpected failure"))
+        self.assertFalse(service.blocked())
+        self.assertIsNone(service.install_lock)
+
+    def test_preflight_failures_keep_the_verified_update_ready_for_offline_retry(self):
+        service = self.service
+        service.stage.mkdir(parents=True)
+        service.available = {"version": "1.2.0", "channel": "stable"}
+        service.state = "ready"
+        self.sup.game = object()
+        self.sup.quit.return_value = {"ok": False, "error": "still saving"}
+        status = self.run_command("update_apply")
+        self.assertEqual((status["state"], status["error"]), ("ready", "still saving"))
+        self.sup.game = None
+        with (service.stage / ".stage.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            status = self.run_command("update_apply")
+            self.assertEqual(status["state"], "ready")
+            self.assertIn("staged", status["error"])
+        with patch.object(service, "staged_manifest", return_value=service.available), \
+                patch("updater.service.subprocess.run") as run:
+            self.assertEqual(self.run_command("update_apply")["state"], "rebooting")
+            run.assert_called_once()
+
+    def test_interrupted_publication_leaves_no_manifest_and_resumes(self):
+        service = self.service
+        service.stage.mkdir(parents=True)
+        data = b"download"
+        doc = {"board": "pi5", "channel": "stable", "version": "1.2.0",
+               "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+        raw = json.dumps(doc).encode()
+        partial = service.stage / (doc["sha256"] + ".part")
+        partial.write_bytes(data)
+        manifest = service.stage / "manifest.json"
+        signature = service.stage / "manifest.json.sig"
+        manifest.write_bytes(raw)
+        signature.write_bytes(b"signature")
+        service.restore()  # A previous release published its manifest before the bundle.
+        self.assertFalse(manifest.exists())
+        self.assertTrue(partial.exists())
+        replace = Path.replace
+
+        def fail_bundle(path, target):
+            if path == partial:
+                raise OSError("interrupted")
+            return replace(path, target)
+
+        with patch.object(releases, "candidate", return_value=(doc, raw, b"signature", "canonical")):
+            with patch.object(Path, "replace", fail_bundle), \
+                    self.assertRaisesRegex(OSError, "interrupted"):
+                service.check(True)
+            self.assertFalse(manifest.exists())
+            self.assertTrue(partial.exists())
+            service.check(True)
+        self.assertEqual(service.state, "ready")
+        self.assertEqual(manifest.read_bytes(), raw)
+        self.assertEqual(signature.read_bytes(), b"signature")
+        service.state, service.available = "idle", None
+        with patch("updater.service.verify_manifest", return_value=doc):
+            service.restore()
+        self.assertEqual((service.state, service.available), ("ready", doc))
 
     def test_apply_reports_the_root_error_until_the_next_successful_check(self):
         s = self.service

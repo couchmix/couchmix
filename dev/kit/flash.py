@@ -512,8 +512,8 @@ def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, pr
             if not target.has_couchmix_layout and not needs_repartition:
                 raise Fail(f"{target.serial} does not have the Couchmix UFS partition layout; re-run with --repartition")
             if console_layout:
-                flash_fastboot.save_layout(target.serial, console_layout, board=board,
-                                           panel=flags["panel"] or console_layout.get("panel"))
+                console_layout = flash_fastboot.save_layout(target.serial, console_layout, board=board,
+                                                            panel=flags["panel"])
 
         if not target.is_openabl:
             recovery, target = flash_fastboot.ensure_openabl(tools.executable, target, recovery, work, board=board)
@@ -526,9 +526,8 @@ def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, pr
             )
         layout = flash_fastboot.resolve_slot_layout(target, override_layout=new_layout or console_layout)
         chosen_panel = flags["panel"] or layout.get("panel")
-        if chosen_panel and (flags["panel"] or layout.get("panel")):
-            if flash_fastboot.load_layout(target.serial) is not None or new_layout or console_layout:
-                flash_fastboot.save_layout(target.serial, layout, board=board, panel=chosen_panel)
+        if flags["panel"] and flags["panel"] != layout.get("panel"):
+            flash_fastboot.save_layout(target.serial, layout, board=board, panel=chosen_panel)
         check_source()
         # With --keep-data, existing pairing/Wi-Fi/sudo already live on DATA;
         # skip writing new provisioning files unless --wifi or --system was asked.

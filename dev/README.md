@@ -64,6 +64,8 @@ couchmix flash --repair --board pi5
 
 Repair installs the latest signed stable release into both system slots, restores slot A as the boot default, and preserves the DATA partition containing games, saves and console settings. Supply `--version vX.Y.Z` to select a specific published release. Choose a version compatible with your saved data. The kit verifies the release before opening the disk writer and checks both GPT copies against the expected A/B layout. Single-root v0.1.0 media require a backup and full flash.
 
+On the Odin 2 Portal, use a release with Fastboot repair support. Its first boot resets the update journal and the boot selector while keeping the existing panel and partition settings. If the device starts in slot B or an unfinished trial, it restarts once more into slot A. Older bundles that lack this first-boot step only replace the two system slots.
+
 To repair offline, keep the bundle, its matching `-manifest.json` and `-manifest.json.sig` in one directory and pass the bundle to `--image`. For a local test build signed with a development key, explicitly name the trusted OpenSSH allowed_signers file from the candidate build. Public releases use the kit's embedded signing keys.
 
 ```sh

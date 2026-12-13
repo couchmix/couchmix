@@ -2,17 +2,22 @@
 import fcntl
 import json
 import os
+import sqlite3
 import subprocess
 import threading
 import time
 from pathlib import Path
 
-from . import releases
+from . import releases, stage
 from .artifacts import MAX_MANIFEST, semver_key, verify_manifest, verify_bundle
 
 COMMANDS = {"update_status", "update_check", "update_apply", "update_cancel",
             "update_set_channel", "update_ack_rollback", "update_rollback"}
 BLOCKING = {"installing", "verifying", "rebooting"}
+
+
+class _ApplyDeferred(ValueError):
+    """The install could not start and the verified update is still staged."""
 
 
 class UpdateService:
@@ -102,13 +107,19 @@ class UpdateService:
             target = {"version": target, "slot": "B" if self.release.get("SLOT") == "A" else "A"}
         rollback = None
         if root.get("state") == "rolled_back":
+            try:
+                seen = self.setting("update_ack") == root.get("attempt")
+            except sqlite3.Error:
+                # Keep the rollback notice visible. A failed settings read
+                # must not prevent publishing the worker's state or error.
+                seen = False
             rollback = {"failed_version": root.get("failed_version"), "rolled_back_to": self.release.get("VERSION"),
-                        "reason": root.get("reason"), "seen": self.setting("update_ack") == root.get("attempt")}
+                        "reason": root.get("reason"), "seen": seen}
         return {"eligible": disabled is None, "reason": disabled, "board": self.release.get("BOARD"),
                 "current_version": self.release.get("VERSION"), "active_slot": self.release.get("SLOT"),
                 "channel": self.channel, "state": state, "available": self.available,
                 "progress": root.get("progress", 0) if root.get("state") == "installing" else self.progress,
-                "error": (self.error or root.get("reason")) if state == "error" else None,
+                "error": self.error or (root.get("reason") if state == "error" else None),
                 "last_checked": self.last_checked, "rollback_target": target, "rollback": rollback}
 
     def publish(self):
@@ -145,7 +156,9 @@ class UpdateService:
                     self.change("ready", progress=1)
                 else:
                     self.change("idle")
-            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            except Exception as exc:
+                # This is the worker boundary. Even a failed SQLite write must
+                # leave the UI out of checking/downloading/installing.
                 if fn == self.check and (isinstance(exc, OSError) or getattr(exc, "kind", None) in
                                          ("offline", "rate_limited", "forbidden")):
                     self.next_check = min(self.next_check, time.monotonic() + 900)
@@ -154,6 +167,8 @@ class UpdateService:
                     self.change("ready", progress=1)
                 else:
                     self.change("error", error=str(exc))
+                if not isinstance(exc, (ValueError, OSError, subprocess.SubprocessError)):
+                    self.sup.events.write("update_worker_error", error=repr(exc))
             finally:
                 with self.sup.lock:
                     self.worker = None
@@ -167,10 +182,16 @@ class UpdateService:
 
     def restore(self):
         # Local staging and a reboot during download both use the same directory.
-        if not (self.stage / "manifest.json").is_file():
+        if not self.stage.is_dir():
             return
         with (self.stage / ".stage.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH)
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            # Older versions could leave the manifest behind after a partial
+            # publication. Keep resumable digest-specific .part files.
+            if not all((self.stage / name).is_file() for name in stage.FILES):
+                for name in stage.FILES:
+                    (self.stage / name).unlink(missing_ok=True)
+                return
             doc = self.staged_manifest()
             if (doc["board"] != self.release["BOARD"] or semver_key(doc["version"]) <= semver_key(self.release["VERSION"])
                     or (doc.get("min_from_version") and semver_key(doc["min_from_version"]) > semver_key(self.release["VERSION"]))
@@ -231,9 +252,7 @@ class UpdateService:
         if before == "ready" and doc == self.available and (self.stage / "bundle.tar.zst").is_file():
             self.change("ready", progress=1)
             return
-        self.available = doc
         self.stage.mkdir(mode=0o700, parents=True, exist_ok=True)
-        self.change("downloading")
         def interrupted():
             if self.cancel.is_set() or self.stop.is_set() or self.disabled():
                 return True
@@ -245,9 +264,11 @@ class UpdateService:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             if interrupted():
                 raise InterruptedError()
+            self.available = doc
+            self.change("downloading")
             # Once a replacement is selected its previous staged archive no
             # longer needs to occupy DATA alongside the partial download.
-            for name in ("manifest.json", "manifest.json.sig", "bundle.tar.zst"):
+            for name in stage.FILES:
                 (self.stage / name).unlink(missing_ok=True)
             for old in self.stage.glob("*.part"):
                 if old.name != doc["sha256"] + ".part":
@@ -258,11 +279,7 @@ class UpdateService:
             path = releases.download(self.store.client, url, self.stage, doc, interrupted, progress)
             if interrupted():
                 raise InterruptedError()
-            for name, data in (("manifest.json.sig", sig), ("manifest.json", raw)):
-                tmp = self.stage / (name + ".new")
-                tmp.write_bytes(data)
-                tmp.replace(self.stage / name)
-            path.replace(self.stage / "bundle.tar.zst")
+            stage.publish(self.stage, path, raw, sig)
             self.change("ready", progress=1)
 
     def apply(self, action):
@@ -271,25 +288,34 @@ class UpdateService:
                 if self.sup.game:
                     reply = self.sup.quit()
                     if not reply["ok"]:
-                        raise ValueError(reply["error"])
+                        raise _ApplyDeferred(reply["error"])
             end = time.monotonic() + 120
             while self.sup.game:
                 if self.stop.wait(.2) or time.monotonic() >= end:
-                    raise ValueError("Game did not finish saving before the update")
+                    raise _ApplyDeferred("Game did not finish saving before the update")
             if self.disabled() or self.sup.library.installing or self.dev_busy():
-                raise ValueError("An installation or developer deployment is active")
+                raise _ApplyDeferred("An installation or developer deployment is active")
             unit = ["systemctl", "--no-ask-password", "start", f"couchmix-update-{action}.service"]
             if action == "install":
                 # A local SSH staging command uses the same lock. Keep the
                 # player's confirmed manifest in place until root consumes it.
                 with (self.stage / ".stage.lock").open("a") as lock:
-                    fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        raise _ApplyDeferred("Another update is being staged. Try again shortly.") from None
                     if self.staged_manifest() != self.available:
                         raise ValueError("The staged release changed. Check for updates again.")
                     subprocess.run(unit, check=True, timeout=1800)
             else:
                 subprocess.run(unit, check=True, timeout=1800)
             self.change("rebooting")
+        except _ApplyDeferred as error:
+            if action != "install":
+                raise
+            # Retry offline. A changed manifest or a failure in the root job
+            # still takes the normal error path and requires a fresh check.
+            self.change("ready", progress=1, error=str(error))
         except subprocess.CalledProcessError:
             with self.sup.lock:
                 self.read_root()

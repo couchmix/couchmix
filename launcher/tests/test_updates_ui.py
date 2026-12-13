@@ -73,6 +73,8 @@ class UpdatesUI(Driver, unittest.TestCase):
     def test_confirmation_and_hidden_controls_during_install_and_trial(self):
         self.status(state="ready", available=self.candidate)
         self.assertIn(self.candidate["notes"], self.notes())
+        self.status(state="ready", available=self.candidate, error="Game is still saving.")
+        self.assertIn("Game is still saving.", self.notes())
         self.tap("a", 2)
         dialog = self.backend.views["dialog"]
         self.assertEqual((dialog["title"], dialog["focus"]), ("Update to v1.3.0?", "no"))

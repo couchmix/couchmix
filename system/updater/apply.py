@@ -175,6 +175,9 @@ def validate_slot(root, boot, profile, slot, manifest, country):
         raise ValueError("written slot boots the wrong root")
     if country:
         config.write_text(bootargs.set_country(backend, text, country))
+    if profile["install"]["method"] == "fastboot":
+        # A normal OTA or rollback must never trigger Fastboot repair.
+        (root / "etc/couchmix/fastboot-pending").unlink(missing_ok=True)
 
 
 def check_written(devices, profile, slot, manifest):

@@ -16,6 +16,34 @@ else:  # Direct invocation from an SSH session or source checkout.
 
 STAGE = Path("/data/updater/staging")
 SIGNERS = Path("/etc/couchmix/update-keys/update-signers")
+FILES = ("manifest.json", "manifest.json.sig", "bundle.tar.zst")
+
+
+def publish(destination, bundle, manifest, signature):
+    """Publish a verified download or local copy under the exclusive staging lock."""
+    with tempfile.TemporaryDirectory(dir=destination) as work:
+        private = Path(work)
+        for name, data in (("manifest.json", manifest), ("manifest.json.sig", signature)):
+            with (private / name).open("xb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+        with bundle.open("rb") as stream:
+            os.fsync(stream.fileno())
+        directory = os.open(destination, os.O_DIRECTORY)
+        try:
+            # The manifest commits the staged set. Retire any previous
+            # marker before replacing its files, then publish the new one last.
+            marker = destination / "manifest.json"
+            marker.unlink(missing_ok=True)
+            os.fsync(directory)
+            bundle.replace(destination / "bundle.tar.zst")
+            (private / "manifest.json.sig").replace(destination / "manifest.json.sig")
+            os.fsync(directory)
+            (private / "manifest.json").replace(marker)
+            os.fsync(directory)
+        finally:
+            os.close(directory)
 
 
 def stage(manifest_path, signature_path, bundle_path, destination=STAGE, signers=SIGNERS):
@@ -33,10 +61,7 @@ def stage(manifest_path, signature_path, bundle_path, destination=STAGE, signers
                 source.seek(0)
                 shutil.copyfileobj(source, output, 1024 * 1024)
             verify_bundle(copied, doc)
-            (private / "manifest.json").write_bytes(manifest_bytes)
-            (private / "manifest.json.sig").write_bytes(signature)
-            for name in ("bundle.tar.zst", "manifest.json.sig", "manifest.json"):
-                os.replace(private / name, destination / name)
+            publish(destination, copied, manifest_bytes, signature)
     return doc
 
 

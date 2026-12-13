@@ -1018,6 +1018,19 @@ class LogFile(unittest.TestCase):
 
 
 class Hardening(Base):
+    def test_failed_reply_stops_the_rest_of_the_batch(self):
+        svc = Service(self.args(), randr=self.randr, audio=self.audio, run=self.run_cmd, announcer=self.announcer)
+        self.addCleanup(svc.close)
+        server, peer = socket.socketpair()
+        conn = service.Conn(server)
+        svc.clients.append(conn)
+        with peer:
+            peer.sendall(b'{"cmd":"status"}\n{"cmd":"inhibit_idle","reason":"download"}\n')
+            peer.shutdown(socket.SHUT_RD)
+            svc.client_io(conn, service.selectors.EVENT_READ)
+        self.assertNotIn(conn, svc.clients)
+        self.assertNotIn(conn, svc.idle_socket_inhibits)
+
     def test_socket_mode_is_0600_even_under_permissive_umask(self):
         import stat
         old = os.umask(0)

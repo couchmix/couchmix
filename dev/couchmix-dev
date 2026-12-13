@@ -2634,7 +2634,7 @@ def consoles_from(found, store, pins):
         nxt = ("verify" if conflict else "finish_setup" if state == "setup" else
                "turn_on_developer_mode" if state == "off" else "ready" if paired else "pair")
         out.append({"id": cid, "name": clean_text(f.get("name") or "") or f"Couchmix {cid[:4]}",
-                    "host": host, "addrs": addrs, "port": f["port"], "state": state, "paired": paired,
+                    "host": f["host"], "addrs": addrs, "port": f["port"], "state": state, "paired": paired,
                     "default": store["default"] == cid, "conflict": bool(conflict), "next": nxt})
     return out
 

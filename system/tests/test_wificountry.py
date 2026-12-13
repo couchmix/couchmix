@@ -204,6 +204,29 @@ class Parsing(unittest.TestCase):
                     self.assertEqual(helper["failed"], [])
                     Path(tmp, "couchmix-release").unlink()
 
+    def test_live_usb_saves_country_only_on_mounted_data(self):
+        import runpy
+        from pathlib import Path
+        from unittest.mock import Mock, patch
+        from couchmix_system import bootargs, device
+        with patch.dict(sys.modules, bootargs=bootargs, device=device):
+            helper = runpy.run_path(os.path.join(os.path.dirname(HERE), "root", "couchmix-wifi-country"))
+        with tempfile.TemporaryDirectory() as tmp:
+            release = Path(tmp, "release")
+            release.write_text("LAYOUT=live_usb\n")
+            data = Path(tmp, "data")
+            (data / "system").mkdir(parents=True)
+            country = data / "system/wifi-country"
+            mount = Mock(return_value=(32, ""))
+            with patch.dict(helper["main"].__globals__, RELEASE=release, DATA=data, run=mount,
+                            known=lambda code: True, step=Mock(), unblock=Mock(), keep_unblocked=Mock()):
+                self.assertEqual(helper["main"](["helper", "CA"]), 0)
+                self.assertFalse(country.exists())
+                mount.assert_called_once_with(["/usr/bin/mountpoint", "-q", "--", str(data)])
+                mount.return_value = (0, "")
+                self.assertEqual(helper["main"](["helper", "CA"]), 0)
+                self.assertEqual(country.read_text(), "CA\n")
+
     def test_what_a_beacon_can_say(self):
         """A beacon is anyone's to send: only two capitals of a country the
         console knows count, each access point once."""

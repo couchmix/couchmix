@@ -362,6 +362,18 @@
   white-space: nowrap;
 }
 
+.shop-difficulty {
+  margin-top: .35rem;
+  font-size: .9rem;
+  color: var(--muted);
+}
+
+.shop-difficulty .setup-difficulty {
+  margin-left: .35rem;
+  color: var(--ink);
+  font-weight: 700;
+}
+
 .shop-actions {
   display: flex;
   flex-wrap: wrap;

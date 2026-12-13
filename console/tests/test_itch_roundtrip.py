@@ -233,6 +233,17 @@ class RoundTrip(unittest.TestCase):
                     install(build, demo["asset_id"])
             self.assertEqual(store.game(GID)["asset_id"], demo["asset_id"])
             self.assertEqual(store.db.execute("SELECT asset_id FROM approvals").fetchone()[0], demo["asset_id"])
+            if self.arch == "web":
+                def check():
+                    if stalled.called:
+                        raise InterruptedError("install cancelled")
+
+                with patch.object(store, "ensure_web_runtime") as stalled:
+                    stalled.side_effect = lambda progress, interrupted: interrupted()
+                    with self.assertRaisesRegex(InterruptedError, "install cancelled"):
+                        store.itch.install(player, LINK, build, expected, previous=demo["asset_id"],
+                                           check=check, publish=nullcontext)
+                self.assertEqual(store.game(GID)["asset_id"], demo["asset_id"])
             paid = install(build, demo["asset_id"])
             self.assertEqual((paid["edition"], paid["tag"]), ("full", demo["tag"]))
             self.assertNotEqual(paid["asset_id"], demo["asset_id"])

@@ -32,7 +32,8 @@ Vilros = "https://vilros.com/collections/raspberry-pi-5"
 
 [raspberry-pi-5.guide]
 setup_time = "15–20 minutes"
-intro = "Turn your Pi into a TV console for 2D games and retro emulators. You’ll write Couchmix to a microSD card, then finish setup with your controller."
+difficulty = [{ level = "Beginner" }]
+intro = "Turn your Pi into a TV console for 2D games and retro emulators. You can use Raspberry Pi Imager to write the microSD card, then finish setup with your controller."
 photo = { file = "raspberry-pi-5.webp", width = 900, height = 600, alt = "Raspberry Pi 5 with the USB-C power port and two micro-HDMI sockets along the near edge." }
 board = "pi5"
 setup_cost = "$95–$130"
@@ -65,7 +66,11 @@ primary_variant = "2 GB"
 
 [rock-5c.guide]
 setup_time = "15–25 minutes"
-intro = "Write Couchmix to a microSD card or a removable eMMC module. Then connect the ROCK 5C to your TV with a full-size HDMI cable."
+difficulty = [
+  { level = "Beginner", method = "microSD" },
+  { level = "Advanced", method = "eMMC" },
+]
+intro = "Use a card reader to write Couchmix to a microSD card. To install on the optional eMMC module, you’ll need to bridge two pins on the board."
 photo = { file = "rock-5c.webp", width = 900, height = 600, alt = "Radxa ROCK 5C viewed from above, with the Ethernet and USB sockets along the right edge." }
 board = "rock5c"
 setup_cost = "$85–$145"
@@ -92,7 +97,11 @@ configuration = "8 GB RAM · 64 GB onboard storage"
 
 [orange-pi-5b.guide]
 setup_time = "15–20 minutes"
-intro = "Install Couchmix on the onboard storage over USB-C, or try it from a microSD card first."
+difficulty = [
+  { level = "Intermediate", method = "onboard storage" },
+  { level = "Beginner", method = "microSD" },
+]
+intro = "Use the MaskROM button and a USB-C cable to replace Android with Couchmix. To keep Android, use a card reader to write Couchmix to a microSD card."
 photo = { file = "orange-pi-5b.webp", width = 900, height = 600, alt = "Orange Pi 5B with its USB and Ethernet ports at one end and two wireless antennas attached." }
 board = "opi5b"
 setup_cost = "$110–$170"
@@ -109,7 +118,8 @@ processor = "64-bit Intel or AMD processor"
 
 [x86-64.guide]
 setup_time = "15–20 minutes to try from USB"
-intro = "Boot your desktop, laptop, or mini PC from a USB stick. Play a game and check the sound and controls without changing your internal drive."
+difficulty = [{ level = "Intermediate" }]
+intro = "Choose the USB stick in your PC’s boot menu. Play a game and check the sound and controls without changing your internal drive."
 photo = { file = "developer-laptop.webp", width = 960, height = 640, alt = "A laptop running a platform game with a controller beside the keyboard." }
 board = "x86_64"
 setup_cost = "Varies"
@@ -147,7 +157,8 @@ primary_variant = "8 GB / 256 GB"
 [wo-we-h7.guide]
 show_in_picker = false
 setup_time = "15–20 minutes"
-intro = "Boot the H7 from a USB stick to try Couchmix on your TV. When you’re ready, use your controller to install it on the internal SSD."
+difficulty = [{ level = "Intermediate" }]
+intro = "Press F7 at startup and choose the USB stick in the H7’s boot menu. Try Couchmix on your TV, then use your controller to install it on the internal SSD when you’re ready."
 photo = { file = "wo-we-h7.webp", width = 900, height = 600, alt = "Silver wo-we H7 mini PC viewed from the front, with the power button and USB ports visible." }
 board = "x86_64"
 setup_cost = "$200–$235"
@@ -188,7 +199,8 @@ AYN = [
 
 [ayn-odin-2-portal.guide]
 setup_time = "15–25 minutes"
-intro = "Install Couchmix on the 7-inch OLED Odin 2 Portal over USB-C. You can keep Android as a second operating system. The 6-inch Odin 2 uses different hardware."
+difficulty = [{ level = "Advanced" }]
+intro = "Installing Couchmix on the 7-inch OLED Odin 2 Portal replaces the bootloader and erases your Android data, even if you keep Android for dual boot. The 6-inch Odin 2 uses different hardware."
 photo = { file = "ayn-odin-2-portal.webp", width = 900, height = 600, alt = "Black AYN Odin 2 Portal handheld viewed from the front, showing the 7-inch screen, thumbsticks with illuminated rings, D-pad and ABXY buttons." }
 board = "odin2portal"
 setup_cost = "$260–$345"

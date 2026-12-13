@@ -26,6 +26,7 @@ DevMirror makes them, for this run's devices alone. With /dev bound in
 tests see everyone's devices.
 """
 
+import collections
 import json
 import os
 import shutil
@@ -501,6 +502,9 @@ class FakeSDL:
     def axis(self, gc, a):
         return self.axes.get(int(gc[2:]), {}).get(a, 0)
 
+    def stick_axes(self, gc):
+        return {0, 1, 3, 4}
+
     def close(self, gc):
         pass
 
@@ -918,18 +922,21 @@ class ServiceTest(unittest.TestCase):
         """Set while a game was suspended, then the supervisor restarted and
         the game with it: what it kept is the game's numbering from before,
         and the order set since is newer. It gets ours."""
+        self.clones()
         self.start()
-        self.add_pad(10, "pad-a")
-        self.add_pad(11, "pad-b")
+        self.svc.pad_added(ci.Pad(10, None, "pad-a", "event-a", "Pad a", 8, True))
+        self.svc.pad_added(ci.Pad(11, None, "pad-b", "event-b", "Pad b", 8, True))
         self.sup.set_state("launching")
         self.sup.set_state("running")
         self.sup.set_state("paused")
         self.until(lambda: self.svc.state == "paused")
         self.ui.send(cmd="set_slots", slots={"0": "pad-b", "1": "pad-a"})
         self.until(lambda: self.svc.ordered)
+        self.assertEqual(len(self.svc.virtual), 2)
         kept = self.sup.slots
         self.sup.close()
         self.until(lambda: self.svc.sup is None)
+        self.assertEqual(self.svc.virtual, {})
         os.remove(self.sup_path)
         self.sup = FakeSupervisor(self.sup_path, "idle", kept)
         self.until(lambda: self.svc.synced and self.sup.sent("set_pads"))
@@ -1434,7 +1441,7 @@ class ServiceTest(unittest.TestCase):
         self.args.pads_dir = pads_dir
 
         class Clone:
-            def __init__(clone, slot, source, home_button=None, pads_dir=None):
+            def __init__(clone, slot, source, home_button=None, pads_dir=None, stick_axes=None):
                 clone.slot, clone.source, clone.pads_dir = slot, source, pads_dir
                 clone.node, clone.published = f"event{40 + slot}", None  # the kernel's
                 clone.dev = (13, 104 + slot)
@@ -1585,6 +1592,46 @@ class ServiceTest(unittest.TestCase):
         self.settle(0.2)
         self.assertEqual(len([r for r in self.logged() if r["kind"] == "motors" and r["on"]]), 1)
 
+    def test_supervisor_loss_stops_rumble_and_releases_all_game_pads(self):
+        made, pads_dir = self.clones()
+        self.start()
+        self.svc.pad_added(ci.Pad(10, None, "pad-a", "event-a", "Pad a", 8, True))
+        self.svc.pad_added(ci.Pad(11, None, "pad-b", "event-b", "Pad b", 8, True))
+        self.sup.set_state("running")
+        self.until(lambda: len(self.svc.virtual) == 2)
+        self.svc.pad_removed(11)  # the game still holds its slot
+        self.svc.virtual[0].play((100, 200, 0))
+        self.until(lambda: self.svc.pads[10].motors == (100, 200))
+        self.sup.close()
+        self.until(lambda: self.svc.sup is None)
+        self.assertEqual(self.svc.pads[10].motors, (0, 0))
+        self.assertEqual(self.svc.virtual, {})
+        self.assertEqual(self.svc.ff.pads, {})
+        self.assertEqual(os.listdir(pads_dir), [])
+        self.assertEqual(self.svc.slots.wire(), {"0": "pad-a"})
+
+        self.svc.pad_removed(10)
+        self.svc.pad_added(ci.Pad(12, None, "pad-c", "event-c", "Pad c", 8, True))
+        os.remove(self.sup_path)
+        self.sup = FakeSupervisor(self.sup_path, "idle")
+        self.until(lambda: self.svc.synced)
+        self.sup.set_state("launching")
+        self.until(lambda: self.sup.sent("pads_ready"))
+        self.assertEqual(self.sup.pads_seen, [[(0, os.path.join(pads_dir, "event0"), True)]])
+        self.assertIn(("made", 0, "event-c"), made)
+
+    def test_failed_pads_ready_discards_the_rest_of_the_supervisor_batch(self):
+        self.clones()
+        self.start()
+        self.svc.pad_added(ci.Pad(10, None, "pad-a", "event-a", "Pad a", 8, True))
+        self.until(lambda: self.sup.slots.get("0", {}).get("key") == "pad-a")
+        batch = [{"event": "state", "state": state} for state in ("launching", "running")]
+        sup = self.svc.sup
+        with patch.object(sup, "lines", return_value=batch), patch.object(sup, "send", return_value=False):
+            self.svc.sup_io(ci.selectors.EVENT_READ)
+        self.assertIsNone(self.svc.state)
+        self.assertEqual(self.svc.virtual, {})
+
     def test_pads_ready_after_a_restart_of_this_service_mid_launch(self):
         """Restarted while a launch waits for its pads: the status reply
         says launching, the clones are made again, and pads_ready goes."""
@@ -1645,6 +1692,37 @@ def can_uinput():
     except (ImportError, OSError):
         return False
     return os.access("/dev/uinput", os.W_OK)
+
+
+class CloneAxesTest(unittest.TestCase):
+    def test_unsigned_sticks_center_while_triggers_release(self):
+        v = ci.virtualpad
+        abs_info = collections.namedtuple("AbsInfo", "value min max")
+        for codes, maximum, mapped, centers in (
+            # Same unsigned range on all six axes, with different SDL mappings.
+            ([0, 1, 2, 3, 4, 5], 255, (0, 1, 3, 4), {0, 1, 3, 4}),
+            ([0, 1, 2, 3, 4, 5], 255, (0, 1, 2, 5), {0, 1, 2, 5}),
+            # Z/RZ and separate gas/brake triggers on a Bluetooth pad.
+            ([0, 1, 2, 5, 9, 10], 65535, (0, 1, 2, 3), {0, 1, 2, 5}),
+        ):
+            with self.subTest(codes=codes, mapped=mapped):
+                sdl = object.__new__(ci.SDL)
+                sdl.lib = types.SimpleNamespace(
+                    SDL_GameControllerGetBindForAxis=lambda gc, a: ci.SDL.Bind(2, mapped[a], 0))
+                axes = [(code, abs_info(maximum, 0, maximum)) for code in codes]
+                axes.append((16, abs_info(1, -1, 1)))  # d-pad
+                events = []
+                ui = types.SimpleNamespace(fd=None, write=lambda *e: events.append(e))
+                with patch.object(v, "InputDevice") as device, patch.object(v, "UInput", return_value=ui) as create:
+                    device.return_value.capabilities.return_value = {v.EV_ABS: axes}
+                    vp = v.VirtualPad(0, "event0", stick_axes=sdl.stick_axes("pad"))
+                expected = [(code, (maximum + 1) // 2 if code in centers else 0) for code, _ in axes]
+                initial = create.call_args.args[0][v.EV_ABS]
+                self.assertEqual([(code, ai.value) for code, ai in initial], expected)
+                vp.forward([(v.EV_ABS, code, ai.max) for code, ai in axes])
+                events.clear()
+                vp.zero()
+                self.assertEqual(events, [(v.EV_ABS, *pair) for pair in expected] + [(v.EV_SYN, 0, 0)])
 
 
 class SwitchRumbleTest(unittest.TestCase):
