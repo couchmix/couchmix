@@ -653,6 +653,17 @@ def check_packages(img, repo, family):
         libmali = [p for p in have if p.startswith("libmali")]
         check("no proprietary Rockchip libmali blob (upstream Mesa panfrost/panvk used)", not libmali,
               ", ".join(libmali))
+        check_root_files(img, repo, [
+            ("/usr/local/libexec/couchmix-rk3588-tune", "image/boards/rk3588/couchmix-rk3588-tune", 0o755),
+            ("/etc/systemd/system/couchmix-rk3588-tune.service", "image/boards/rk3588/couchmix-rk3588-tune.service", 0o644),
+            ("/etc/udev/rules.d/60-couchmix-rk3588-tuning.rules", "image/boards/rk3588/60-couchmix-rk3588-tuning.rules", 0o644),
+            ("/etc/sysctl.d/99-couchmix-rk3588-perf.conf", "image/boards/rk3588/99-couchmix-rk3588-perf.conf", 0o644),
+        ])
+        check("RK3588 tuning service enabled", bool(img.wanted("couchmix-rk3588-tune.service")))
+        nice_lim = img.read("/etc/security/limits.d/30-couchmix-nice.conf", "")
+        check("RK3588 nice limits configured without RT privileges",
+              "couchmix - nice -12" in nice_lim and "rtprio" not in nice_lim
+              and "DefaultLimitNICE=0" in img.read("/etc/systemd/user.conf.d/10-couchmix-default-nice.conf", ""))
     elif family == "cix-sky1":
         check("G720 CSF firmware installed for Panthor",
               img.run("test", "-s", "/usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin").returncode == 0)

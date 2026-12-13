@@ -1,0 +1,11 @@
+[Unit]
+Description=Couchmix RK3588 performance tuning (CPU, GPU, DMC, IRQs, cpuidle)
+After=sysinit.target local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/couchmix-rk3588-tune all
+
+[Install]
+WantedBy=multi-user.target

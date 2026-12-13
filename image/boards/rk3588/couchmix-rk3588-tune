@@ -1,0 +1,100 @@
+#!/bin/bash
+set -eu
+
+pin_irq() {
+    local pat=$1 mask=$2
+    awk -v p="$pat" '$0 ~ p { sub(/:$/, "", $1); if ($1 ~ /^[0-9]+$/) print $1 }' /proc/interrupts | while read -r irq; do
+        [ -w "/proc/irq/$irq/smp_affinity" ] && echo "$mask" > "/proc/irq/$irq/smp_affinity" 2>/dev/null || true
+    done
+}
+
+tune_panthor() {
+    # Keep Mali-G610 MC4 (panthor) runtime-active so its CSF MCU doesn't autosuspend
+    # every 50 ms (~43 ms resume stutter). Activating runtime PM FIRST lets
+    # governor=performance lock at 1000 MHz without clamping min_freq, leaving
+    # thermal cooling unconstrained if the SoC gets hot.
+    if [ -w /sys/devices/platform/fb000000.gpu-panthor/power/control ]; then
+        echo on > /sys/devices/platform/fb000000.gpu-panthor/power/control
+    fi
+    if [ -w /sys/class/devfreq/fb000000.gpu-panthor/governor ]; then
+        echo performance > /sys/class/devfreq/fb000000.gpu-panthor/governor
+    fi
+    # Route Panthor GPU and VOP2 display IRQs onto A76 CPU 4 and elevate Panthor's
+    # threaded IRQ handlers to FIFO RT priority 70.
+    pin_irq "panthor|fdd90000\.vop" 10
+    local f pid
+    for f in /proc/[0-9]*/comm; do
+        case "$(cat "$f" 2>/dev/null || true)" in
+            irq/*panthor*)
+                pid=${f#/proc/}; pid=${pid%/comm}
+                chrt -f -p 70 "$pid" 2>/dev/null || true
+                taskset -pc 4 "$pid" 2>/dev/null || true
+                ;;
+        esac
+    done
+}
+
+tune_dmc() {
+    # Lock DDR memory controller (DMC) to top OPP (2112 MHz LPDDR4X-4224) for full
+    # GPU/VOP2 bandwidth and zero DDR reclock stalls, leaving min_freq unlocked.
+    if [ -w /sys/class/devfreq/dmc/governor ]; then
+        echo performance > /sys/class/devfreq/dmc/governor
+    fi
+}
+
+tune_npu() {
+    # Drop unused NPU from 1000 MHz idle to 300 MHz powersave for thermal headroom.
+    if [ -w /sys/class/devfreq/fdab0000.npu/governor ]; then
+        echo powersave > /sys/class/devfreq/fdab0000.npu/governor
+    fi
+}
+
+tune_cpu_and_irqs() {
+    # Lock all CPU clusters to performance (1.8 GHz A55, 2.304 GHz A76) without
+    # clamping scaling_min_freq so thermal cooling (85 C trip) stays unconstrained.
+    local p s
+    for p in /sys/devices/system/cpu/cpufreq/policy*; do
+        [ -w "$p/scaling_governor" ] || continue
+        echo performance > "$p/scaling_governor"
+    done
+
+    # Disable 220 us deep cpu-sleep cpuidle state on mains-powered console (keep 1 us WFI).
+    for s in /sys/devices/system/cpu/cpu*/cpuidle/state1/disable; do
+        [ -w "$s" ] && echo 1 > "$s"
+    done
+
+    # Spread hardware IRQs off congested CPU 0:
+    #   CPU 0: PMIC/I2C/SPI/thermal
+    #   CPU 1: Wi-Fi / Ethernet
+    #   CPU 2: eMMC / SD / USB
+    #   CPU 3: Bluetooth UART / Audio I2S / HDMI / DP
+    #   CPU 4 (A76): Mali-G610 Panthor GPU & VOP2 display controller
+    pin_irq "dhdpcie|end0|r8169" 2
+    pin_irq "mmc0|mmc1|xhci|ehci|ohci" 4
+    pin_irq "ttyS9|i2s|fde80000\.hdmi|fde50000\.dp" 8
+}
+
+case "${1:-all}" in
+    devfreq)
+        case "${2:-}" in
+            fb000000.gpu-panthor) tune_panthor ;;
+            dmc) tune_dmc ;;
+            fdab0000.npu) tune_npu ;;
+        esac
+        ;;
+    irqs)
+        pin_irq "dhdpcie|end0|r8169" 2
+        pin_irq "mmc0|mmc1|xhci|ehci|ohci" 4
+        pin_irq "ttyS9|i2s|fde80000\.hdmi|fde50000\.dp" 8
+        ;;
+    all)
+        tune_cpu_and_irqs
+        tune_panthor
+        tune_dmc
+        tune_npu
+        ;;
+    *)
+        echo "usage: $0 [all|devfreq <name>|irqs]" >&2
+        exit 2
+        ;;
+esac

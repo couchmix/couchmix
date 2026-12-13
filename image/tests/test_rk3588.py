@@ -79,6 +79,58 @@ class SelectorUpdates(unittest.TestCase):
         script = (BOARDS / "rk3588/boot.cmd").read_text()
         self.assertIn('test "${filesize}" = "4" -o "${filesize}" = "0x4"', script)
 
+    def test_rk3588_shared_tuning_invariants(self):
+        rk = BOARDS / "rk3588"
+        for name in (
+            "bsp.sh",
+            "couchmix-rk3588-tune",
+            "couchmix-rk3588-tune.service",
+            "60-couchmix-rk3588-tuning.rules",
+            "99-couchmix-rk3588-perf.conf",
+        ):
+            self.assertTrue((rk / name).is_file(), f"missing {name}")
+        for script in (rk / "bsp.sh", rk / "couchmix-rk3588-tune", BOARDS / "opi5b/bsp.sh", BOARDS / "rock5c/bsp.sh"):
+            subprocess.run(["bash", "-n", str(script)], check=True)
+
+        # Shared RK3588 tuning applies to both opi5b and rock5c without forking couchmix-session.sh.
+        rk_bsp = (rk / "bsp.sh").read_text()
+        self.assertIn("install_rk3588_tuning", rk_bsp)
+        for board in ("opi5b", "rock5c"):
+            bsp_text = (BOARDS / board / "bsp.sh").read_text()
+            self.assertIn("install_rk3588_kernel", bsp_text)
+            self.assertNotIn("couchmix-session.sh", bsp_text)
+        self.assertNotIn("couchmix-session.sh", rk_bsp)
+
+        # Udev triggers devfreq/GPU tuning directly on module bind (no boot-order race with panthor).
+        rules = (rk / "60-couchmix-rk3588-tuning.rules").read_text()
+        self.assertIn('SUBSYSTEM=="devfreq", KERNEL=="fb000000.gpu-panthor|dmc|fdab0000.npu"', rules)
+        self.assertIn("/usr/local/libexec/couchmix-rk3588-tune devfreq %k", rules)
+        self.assertIn('ATTR{queue/scheduler}="kyber"', rules)
+        tune = (rk / "couchmix-rk3588-tune").read_text()
+        self.assertIn("/sys/devices/platform/fb000000.gpu-panthor/power/control", tune)
+        self.assertIn("/sys/class/devfreq/fb000000.gpu-panthor/governor", tune)
+        self.assertIn("/sys/class/devfreq/dmc/governor", tune)
+        # Keep min_freq / scaling_min_freq unclamped so thermal cooling stays unconstrained.
+        self.assertNotIn("> \"$p/scaling_min_freq\"", tune)
+        self.assertNotIn("> \"$gpu/min_freq\"", tune)
+        self.assertNotIn("> \"$dmc/min_freq\"", tune)
+
+        # Nice limits stay isolated: no RTPRIO elevation, default user units to nice 0,
+        # and clamp couchmix-supervisor explicitly so jailed games cannot set negative nice.
+        self.assertNotIn("usermod -aG pipewire", rk_bsp)
+        self.assertNotIn("LimitRTPRIO", rk_bsp)
+        self.assertNotIn("rtprio", rk_bsp)
+        self.assertIn("couchmix - nice -12", rk_bsp)
+        self.assertIn("DefaultLimitNICE=0", rk_bsp)
+        repo = BOARDS.parents[1]
+        sup_unit = (repo / "console/pi/systemd/couchmix-supervisor.service").read_text()
+        self.assertIn("LimitNICE=0", sup_unit)
+
+        # No dead sysctls or RT runtime override.
+        sysctl = (rk / "99-couchmix-rk3588-perf.conf").read_text()
+        self.assertNotIn("sched_rt_runtime_us", sysctl)
+        self.assertNotIn("vm.swappiness", sysctl)
+
 
 class DiskPacking(unittest.TestCase):
     def setUp(self):

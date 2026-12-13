@@ -1,0 +1,7 @@
+# Trigger RK3588 devfreq/GPU tuning as soon as panthor, dmc or npu bind,
+# avoiding boot-order races with loadable kernel modules.
+ACTION=="add|change", SUBSYSTEM=="devfreq", KERNEL=="fb000000.gpu-panthor|dmc|fdab0000.npu", RUN+="/usr/local/libexec/couchmix-rk3588-tune devfreq %k"
+ACTION=="add", SUBSYSTEM=="bluetooth", KERNEL=="hci[0-9]*", RUN+="/usr/local/libexec/couchmix-rk3588-tune irqs"
+
+# Low-latency flash queue tuning for HS400 eMMC / SD.
+ACTION=="add|change", SUBSYSTEM=="block", KERNEL=="mmcblk[0-9]", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="kyber", ATTR{queue/read_ahead_kb}="256", ATTR{queue/rq_affinity}="2", ATTR{queue/add_random}="0"
