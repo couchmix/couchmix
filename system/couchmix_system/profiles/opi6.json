@@ -15,7 +15,11 @@
       "ROOT"
     ],
     "card_mount": "/boot/couchmix-card",
-    "karg_backend": "grub"
+    "karg_backend": "grub",
+    "grow_data": true,
+    "shared_disk": false,
+    "esp_sector_size": 512,
+    "kargs": "acpi=force clk_ignore_unused rt_group_sched=0 console=tty1"
   },
   "install": {
     "method": "disk"

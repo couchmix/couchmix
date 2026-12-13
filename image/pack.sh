@@ -4,10 +4,19 @@
 set -euo pipefail
 root=${1:?rootfs} record=${2:?records}
 repo=$(cd "$(dirname "$0")/.." && pwd)
+if [[ -z ${PACKER:-} ]]; then
+    source "$repo/image/boards/${BOARD:?}/board.conf"
+fi
 slots=/out/$OUT_NAME.slots
 work=/work/pack
 mkdir -p "$slots" "$work"
 slot_tool=$repo/image/boards/$BOARD/slot.py
+profile=$root/etc/couchmix/device.json
+read -r has_boot_slot grow_data install_method < <(python3 -c '
+import json, sys
+p = json.load(open(sys.argv[1]))
+print(int("BOOT" in p["boot"]["slots"]), int(p["boot"].get("grow_data", True)), p["install"]["method"])
+' "$profile")
 base_release=$work/base-release
 cp "$root/etc/couchmix-release" "$base_release"
 cp "$root/etc/fstab" "$work/binds"
@@ -20,12 +29,13 @@ ext4() {
     mkfs.ext4 -q -F -m 1 -L "$label" -d "$root" "$image"
     e2fsck -fn "$image"
 }
-if [[ $BOARD == pi5 ]]; then
+if [[ $has_boot_slot == 1 ]]; then
     # Firmware is its own A/B partition. Leave an empty mountpoint in each root.
     firmware=$work/pi-firmware
     mv "$root/boot/firmware" "$firmware"
     install -d -m 755 "$root/boot/firmware"
-elif [[ $BOARD == odin2portal ]]; then
+fi
+if [[ $install_method == fastboot ]]; then
     # Only Fastboot repair writes both pristine roots from the same build.
     # The first boot can then reset the selector without replacing the ESP.
     cat /proc/sys/kernel/random/uuid >"$root/etc/couchmix/fastboot-pending"
@@ -35,21 +45,21 @@ for slot in A B; do
     printf 'LAYOUT=ab\nSLOT=%s\n' "$slot" >>"$root/etc/couchmix-release"
     {
         echo "PARTLABEL=ROOT_$slot / ext4 defaults,noatime 0 1"
-        if [[ $BOARD == pi5 ]]; then
+        if [[ $has_boot_slot == 1 ]]; then
             echo "PARTLABEL=BOOT_$slot /boot/firmware vfat noauto,defaults,noatime,fmask=0133,dmask=0022 0 2"
         fi
         echo 'PARTLABEL=COUCHMIX /boot/couchmix-card vfat noauto,defaults,noatime,umask=0077 0 2'
-        if [[ $BOARD == x86_64 ]]; then
+        if [[ $grow_data == 0 ]]; then
             echo 'PARTLABEL=DATA /data ext4 noauto,defaults,noatime 0 2'
         else
             echo 'PARTLABEL=DATA /data ext4 noauto,defaults,noatime,x-systemd.requires=couchmix-grow-data.service 0 0'
         fi
         cat "$work/binds"
     } > "$root/etc/fstab"
-    if [[ $BOARD == pi5 ]]; then
+    if [[ $has_boot_slot == 1 ]]; then
         boot_image=$slots/boot.img
         [[ $slot == A ]] || boot_image=$slots/boot-b.img
-        python3 "$repo/image/boards/pi5/pack.py" boot "$firmware" "$slot" "$boot_image"
+        python3 "$repo/image/boards/$BOARD/pack.py" boot "$firmware" "$slot" "$boot_image"
     else
         python3 "$slot_tool" configure-boot "$root/boot" "$slot"
     fi
@@ -57,28 +67,28 @@ for slot in A B; do
     [[ $slot = A ]] || image=$slots/rootfs-b.img
     ext4 "$image" "ROOT_$slot" 4G
 done
-case "$BOARD" in
+case "${PACKER:?}" in
     x86_64)
         img=$work/live.img
         table=live-gpt.json
-        source "$repo/image/boards/x86_64/pack.sh"
+        source "$repo/image/boards/$BOARD/pack.sh"
         ;;
     pi5)
         img=$work/card.img
         table=gpt.json
-        python3 "$repo/image/boards/pi5/pack.py" factory "$slots" "$img"
+        python3 "$repo/image/boards/$BOARD/pack.py" factory "$slots" "$img"
         ;;
-    rock5c|opi5b)
+    rk3588)
         img=$work/card.img
         table=gpt.json
-        python3 "$repo/image/boards/rk3588/pack.py" "$BOARD" "$root" "$slots/rootfs.img" "$img"
+        python3 "$repo/image/families/rk3588/pack.py" "$BOARD" "$root" "$slots/rootfs.img" "$img"
         ;;
-    odin2portal|opi6)
+    arm64-uefi)
         img=$work/card.img
         table=gpt.json
-        python3 "$repo/image/boards/arm64-uefi/pack.py" factory "$BOARD" "$root" "$slots/rootfs.img" "$img"
+        python3 "$repo/image/families/arm64-uefi/pack.py" factory "$BOARD" "$root" "$slots/rootfs.img" "$img"
         ;;
-    *) echo "No disk layout for board: $BOARD" >&2; exit 1 ;;
+    *) echo "No disk layout for packer: $PACKER (board $BOARD)" >&2; exit 1 ;;
 esac
 sgdisk -v "$img"
 sfdisk --json "$img" >"$record/$table"

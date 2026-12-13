@@ -48,7 +48,7 @@ manager's memory.events and the supervisor's terminated reasons); and any
 line couchmix-reboot@ adds to results/reboot.log.
 
 run and clean wait while someone else holds the Pi's claim
-(pi/claim.py): --who is yours, --no-wait gives up (exit 75).
+(setup/claim.py): --who is yours, --no-wait gives up (exit 75).
 
 A run writes <results>/soak-<time>/: run.json, samples.jsonl,
 actions.jsonl, failures.jsonl, soak.log, and soak.md at the end (see

@@ -1,1 +1,1 @@
-../arm64-uefi/slot.py
+../../families/arm64-uefi/slot.py

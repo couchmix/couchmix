@@ -155,7 +155,7 @@ patching labwc itself.
   counts only if it's one of the picker's zones (tzdata's `zone.tab`).
   It's set with `timedatectl set-timezone`, which polkit lets the
   console's user do and nothing else of timedated's
-  (`console/pi/steps/time.sh`), and the marker goes: never looked up
+  (`console/setup/steps/time.sh`), and the marker goes: never looked up
   again. A look that fails is tried again 1, 5 and 30 minutes later,
   then hourly, while online, 8 requests at most; then Settings is the
   way. The failures are kept in the marker, so a restart neither hurries
@@ -472,10 +472,10 @@ docker rm -f couchmix-wifi-country-test
 
 ## Running it
 
-On the Pi, `console/pi/deploy.sh` copies this directory to `~/couchmix-system`
+On the Pi, `console/setup/deploy.sh` copies this directory to `~/couchmix-system`
 and the factory image installs the unit; `system/deploy.sh --who "<who>"
 couchmix@couchmix.local` updates just this, waiting while someone else holds
-the Pi's claim (`console/pi/claim.sh`). To ask it things over SSH:
+the Pi's claim (`console/setup/claim.sh`). To ask it things over SSH:
 
 ```sh
 python3 -m couchmix_system --send '{"cmd": "status"}'             # from ~/couchmix-system

@@ -19,7 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       bubblewrap passt libnftables1 iproute2 procps psmisc \
     && rm -rf /var/lib/apt/lists/*
 
-COPY pi/steps/packages.sh /tmp/couchmix-packages.sh
+COPY setup/steps/packages.sh /tmp/couchmix-packages.sh
 RUN bash -c '. /tmp/couchmix-packages.sh && apt-get update \
       && apt-get install -y --no-install-recommends "${PKGS_RUNTIME[@]}"' \
     && rm -rf /var/lib/apt/lists/* /tmp/couchmix-packages.sh

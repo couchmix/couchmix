@@ -38,7 +38,7 @@ class StaticWayland(unittest.TestCase):
         self.root = Path(tmp.name)
         config = self.root / "labwc"
         config.mkdir()
-        shutil.copy(Path(CONSOLE, "pi/labwc/rc.xml"), config)
+        shutil.copy(Path(CONSOLE, "setup/labwc/rc.xml"), config)
         self.display = self.root / "wayland-0"
         self.env = dict(os.environ, WAYLAND_DISPLAY=str(self.display))
         env = dict(self.env, XDG_RUNTIME_DIR=tmp.name, HOME=tmp.name, XDG_CONFIG_HOME=tmp.name,

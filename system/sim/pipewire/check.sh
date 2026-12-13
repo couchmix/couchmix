@@ -44,7 +44,7 @@ check_pulse_hardening() {
       exit 1
     fi
   else
-    conf="/repo/console/pi/pipewire/50-couchmix-no-record.conf"
+    conf="/repo/console/setup/pipewire/50-couchmix-no-record.conf"
     if [ ! -r "$conf" ]; then
       echo "skip pulse-hardening: $conf not readable"
       return 0
@@ -153,8 +153,8 @@ check_pulse_hardening() {
   trap - EXIT
 }
 
-if [ -r /repo/console/pi/pipewire/50-couchmix-game-bus.conf ]; then
-  install -D -m 644 /repo/console/pi/pipewire/50-couchmix-game-bus.conf \
+if [ -r /repo/console/setup/pipewire/50-couchmix-game-bus.conf ]; then
+  install -D -m 644 /repo/console/setup/pipewire/50-couchmix-game-bus.conf \
     "$XDG_CONFIG_HOME/pipewire/pipewire.conf.d/50-couchmix-game-bus.conf"
   if [ -z "${COUCHMIX_TEST_FADER:-}" ]; then
     COUCHMIX_TEST_FADER=/tmp/couchmix-audio-fader

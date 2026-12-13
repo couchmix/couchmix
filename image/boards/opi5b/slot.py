@@ -1,1 +1,1 @@
-../rk3588/slot.py
+../../families/rk3588/slot.py

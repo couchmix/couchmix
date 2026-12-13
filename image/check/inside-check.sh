@@ -62,9 +62,10 @@ elif [ -n "$cpart" ]; then
     fi
 
   fi
-  if grep -qx BOARD_FAMILY=armbian-rk3588 /mnt/root/etc/couchmix-release; then
+  if grep -qx BOARD_FAMILY=rk3588 /mnt/root/etc/couchmix-release; then
     board=$(sed -n 's/^BOARD=//p' /mnt/root/etc/couchmix-release)
-    case $board in rock5c) vendor=rock-5c ;; opi5b) vendor=orangepi5b ;; *) exit 1 ;; esac
+    vendor=$(sed -n 's/^UBOOT_TARGET=//p' "/repo/image/boards/$board/board.conf")
+    test -n "$vendor"
     blobs=/mnt/root/usr/lib/linux-u-boot-vendor-$vendor
     read -r first _ < <(part 1)
     [[ $first -ge 32768 && $cpart = 1 && $root_part = 2 && $(named_part ROOT_B) = 3 && $(named_part DATA) = 4 ]]
@@ -75,7 +76,7 @@ elif [ -n "$cpart" ]; then
     done
     a=$(sfdisk --part-uuid "$IMG" 2)
     b=$(sfdisk --part-uuid "$IMG" 3)
-    sed "s/@ROOT_A@/${a,,}/g;s/@ROOT_B@/${b,,}/g" /repo/image/boards/rk3588/boot.cmd > /work/expected.cmd
+    sed "s/@ROOT_A@/${a,,}/g;s/@ROOT_B@/${b,,}/g" /repo/image/families/rk3588/boot.cmd > /work/expected.cmd
     dumpimage -T script -p 0 -o /work/card.cmd /mnt/card/boot.scr
     # dumpimage retains the 8-byte script length table.
     cmp -i 8:0 /work/card.cmd /work/expected.cmd
@@ -83,7 +84,7 @@ elif [ -n "$cpart" ]; then
     grep -aFq 'setenv rootdev "PARTUUID=${cmx_target}"' /work/slot.cmd
     echo "Verified both raw Rockchip bootloader stages against the installed $board package"
   fi
-  if grep -Eqx 'BOARD_FAMILY=(armbian-sm8550|cix-sky1)' /mnt/root/etc/couchmix-release; then
+  if grep -Eqx 'BOARD_FAMILY=(sm8550|sky1)' /mnt/root/etc/couchmix-release; then
     [[ $cpart = 1 && $root_part = 2 && $(named_part ROOT_B) = 3 && $(named_part DATA) = 4 && $(part_count) = 4 ]]
     esp_type=$(sfdisk --part-type "$IMG" 1)
     [[ ${esp_type,,} = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]

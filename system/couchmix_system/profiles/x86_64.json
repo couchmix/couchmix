@@ -15,7 +15,9 @@
       "ROOT"
     ],
     "card_mount": "/boot/couchmix-card",
-    "karg_backend": "grub"
+    "karg_backend": "grub",
+    "grow_data": false,
+    "shared_disk": false
   },
   "install": {
     "method": "usb-live"

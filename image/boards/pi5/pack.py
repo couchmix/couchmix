@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "families"))
 from arm_disk import MIB, ROOT_SIZE, SECTOR, create_gpt, make_fat, write_data, write_region
 
 BOOT_SIZE = 256 * MIB

@@ -23,7 +23,7 @@ FLASH_TOOLS_WORKFLOW = ROOT / ".github/workflows/flash-tools.yml"
 SDK_WORKFLOW = ROOT / ".github/workflows/sdk-image.yml"
 STARTER_WORKFLOW = ROOT / "dev/kit/starter/.github/workflows/release.yml"
 DOCKERFILE = ROOT / "dev/sdk/Dockerfile"
-PACKAGES = ROOT / "console/pi/steps/packages.sh"
+PACKAGES = ROOT / "console/setup/steps/packages.sh"
 
 
 def github_filter(pattern):
@@ -122,7 +122,7 @@ class WorkflowShapes(unittest.TestCase):
         workflow = load_yaml(SDK_WORKFLOW)
         for event in ("push", "pull_request"):
             paths = workflow["on"][event]["paths"]
-            for path in ("console/pi/steps/packages.sh", "dev/sdk/**", "dev/couchmix-dev", "dev/kit/**",
+            for path in ("console/setup/steps/packages.sh", "dev/sdk/**", "dev/couchmix-dev", "dev/kit/**",
                          "console/library/__init__.py", "console/library/catalog.py",
                          "console/library/registry.py", "console/library/release_assets.py",
                          "console/runner/manifest.py", "console/runner/architecture.py",

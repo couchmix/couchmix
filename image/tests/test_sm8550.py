@@ -44,7 +44,7 @@ class Sm8550Selector(unittest.TestCase):
         slot.init_card(self.card, a, b, self.root, root_a_part=19, root_b_part=20)
         self.assertEqual((self.card / "EFI/BOOT/BOOTAA64.EFI").read_bytes(), b"MZ arm64-grub fixture")
         self.assertEqual((self.card / "EFI/BOOT/grub.cfg").read_bytes(),
-                         (REPO / "image/boards/sm8550/grub.cfg.in").read_bytes())
+                         (REPO / "image/families/arm64-uefi/grub.cfg.in").read_bytes())
         slots = slot.read_env(self.card / slot.STATE_DIR / "slots.cfg")
         self.assertEqual(slots, {"root_a_uuid": a, "root_b_uuid": b, "root_a_part": "19", "root_b_part": "20"})
         self.assertEqual(slot.read_env(self.card / slot.STATE_DIR / "grubenv"),
@@ -57,8 +57,10 @@ class Sm8550Selector(unittest.TestCase):
         (boot / "vmlinuz-6.18.67-current-sm8550").write_bytes(b"kernel")
         (boot / "initrd.img-6.18.67-current-sm8550").write_bytes(b"initrd")
         (boot / "dtb-6.18.67-current-sm8550/qcom/qcs8550-ayn-odin2portal.dtb").write_bytes(b"dtb")
-        (self.root / "etc").mkdir(parents=True, exist_ok=True)
+        (self.root / "etc/couchmix").mkdir(parents=True, exist_ok=True)
         (self.root / "etc/couchmix-release").write_text("BOARD=odin2portal\n")
+        (self.root / "etc/couchmix/device.json").write_bytes(
+            (REPO / "image/boards/odin2portal/device.json").read_bytes())
         slot.configure_boot(boot, "A")
         cfg = (boot / "couchmix-slot.cfg").read_text()
         self.assertIn("root=PARTUUID=$couchmix_root_uuid", cfg)
@@ -69,23 +71,30 @@ class Sm8550Selector(unittest.TestCase):
         self.assertIn("/boot/dtb-6.18.67-current-sm8550/qcom/qcs8550-ayn-odin2portal-$couchmix_panel.dtb", cfg)
         self.assertIn('devicetree "$cmx_dtb"', cfg)
         # GRUB2 script does not support POSIX && / || inside `if` headers.
-        grub_cfg = (REPO / "image/boards/sm8550/grub.cfg.in").read_text()
+        grub_cfg = (REPO / "image/families/arm64-uefi/grub.cfg.in").read_text()
         self.assertNotIn("&&", grub_cfg)
         self.assertNotIn("||", grub_cfg)
         self.assertNotIn("&&", cfg)
         self.assertNotIn("||", cfg)
         import shutil, subprocess
         if shutil.which("grub-script-check"):
-            subprocess.run(["grub-script-check", str(REPO / "image/boards/sm8550/grub.cfg.in")], check=True)
+            subprocess.run(["grub-script-check", str(REPO / "image/families/arm64-uefi/grub.cfg.in")], check=True)
             subprocess.run(["grub-script-check", str(boot / "couchmix-slot.cfg")], check=True)
 
-        slot.set_panel(self.card, "icna3512")
-        self.assertEqual(slot.read_env(self.card / slot.STATE_DIR / "slots.cfg")["panel"], "icna3512")
-        self.assertEqual(slot.read_env(self.card / slot.STATE_DIR / "slots.cfg")["root_a_uuid"], a)
-        slot.set_panel(self.card, "default")
-        self.assertNotIn("panel", slot.read_env(self.card / slot.STATE_DIR / "slots.cfg"))
-        with self.assertRaises(ValueError):
-            slot.set_panel(self.card, "unknown-panel")
+        # A console whose installed profile predates boot.panels still accepts them.
+        older = json.loads((self.root / "etc/couchmix/device.json").read_text())
+        del older["boot"]["panels"]
+        platform = str(REPO / "system/couchmix_system")
+        with patch.object(slot, "PLATFORM", platform), patch.object(sys, "path", [platform, *sys.path]):
+            import device
+            with patch.object(device, "trusted_text", return_value=json.dumps(older)):
+                slot.set_panel(self.card, "icna3512")
+                self.assertEqual(slot.read_env(self.card / slot.STATE_DIR / "slots.cfg")["panel"], "icna3512")
+                self.assertEqual(slot.read_env(self.card / slot.STATE_DIR / "slots.cfg")["root_a_uuid"], a)
+                slot.set_panel(self.card, "default")
+                self.assertNotIn("panel", slot.read_env(self.card / slot.STATE_DIR / "slots.cfg"))
+                with self.assertRaises(ValueError):
+                    slot.set_panel(self.card, "unknown-panel")
 
     def test_boot_status_supports_trailing_ufs_partition_numbers(self):
         a = "11111111-2222-3333-4444-555555555555"
@@ -497,14 +506,26 @@ class OdinPerformanceTuningTests(unittest.TestCase):
         self.assertIn("polling_interval", err.getvalue())
 
     def test_bsp_rt_isolation_and_game_bus_preservation(self):
-        bsp = (REPO / "image/boards/odin2portal/bsp.sh").read_text()
-        non_comments = "\n".join(ln for ln in bsp.splitlines() if not ln.lstrip().startswith("#"))
-        self.assertIn("DefaultLimitRTPRIO=0", non_comments)
-        self.assertIn("DefaultLimitNICE=0", non_comments)
-        self.assertNotIn("LimitMEMLOCK=infinity", non_comments)
-        self.assertNotIn("50-couchmix-game-bus.conf", non_comments)
-        self.assertNotIn("65-couchmix-odin2portal-ufs.rules", non_comments)
-        self.assertNotIn("60-couchmix-odin2portal.conf", non_comments)
+        board_dir = REPO / "image/boards/odin2portal"
+        rootfs = board_dir / "rootfs"
+        bsp = (board_dir / "bsp.sh").read_text()
+        subprocess.run(["bash", "-n", str(board_dir / "bsp.sh")], check=True)
+        self.assertIn('install_rootfs_tree "$board_dir/rootfs"', bsp)
+        rt_default = (rootfs / "etc/systemd/user.conf.d/50-couchmix-odin2portal-rt-default.conf").read_text()
+        self.assertIn("DefaultLimitRTPRIO=0", rt_default)
+        self.assertIn("DefaultLimitNICE=0", rt_default)
+        all_files = {p.relative_to(rootfs).as_posix(): p for p in rootfs.rglob("*") if p.is_file()}
+        self.assertNotIn("etc/pipewire/pipewire.conf.d/50-couchmix-game-bus.conf", all_files)
+        self.assertNotIn("etc/udev/rules.d/65-couchmix-odin2portal-ufs.rules", all_files)
+        self.assertNotIn("etc/pipewire/pipewire.conf.d/60-couchmix-odin2portal.conf", all_files)
+        all_non_comments = "\n".join(
+            ln for text in (bsp, *(p.read_text() for p in all_files.values()))
+            for ln in text.splitlines() if not ln.lstrip().startswith("#")
+        )
+        self.assertNotIn("LimitMEMLOCK=infinity", all_non_comments)
+        hook = rootfs / "etc/initramfs-tools/hooks/couchmix-sm8550-firmware"
+        self.assertTrue(hook.stat().st_mode & 0o111, "initramfs firmware hook must be executable")
+        subprocess.run(["bash", "-n", str(hook)], check=True)
 
 
 if __name__ == "__main__":

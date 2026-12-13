@@ -15,7 +15,9 @@
       "ROOT"
     ],
     "card_mount": "/boot/couchmix-card",
-    "karg_backend": "armbian-env"
+    "karg_backend": "armbian-env",
+    "grow_data": true,
+    "shared_disk": false
   },
   "install": {
     "method": "rk-maskrom"

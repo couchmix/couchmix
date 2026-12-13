@@ -1,0 +1,2 @@
+# Allow couchmix-system (in group input) to control the thumbstick RGB rings.
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="rgb:[lr][1-4]", RUN+="/bin/chgrp -- input '/sys%p/brightness' '/sys%p/multi_intensity'", RUN+="/bin/chmod -- 0664 '/sys%p/brightness' '/sys%p/multi_intensity'"

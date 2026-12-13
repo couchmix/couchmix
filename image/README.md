@@ -55,7 +55,7 @@ The two Rockchip boards share the MaskROM USB ID `2207:350b`. Select the board e
 
 Pi 5 selects the root partition by label. Disconnect other disks with a `ROOT_A` or `ROOT_B` partition before booting. RK3588, ARM64 UEFI boards and installed PCs select the root by partition UUID, so disconnect any byte-for-byte clones.
 
-First boot generates host keys and enables key-only SSH. Pair a computer on the TV or use `couchmix prepare-card` to provision it through the shared FAT volume. System access is required to develop the OS. After pairing, use `console/pi/deploy.sh`, `launcher/deploy.sh` or `system/deploy.sh` with the destination user and host. A deploy copies code into `/data/dev-override` and overlays it at `/opt/couchmix`. To return to the shipped application, run `sudo /usr/local/libexec/couchmix-dev-override disable` on the console.
+First boot generates host keys and enables key-only SSH. Pair a computer on the TV or use `couchmix prepare-card` to provision it through the shared FAT volume. System access is required to develop the OS. After pairing, use `console/setup/deploy.sh`, `launcher/deploy.sh` or `system/deploy.sh` with the destination user and host. A deploy copies code into `/data/dev-override` and overlays it at `/opt/couchmix`. To return to the shipped application, run `sudo /usr/local/libexec/couchmix-dev-override disable` on the console.
 
 ## Hardware checks
 

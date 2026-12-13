@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[2]
-SCRIPTS = {"console": "console/pi/deploy.sh", "launcher": "launcher/deploy.sh", "system": "system/deploy.sh"}
+SCRIPTS = {"console": "console/setup/deploy.sh", "launcher": "launcher/deploy.sh", "system": "system/deploy.sh"}
 
 
 class ImageInputsTest(unittest.TestCase):
@@ -17,10 +17,10 @@ class ImageInputsTest(unittest.TestCase):
         helper = runpy.run_path(str(REPO / "image/ab/deploy-inputs.py"))
         with tempfile.TemporaryDirectory() as tmp:
             app = Path(tmp)
-            labwc = "console/pi/labwc/rc.xml"
+            labwc = "console/setup/labwc/rc.xml"
             rule = "system/devmode/50-couchmix-devmode.rules.in"
-            udev = "console/pi/udev/new.rules"
-            runner = "console/pi/steps/runner.sh"
+            udev = "console/setup/udev/new.rules"
+            runner = "console/setup/steps/runner.sh"
             service = "system/systemd/couchmix-system.service"
             for name in (labwc, rule, runner, service):
                 (app / name).parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +46,7 @@ class DeployTest(unittest.TestCase):
         self.checkout = self.root / "checkout"
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for script in (*SCRIPTS.values(), "console/pi/deploy-component.sh"):
+        for script in (*SCRIPTS.values(), "console/setup/deploy-component.sh"):
             target = self.checkout / script
             target.parent.mkdir(exist_ok=True, parents=True)
             shutil.copy(REPO / script, target)
@@ -57,7 +57,7 @@ class DeployTest(unittest.TestCase):
         self.helper = self.root / "dev-override"
         for name in SCRIPTS:
             (self.app / name).mkdir(parents=True)
-        self.tool(self.checkout / "console/pi/claim.sh", 'echo "claim $*" >> "$LOG"')
+        self.tool(self.checkout / "console/setup/claim.sh", 'echo "claim $*" >> "$LOG"')
         self.tool(self.helper, 'echo "helper $*" >> "$LOG"; test "$1" != enable || test "$ACCESS" = yes')
         self.tool(self.bin / "sudo", 'test "$1" = -n || exit 1; shift; echo "sudo $*" >> "$LOG"; exec "$@"')
         self.tool(self.bin / "id", 'test "$1" = -un || exit 1; echo "${SSH_USER:-couchmix}"')

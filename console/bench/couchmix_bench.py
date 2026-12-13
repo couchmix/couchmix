@@ -7,8 +7,8 @@ import sys
 import threading
 import time
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "pi"))
-import claim  # noqa: E402  (pi/claim.py: who's using the Pi)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "setup"))
+import claim  # noqa: E402  (setup/claim.py: who's using the Pi)
 
 # ─── supervisor client ────────────────────────────────────────────────────
 

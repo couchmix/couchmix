@@ -44,8 +44,9 @@ yet. The screen (devmode) says whether it's on, and:
   rows for SSH, the keys, how the last pairing went and System access
   (On, from the card, or Off, with couchmix prepare-card --system).
   Done closes the screen. Turn off asks first, with Cancel focused.
-- on a console set up by console/pi/setup.sh (the dev Pi, or one whose
-  user can sudo anyway): "On, set up by setup.sh", and no Turn off.
+- on a legacy console set up by the old setup.sh script (marked by
+  /etc/couchmix/devmode-setup-sh, or one whose user can sudo anyway):
+  "On, set up by setup.sh", and no Turn off.
 
 About also says how a computer finds the console (couchmix-system's
 identity): its name on the network, its address, and its console ID.

@@ -15,7 +15,16 @@
       "ROOT"
     ],
     "card_mount": "/boot/couchmix-card",
-    "karg_backend": "grub"
+    "karg_backend": "grub",
+    "grow_data": true,
+    "shared_disk": true,
+    "esp_sector_size": 4096,
+    "dtb": "qcom/qcs8550-ayn-odin2portal.dtb",
+    "panels": [
+      "vtdr6130",
+      "icna3512"
+    ],
+    "kargs": "clk_ignore_unused pd_ignore_unused arm64.nopauth efi=noruntime console=tty1 cgroup_enable=memory"
   },
   "install": {
     "method": "fastboot"

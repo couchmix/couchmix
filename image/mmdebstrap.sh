@@ -5,7 +5,7 @@ set -euo pipefail
 repo=/work/repo
 root=/work/rootfs
 source "$repo/image/boards/${BOARD:?}/board.conf"
-export ARCH BOARD BOARD_FAMILY
+export ARCH BOARD BOARD_FAMILY PACKER
 umask 022
 out_owner=$(stat -c '%u:%g' /out)
 cache_owner=$(stat -c '%u:%g' /cache)
@@ -40,7 +40,7 @@ tar --use-compress-program=unzstd --xattrs --xattrs-include='*' --acls --numeric
 # Build only in the builder, using the same Debian architecture and ABI.
 CONSOLE=$repo/console CM=/work/native
 say() { echo "$*"; }
-source "$repo/console/pi/steps/runner.sh"
+source "$repo/console/setup/steps/runner.sh"
 step_runner
 gcc -O2 -Wall -Wextra -o /work/couchmix-lsto "$CONSOLE/bt/couchmix_lsto.c"
 app=$root/opt/couchmix

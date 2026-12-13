@@ -24,7 +24,7 @@ LABEL org.opencontainers.image.title="Couchmix SDK" \
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8
 
-# The -dev packages of the couchmix-1 runtime: what console/pi/steps/
+# The -dev packages of the couchmix-1 runtime: what console/setup/steps/
 # packages.sh installs on the console as PKGS_RUNTIME, at the same versions.
 # Then one set of names on both variants (on arm64 they're the native
 # tools), a CMake toolchain file, and git's safe.directory: container jobs

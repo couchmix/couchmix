@@ -46,7 +46,8 @@ install -m 755 "$here/deploy-inputs.py" /usr/local/libexec/couchmix-deploy-input
 install -d /usr/local/share/couchmix
 /usr/local/libexec/couchmix-deploy-inputs record console > /usr/local/share/couchmix/image-inputs.json
 install -m 644 "$here"/couchmix-{data.service,profile.path,profile.service,wifi-restore.service} /etc/systemd/system/
-if [[ $BOARD != x86_64 ]]; then
+if python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["boot"].get("grow_data", True) else 1)' \
+        "$CM_REPO/image/boards/$BOARD/device.json"; then
     install -m 644 "$here/couchmix-grow-data.service" /etc/systemd/system/
 fi
 systemctl enable couchmix-profile.path couchmix-wifi-restore.service

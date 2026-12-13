@@ -87,14 +87,14 @@ refresh)
         CONSOLE=$app/console
         CM=$tree
         say() { echo "$*"; }
-        source "$CONSOLE/pi/steps/runner.sh"
+        source "$CONSOLE/setup/steps/runner.sh"
         step_runner install_missing make gcc libc6-dev libpipewire-0.3-dev
         ;;
     system|launcher) ;;
     *) exit 2 ;;
     esac
     /usr/local/libexec/couchmix-deploy-inputs check "$2"
-    for unit in "$app"/console/pi/systemd/couchmix* "$app"/launcher/systemd/couchmix* "$app"/system/systemd/couchmix*; do
+    for unit in "$app"/console/setup/systemd/couchmix* "$app"/launcher/systemd/couchmix* "$app"/system/systemd/couchmix*; do
         name=$(basename "$unit")
         sed -e 's@%h/couchmix-console@/opt/couchmix/console@g' \
             -e 's@%h/couchmix-launcher@/opt/couchmix/launcher@g' \

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The Pi's claim (pi/claim.py, pi/claim.sh) and the tools that wait for it
-(pi/deploy.sh, launcher/deploy.sh, system/deploy.sh,
+"""The Pi's claim (setup/claim.py, setup/claim.sh) and the tools that wait for it
+(setup/deploy.sh, launcher/deploy.sh, system/deploy.sh,
 bench/soak.py),
 with no Pi: a fake ssh runs claim.py's commands here, against a claim in a
 temporary home, and notes the rest without running them; a fake rsync only
@@ -24,13 +24,13 @@ from unittest import mock
 
 CONSOLE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(CONSOLE, "bench"))
-sys.path.insert(0, os.path.join(CONSOLE, "pi"))
+sys.path.insert(0, os.path.join(CONSOLE, "setup"))
 
 import claim  # noqa: E402
 import soak  # noqa: E402
 
-CLAIM_SH = os.path.join(CONSOLE, "pi", "claim.sh")
-DEPLOY_SH = os.path.join(CONSOLE, "pi", "deploy.sh")
+CLAIM_SH = os.path.join(CONSOLE, "setup", "claim.sh")
+DEPLOY_SH = os.path.join(CONSOLE, "setup", "deploy.sh")
 LAUNCHER_DEPLOY_SH = os.path.join(os.path.dirname(CONSOLE), "launcher", "deploy.sh")
 SYSTEM_DEPLOY_SH = os.path.join(os.path.dirname(CONSOLE), "system", "deploy.sh")
 
@@ -187,7 +187,7 @@ class Claim(Home):
 
 class Cli(Home):
     def run_claim(self, *args):
-        return subprocess.run([sys.executable, os.path.join(CONSOLE, "pi", "claim.py"), *args],
+        return subprocess.run([sys.executable, os.path.join(CONSOLE, "setup", "claim.py"), *args],
                               capture_output=True, text=True, timeout=30)
 
     def test_show_take_refuse_release(self):

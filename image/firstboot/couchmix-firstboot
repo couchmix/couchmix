@@ -11,6 +11,7 @@ import sys
 
 sys.path.insert(0, "/usr/local/lib/couchmix-platform")
 import bootdisk
+import device
 
 
 def partition_table(disk, labels, *, trailing=False, esp=False):
@@ -41,14 +42,19 @@ def grow_table(disk, labels, *, trailing=False, esp=False, part_number=None):
     subprocess.run([*args, "-N", str(part_number or len(parts)), disk], input=b", +\n", check=True)
 
 
-def layout(release):
+def layout(release, profile=None):
     if not {"LAYOUT=ab-spike", "LAYOUT=ab"}.intersection(release):
         raise ValueError("requires a Couchmix A/B image")
-    if "BOARD=pi5" in release:
-        return ["COUCHMIX", "BOOT_A", "BOOT_B", "ROOT_A", "ROOT_B", "DATA"]
-    if {"BOARD=rock5c", "BOARD=opi5b", "BOARD=opi6", "BOARD=x86_64", "BOARD=odin2portal"}.intersection(release):
-        return ["COUCHMIX", "ROOT_A", "ROOT_B", "DATA"]
-    raise ValueError("unrecognized A/B board")
+    if profile is None:
+        board = next((line.removeprefix("BOARD=") for line in release if line.startswith("BOARD=")), None)
+        if not board:
+            raise ValueError("unrecognized A/B board")
+        try:
+            profile = device.profile_for(board)
+        except ValueError as exc:
+            raise ValueError("unrecognized A/B board") from exc
+    slots = profile["boot"]["slots"]
+    return ["COUCHMIX"] + (["BOOT_A", "BOOT_B"] if "BOOT" in slots else []) + ["ROOT_A", "ROOT_B", "DATA"]
 
 
 def resize_kernel_partition(disk, number, start, length):
@@ -73,13 +79,14 @@ def resize_kernel_partition(disk, number, start, length):
 
 def grow_data():
     release = Path("/etc/couchmix-release").read_text().splitlines()
-    labels = layout(release)
-    if "BOARD=x86_64" in release:
+    profile = device.load_profile()
+    labels = layout(release, profile)
+    if not profile["boot"].get("grow_data", True):
         raise ValueError("an installed PC disk already uses its full capacity")
-    shared_disk = "BOARD=odin2portal" in release
-    esp = shared_disk or "BOARD=opi6" in release
+    shared_disk = bool(profile["boot"].get("shared_disk", False))
+    esp = profile["boot"]["backend"] == "uefi-grub"
     root = bootdisk.mounted_partition("/")
-    if "BOARD=pi5" in release:
+    if profile["boot"]["backend"] == "pi-tryboot":
         bootdisk.verify_pi_root(root)
     disk = root.parent
     parts = bootdisk.partitions(root)
@@ -145,16 +152,17 @@ def grow_filesystem(data_dev, target):
 
 def main(user):
     release_lines = Path("/etc/couchmix-release").read_text().splitlines()
-    if "LAYOUT=live_usb" in release_lines and "BOARD=x86_64" in release_lines:
+    profile = device.load_profile()
+    if "LAYOUT=live_usb" in release_lines and profile["install"]["method"] == "usb-live":
         # A live stick has no separate DATA partition to expand.
         finish(user)
         return
-    labels = layout(release_lines)
+    labels = layout(release_lines, profile)
     if subprocess.run(["systemd-detect-virt", "--container", "--quiet"]).returncode == 0:
         # The image first-boot harness imports a rootfs tar without disks.
         finish(user)
         return
-    shared_disk = "BOARD=odin2portal" in release_lines
+    shared_disk = bool(profile["boot"].get("shared_disk", False))
     root, data, card = (bootdisk.mounted_partition(path) for path in ("/", "/data", "/boot/couchmix-card"))
     base = int((card / "partition").read_text())
     if (root.parent != data.parent or root.parent != card.parent

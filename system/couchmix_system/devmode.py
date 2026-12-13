@@ -95,8 +95,8 @@ helper (the launcher is such a thing). Pairing keeps the network out; it
 can't keep out code already running as that user. Neither can give that
 user root: the helper's on never installs sudo.
 
-A console set up by console/pi/setup.sh (the dev Pi), or whose user is in
-the sudo group, has developer mode on for good ("locked"): off is refused
+A legacy console set up by the old setup.sh script (/etc/couchmix/devmode-setup-sh),
+or whose user is in the sudo group, has developer mode on for good ("locked"): off is refused
 here and in the helper, and pairing only adds a key. Its user can sudo
 anyway, so it says system access is on.
 

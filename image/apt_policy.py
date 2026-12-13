@@ -15,15 +15,16 @@ def vendor_pins(repo, board):
     meta = profiles(repo)[board]
     with (repo / "image/boards" / board / meta["BSP_LOCK"]).open() as stream:
         locked = list(csv.DictReader(stream, delimiter="\t"))
-    if meta["BOARD_FAMILY"] == "rpi":
-        vendor, host = "raspberrypi", "archive.raspberrypi.com"
+    vendor = meta.get("BSP_VENDOR", "")
+    if vendor == "raspberrypi":
+        host = "archive.raspberrypi.com"
         # Only the hardware files from pi-bluetooth are extracted.
         allowed = [row for row in locked if row["package"] != "pi-bluetooth"]
-    elif meta["BOARD_FAMILY"] in ("armbian-rk3588", "armbian-sm8550"):
-        vendor, host = "armbian", "apt.armbian.com"
+    elif vendor == "armbian":
+        host = "apt.armbian.com"
         allowed = [row for row in locked if row["package"].startswith(("linux-image-", "linux-dtb-", "linux-u-boot-"))]
-    elif meta["BOARD_FAMILY"] == "cix-sky1":
-        vendor, host = "cix", "archive.cixtech.com"
+    elif vendor == "cix":
+        host = "archive.cixtech.com"
         allowed = [row for row in locked if row["package"].startswith("linux-image-")]
     else:
         raise ValueError(f"unknown vendor APT configuration for {board}")

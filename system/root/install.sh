@@ -51,7 +51,8 @@ group=root
 getent group polkitd > /dev/null && group=polkitd
 mkdir -p /etc/polkit-1/rules.d
 put "$tmp" /etc/polkit-1/rules.d/50-couchmix-wifi-country.rules root "$group" 640 || true
-if [ "${1:-}" = x86_64 ]; then
+if [ "$#" -ge 1 ] && python3 -c 'import json, sys; sys.exit(0 if json.load(open(sys.argv[1]))["install"]["method"] == "usb-live" else 1)' \
+    "$HERE/../couchmix_system/profiles/$1.json"; then
   put "$HERE/../couchmix_system/installer.py" /usr/local/libexec/couchmix-install-disk root root 755 || true
   put "$HERE/io.couchmix.install.policy" /usr/share/polkit-1/actions/io.couchmix.install.policy root root 644 || true
   sed "s/@USER@/$U/g" "$HERE/50-couchmix-install.rules.in" > "$tmp"

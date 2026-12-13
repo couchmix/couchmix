@@ -124,7 +124,7 @@ with `--system` when flashing over USB-C. For removable media, use
 From the repository root, run:
 
 ```sh
-console/pi/deploy.sh --who "<who>" couchmix@couchmix.local
+console/setup/deploy.sh --who "<who>" couchmix@couchmix.local
 ```
 
 This deploys the console, launcher and system into `/data/dev-override/` and
@@ -170,15 +170,15 @@ Several sessions, people's and Claude's, use the same Pi. Claim it before
 you deploy to it or run tests on it, and release it after:
 
 ```sh
-pi/claim.sh couchmix@couchmix.local "<who>" "<what>" <minutes>   # take it, or renew yours
-pi/claim.sh couchmix@couchmix.local release "<who>"
-pi/claim.sh couchmix@couchmix.local                              # who holds it
+setup/claim.sh couchmix@couchmix.local "<who>" "<what>" <minutes>   # take it, or renew yours
+setup/claim.sh couchmix@couchmix.local release "<who>"
+setup/claim.sh couchmix@couchmix.local                              # who holds it
 ```
 
 The claim is `~/couchmix/claim.json` on the Pi: who, what, and until when
 (epoch seconds, by the Pi's clock). An expired claim counts as none. While
 someone else holds one, `claim.sh`, the three deploy scripts
-(`pi/deploy.sh`, `../launcher/deploy.sh`, `../system/deploy.sh`), the
+(`setup/deploy.sh`, `../launcher/deploy.sh`, `../system/deploy.sh`), the
 soak (`run` and `clean`) say who and what
 and wait; `--no-wait` gives up
 instead, with exit 75. They go ahead under your own claim when they know
@@ -190,7 +190,7 @@ wait for each other, and either one's release ends the claim for both.
 `claim.sh` and the deploy scripts wait on the Mac, one short ssh call
 every 15 s (`COUCHMIX_CLAIM_POLL`), so stopping them leaves nothing on the
 Pi that would take it later. `system/pi/check_restart.py` (which restarts
-the Pi) doesn't look at the claim: hold yours while you run it. `pi/claim.py` has the rest, and
+the Pi) doesn't look at the claim: hold yours while you run it. `setup/claim.py` has the rest, and
 `tests/test_pi_claim.py` tries it all against a fake ssh.
 
 ## Native diagnostics

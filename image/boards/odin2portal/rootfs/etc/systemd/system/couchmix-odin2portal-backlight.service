@@ -1,0 +1,15 @@
+# Armbian's panel-chipone-icna35xx initializes brightness=4096 (0x1000), which
+# overflows the ICNA3512 12-bit DBV register (0x000..0xFFF) to 0x000 (pitch
+# black). Clamp brightness below the vendor 3413 ceiling at udev add and after
+# systemd-backlight restore.
+[Unit]
+Description=Clamp Odin 2 Portal ICNA3512 OLED backlight below 12-bit ceiling
+After=systemd-backlight@backlight:ae96000.dsi.0.service
+Before=getty@tty1.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'f=/sys/class/backlight/ae96000.dsi.0/brightness; [ -e "$f" ] || exit 0; chgrp video "$f" 2>/dev/null || true; chmod 0664 "$f" 2>/dev/null || true; cur=$(cat "$f" 2>/dev/null || echo 4096); if [ "$cur" -gt 3413 ] || [ "$cur" -lt 64 ]; then echo 2400 > "$f"; fi'
+
+[Install]
+WantedBy=multi-user.target

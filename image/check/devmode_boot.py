@@ -327,8 +327,8 @@ printf '%s\n' '#!/bin/sh' 'cat /opt/couchmix/console/REVISION' >/tmp/deploy-bin/
 chmod +x /tmp/deploy-bin/git
 export PATH=/tmp/deploy-bin:$PATH
 cd /opt/couchmix
-echo '# deploy test' >> console/pi/udev/71-couchmix-pads.rules
-for script in launcher/deploy.sh system/deploy.sh console/pi/deploy.sh; do
+echo '# deploy test' >> console/setup/udev/71-couchmix-pads.rules
+for script in launcher/deploy.sh system/deploy.sh console/setup/deploy.sh; do
     "$script" --no-wait {USER}@deploy-console
 done""", timeout=1800)
     for _ in range(60):  # the console refresh restarted couchmix-system
@@ -340,9 +340,9 @@ done""", timeout=1800)
     tail = "\n".join((r.stdout + r.stderr).strip().splitlines()[-12:])
     check("paired developer can deploy launcher, system and console", r.returncode == 0, tail)
     check("deploy identifies the edited device rule that needs an image",
-          "  console/pi/udev/71-couchmix-pads.rules" in r.stderr.splitlines(), tail)
+          "  console/setup/udev/71-couchmix-pads.rules" in r.stderr.splitlines(), tail)
     check("the deployed rule stays in the developer override",
-          con.x("grep -Fxq '# deploy test' /opt/couchmix/console/pi/udev/71-couchmix-pads.rules && "
+          con.x("grep -Fxq '# deploy test' /opt/couchmix/console/setup/udev/71-couchmix-pads.rules && "
                 "! grep -Fxq '# deploy test' /etc/udev/rules.d/71-couchmix-pads.rules").returncode == 0)
     check("the active override is a user-owned bind mount",
           con.user("mountpoint -q /opt/couchmix && test -O /data/dev-override && test -O /data/dev-override/lib").returncode == 0)

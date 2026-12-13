@@ -18,7 +18,7 @@ on:
       - console/library/itch_catalog.py
       - console/library/registry.py
       - console/library/release_assets.py
-      - console/pi/steps/packages.sh
+      - console/setup/steps/packages.sh
       - console/runner/__init__.py
       - console/runner/architecture.py
       - console/runner/manifest.py
@@ -40,7 +40,7 @@ on:
       - console/library/itch_catalog.py
       - console/library/registry.py
       - console/library/release_assets.py
-      - console/pi/steps/packages.sh
+      - console/setup/steps/packages.sh
       - console/runner/__init__.py
       - console/runner/architecture.py
       - console/runner/manifest.py

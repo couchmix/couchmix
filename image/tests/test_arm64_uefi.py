@@ -9,7 +9,7 @@ import unittest
 
 
 BOARDS = Path(__file__).resolve().parents[1] / "boards"
-UEFI = BOARDS / "arm64-uefi"
+UEFI = Path(__file__).resolve().parents[1] / "families/arm64-uefi"
 
 
 class Arm64Uefi(unittest.TestCase):
@@ -27,8 +27,9 @@ class Arm64Uefi(unittest.TestCase):
         boot.mkdir()
         (boot / "vmlinuz-6.18-cix").write_bytes(b"kernel")
         (boot / "initrd.img-6.18-cix").write_bytes(b"initrd")
-        (self.root / "etc").mkdir()
+        (self.root / "etc/couchmix").mkdir(parents=True)
         (self.root / "etc/couchmix-release").write_text("BOARD=opi6\n")
+        shutil.copyfile(BOARDS / "opi6/device.json", self.root / "etc/couchmix/device.json")
         tool = self.updater / "board_slot.py"
         shutil.copyfile(BOARDS / "opi6/slot.py", tool)
         for slot in ("A", "B"):
@@ -40,6 +41,7 @@ class Arm64Uefi(unittest.TestCase):
             self.assertIn(f"couchmix.slot={slot} $couchmix_trial_arg", lines[0])
             self.assertIn("acpi=force", lines[0].split())
             self.assertIn("clk_ignore_unused", lines[0].split())
+            self.assertIn("rt_group_sched=0", lines[0].split())
             self.assertNotIn("efi=noruntime", lines[0])
             self.assertNotIn("devicetree", config.read_text())
             self.assertIn("  if initrd /boot/initrd.img-6.18-cix; then", lines)

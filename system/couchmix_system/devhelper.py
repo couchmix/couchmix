@@ -67,7 +67,7 @@ It comes in two tiers:
           and is tried again next boot.
   status  the state, as JSON.
 
-A console set up from a computer by console/pi/setup.sh (the dev Pi) is
+A legacy console set up from a computer by the old setup.sh script is
 marked (/etc/couchmix/devmode-setup-sh), and so is one whose user is in
 the sudo group (Raspberry Pi Imager's first user is): developer mode is on
 there for good, with system access. on and boot change nothing on it but

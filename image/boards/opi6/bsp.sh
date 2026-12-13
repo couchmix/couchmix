@@ -1,8 +1,8 @@
 #!/bin/bash
 # Orange Pi 6 boots from its own SPI UEFI firmware in ACPI mode.
 set -euo pipefail
-# shellcheck source=image/boards/arm64-uefi/bsp.sh
-source "$CM_REPO/image/boards/arm64-uefi/bsp.sh"
+# shellcheck source=image/families/arm64-uefi/bsp.sh
+source "$CM_REPO/image/families/arm64-uefi/bsp.sh"
 
 kernel=linux-image-7.0.0-generic
 deb=$(realpath "/tmp/couchmix-bsp/$kernel")

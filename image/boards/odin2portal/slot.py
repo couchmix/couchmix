@@ -1,1 +1,1 @@
-../sm8550/slot.py
+../../families/arm64-uefi/slot.py

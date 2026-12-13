@@ -1,0 +1,2 @@
+ACTION=="add|bind", SUBSYSTEM=="usb", ATTR{idVendor}=="a69c", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add|bind", SUBSYSTEM=="usb", ATTR{idVendor}=="368b", TEST=="power/control", ATTR{power/control}="on"

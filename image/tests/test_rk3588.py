@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 os.environ["PATH"] += os.pathsep + "/usr/sbin"
 BOARDS = Path(__file__).resolve().parents[1] / "boards"
+FAMILIES = Path(__file__).resolve().parents[1] / "families"
 
 
 def load(name, path):
@@ -21,8 +22,8 @@ def load(name, path):
     return module
 
 
-pack = load("rk_pack", BOARDS / "rk3588/pack.py")
-slot = load("rk_slot", BOARDS / "rk3588/slot.py")
+pack = load("rk_pack", FAMILIES / "rk3588/pack.py")
+slot = load("rk_slot", FAMILIES / "rk3588/slot.py")
 
 
 class SelectorUpdates(unittest.TestCase):
@@ -69,32 +70,37 @@ class SelectorUpdates(unittest.TestCase):
             self.assertEqual(slot.read_record(Path(tmp), "default.env"), "A")
 
     def test_boards_share_the_production_selector(self):
-        shared = (BOARDS / "rk3588/slot.py").resolve()
+        shared = (FAMILIES / "rk3588/slot.py").resolve()
         for board in pack.BOARDS:
             self.assertEqual((BOARDS / board / "slot.py").resolve(), shared)
 
     def test_boot_script_accepts_vendor_and_mainline_filesize_formats(self):
         # Rockchip's vendor U-Boot 2017.09 formats env_set_hex as "0x%lx" ("0x4"),
         # while mainline U-Boot (used in QEMU selector tests) formats "%lx" ("4").
-        script = (BOARDS / "rk3588/boot.cmd").read_text()
+        script = (FAMILIES / "rk3588/boot.cmd").read_text()
         self.assertIn('test "${filesize}" = "4" -o "${filesize}" = "0x4"', script)
 
     def test_rk3588_shared_tuning_invariants(self):
-        rk = BOARDS / "rk3588"
-        for name in (
+        rk = FAMILIES / "rk3588"
+        rk_rootfs = rk / "rootfs"
+        for rel in (
             "bsp.sh",
             "couchmix-rk3588-tune",
-            "couchmix-rk3588-tune.service",
-            "60-couchmix-rk3588-tuning.rules",
-            "99-couchmix-rk3588-perf.conf",
+            "rootfs/etc/systemd/system/couchmix-rk3588-tune.service",
+            "rootfs/etc/udev/rules.d/60-couchmix-rk3588-tuning.rules",
+            "rootfs/etc/sysctl.d/99-couchmix-rk3588-perf.conf",
+            "rootfs/etc/security/limits.d/30-couchmix-nice.conf",
+            "rootfs/etc/systemd/user.conf.d/10-couchmix-default-nice.conf",
         ):
-            self.assertTrue((rk / name).is_file(), f"missing {name}")
-        for script in (rk / "bsp.sh", rk / "couchmix-rk3588-tune", BOARDS / "opi5b/bsp.sh", BOARDS / "rock5c/bsp.sh"):
+            self.assertTrue((rk / rel).is_file(), f"missing {rel}")
+        for script in (FAMILIES / "lib.sh", rk / "bsp.sh", rk / "couchmix-rk3588-tune",
+                       BOARDS / "opi5b/bsp.sh", BOARDS / "rock5c/bsp.sh"):
             subprocess.run(["bash", "-n", str(script)], check=True)
 
         # Shared RK3588 tuning applies to both opi5b and rock5c without forking couchmix-session.sh.
         rk_bsp = (rk / "bsp.sh").read_text()
         self.assertIn("install_rk3588_tuning", rk_bsp)
+        self.assertIn('install_rootfs_tree "$rk_dir/rootfs"', rk_bsp)
         for board in ("opi5b", "rock5c"):
             bsp_text = (BOARDS / board / "bsp.sh").read_text()
             self.assertIn("install_rk3588_kernel", bsp_text)
@@ -102,7 +108,7 @@ class SelectorUpdates(unittest.TestCase):
         self.assertNotIn("couchmix-session.sh", rk_bsp)
 
         # Udev triggers devfreq/GPU tuning directly on module bind (no boot-order race with panthor).
-        rules = (rk / "60-couchmix-rk3588-tuning.rules").read_text()
+        rules = (rk_rootfs / "etc/udev/rules.d/60-couchmix-rk3588-tuning.rules").read_text()
         self.assertIn('SUBSYSTEM=="devfreq", KERNEL=="fb000000.gpu-panthor|dmc|fdab0000.npu"', rules)
         self.assertIn("/usr/local/libexec/couchmix-rk3588-tune devfreq %k", rules)
         self.assertIn('ATTR{queue/scheduler}="kyber"', rules)
@@ -117,17 +123,18 @@ class SelectorUpdates(unittest.TestCase):
 
         # Nice limits stay isolated: no RTPRIO elevation, default user units to nice 0,
         # and clamp couchmix-supervisor explicitly so jailed games cannot set negative nice.
-        self.assertNotIn("usermod -aG pipewire", rk_bsp)
-        self.assertNotIn("LimitRTPRIO", rk_bsp)
-        self.assertNotIn("rtprio", rk_bsp)
-        self.assertIn("couchmix - nice -12", rk_bsp)
-        self.assertIn("DefaultLimitNICE=0", rk_bsp)
+        all_rk_text = rk_bsp + "\n" + "\n".join(p.read_text() for p in sorted(rk_rootfs.rglob("*")) if p.is_file())
+        self.assertNotIn("usermod -aG pipewire", all_rk_text)
+        self.assertNotIn("LimitRTPRIO", all_rk_text)
+        self.assertNotIn("rtprio", all_rk_text)
+        self.assertIn("couchmix - nice -12", (rk_rootfs / "etc/security/limits.d/30-couchmix-nice.conf").read_text())
+        self.assertIn("DefaultLimitNICE=0", (rk_rootfs / "etc/systemd/user.conf.d/10-couchmix-default-nice.conf").read_text())
         repo = BOARDS.parents[1]
-        sup_unit = (repo / "console/pi/systemd/couchmix-supervisor.service").read_text()
+        sup_unit = (repo / "console/setup/systemd/couchmix-supervisor.service").read_text()
         self.assertIn("LimitNICE=0", sup_unit)
 
         # No dead sysctls or RT runtime override.
-        sysctl = (rk / "99-couchmix-rk3588-perf.conf").read_text()
+        sysctl = (rk_rootfs / "etc/sysctl.d/99-couchmix-rk3588-perf.conf").read_text()
         self.assertNotIn("sched_rt_runtime_us", sysctl)
         self.assertNotIn("vm.swappiness", sysctl)
 

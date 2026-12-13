@@ -32,7 +32,7 @@ USER = "couchmix"
 UID = GID = 1000
 HOME = f"/home/{USER}"
 # couchmix-lsto's security.capability: VFS_CAP_REVISION_2, effective,
-# permitted cap_net_raw (console/pi/steps/devices.sh).
+# permitted cap_net_raw (console/setup/steps/devices.sh).
 LSTO_CAP = struct.pack("<5I", 0x02000001, 1 << 13, 0, 0, 0)
 SEEDS = ("user-data", "meta-data", "network-config", "firstrun.sh", "userconf", "userconf.txt",
          "ssh", "ssh.txt", "wpa_supplicant.conf", "custom.toml",
@@ -118,11 +118,11 @@ class Image:
 
 def shell_array(text, name, seen=()):
     if name in seen:
-        raise SystemExit(f"recursive array {name} in console/pi/steps/packages.sh")
+        raise SystemExit(f"recursive array {name} in console/setup/steps/packages.sh")
     # A comment may hold a ")": it doesn't end the array.
     m = re.search(rf"^{name}=\(((?:#[^\n]*|[^)#])*)\)", text, re.M)
     if not m:
-        raise SystemExit(f"no {name} in console/pi/steps/packages.sh")
+        raise SystemExit(f"no {name} in console/setup/steps/packages.sh")
     words = []
     for line in m.group(1).splitlines():
         for word in line.split("#", 1)[0].split():
@@ -320,14 +320,14 @@ def check_session(img, repo):
         check(f"system-installed user unit {u}", img.link(f"/usr/lib/systemd/user/{u}") == f"{units}/{u}")
     with open(os.path.join(repo, "launcher/systemd/couchmix-launcher.service")) as f:
         check("the Qt launcher's unit", img.read(f"{units}/couchmix-launcher.service", "") == f.read().replace("%h/couchmix-launcher", img.code("launcher")))
-    with open(os.path.join(repo, "console/pi/systemd/couchmix-supervisor.service")) as f:
+    with open(os.path.join(repo, "console/setup/systemd/couchmix-supervisor.service")) as f:
         check("the library supervisor's unit", img.read(f"{units}/couchmix-supervisor.service", "") ==
               f.read().replace("%h/couchmix-console", img.code("console")))
     for f in ("rc.xml", "autostart", "environment"):
-        with open(os.path.join(repo, "console/pi/labwc", f)) as fh:
+        with open(os.path.join(repo, "console/setup/labwc", f)) as fh:
             check(f"labwc {f}", img.read(f"/etc/xdg/labwc/{f}", "") == fh.read())
     check("labwc on the autologin tty", "couchmix-labwc" in img.read("/etc/profile.d/couchmix-session.sh", ""))
-    with open(os.path.join(repo, "console/pi/boot/getty-tty1.conf")) as f:
+    with open(os.path.join(repo, "console/setup/boot/getty-tty1.conf")) as f:
         check("getty@tty1 drop-in", img.read("/etc/systemd/system/getty@tty1.service.d/couchmix-boot.conf", "")
               == f.read())
     ours = img.read("/etc/systemd/system/systemd-user-sessions.service", "")
@@ -335,7 +335,7 @@ def check_session(img, repo):
           and "network.target" not in ours.split("\n", 1)[-1])
     check("no reboot-dry-run file: a crash-looping launcher reboots the console",
           not img.exists(f"{HOME}/.config/couchmix/reboot-dry-run"))
-    with open(os.path.join(repo, "console/pi/systemd/couchmix-reboot@.service")) as f:
+    with open(os.path.join(repo, "console/setup/systemd/couchmix-reboot@.service")) as f:
         reboot = f.read()
     check("couchmix-reboot@ as in the repo: systemctl reboot unless the dry-run file is there",
           img.read(f"{units}/couchmix-reboot@.service", "") == reboot and "systemctl reboot" in reboot
@@ -462,16 +462,16 @@ def check_system(img, repo, family):
             continue
         check(f"udev {r}", img.exists(f"/etc/udev/rules.d/{r}"))
     for rule in ("63-couchmix-switch-hidraw.rules", "71-couchmix-pads.rules", "72-couchmix-hidraw.rules"):
-        expected = (Path(repo) / "console/pi/udev" / rule).read_text()
+        expected = (Path(repo) / "console/setup/udev" / rule).read_text()
         check(f"installed {rule} matches the repository", img.read(f"/etc/udev/rules.d/{rule}", "") == expected)
     for audio_path, audio_src, label in (
         ("/etc/wireplumber/wireplumber.conf.d/50-couchmix-no-capture.conf",
-         "console/pi/wireplumber/50-couchmix-no-capture.conf",
+         "console/setup/wireplumber/50-couchmix-no-capture.conf",
          "WirePlumber capture disabled (50-couchmix-no-capture.conf, root's 0644)"),
         ("/etc/pipewire/pipewire.conf.d/50-couchmix-game-bus.conf",
-         "console/pi/pipewire/50-couchmix-game-bus.conf", "dedicated game playback bus"),
+         "console/setup/pipewire/50-couchmix-game-bus.conf", "dedicated game playback bus"),
         ("/etc/pipewire/pipewire-pulse.conf.d/50-couchmix-no-record.conf",
-         "console/pi/pipewire/50-couchmix-no-record.conf",
+         "console/setup/pipewire/50-couchmix-no-record.conf",
          "pipewire-pulse record streams and module loading blocked (50-couchmix-no-record.conf, root's 0644)"),
     ):
         try:
@@ -547,7 +547,7 @@ def check_system(img, repo, family):
         check("cmdline.txt: no Wi-Fi country, no systemd.run", not any(
             w.startswith("cfg80211.ieee80211_regdom=") or w.startswith("systemd.run") for w in cmdline),
             " ".join(cmdline))
-    elif family == "armbian-rk3588":
+    elif family == "rk3588":
         armbian_path = os.path.join(img.boot, "armbianEnv.txt")
         if os.path.exists(armbian_path):
             kv = dict(l.split("=", 1) for l in open(armbian_path).read().splitlines()
@@ -602,8 +602,15 @@ def check_system(img, repo, family):
     check("/tmp and /var/tmp empty", not tmp, ", ".join(tmp))
 
 
+def modules_load_entries(text):
+    return {
+        line.strip() for line in text.splitlines()
+        if line.strip() and not line.lstrip().startswith(("#", ";"))
+    }
+
+
 def check_packages(img, repo, family):
-    steps = Path(repo, "console/pi/steps/packages.sh").read_text()
+    steps = Path(repo, "console/setup/steps/packages.sh").read_text()
     console = shell_array(steps, "PKGS_CONSOLE")
     build = shell_array(steps, "PKGS_BUILD")
     with open(os.path.join(repo, "launcher/packages.txt")) as f:
@@ -619,7 +626,7 @@ def check_packages(img, repo, family):
         check(f"{p} installed", p in have)
     if family == "rpi":
         check("no vendor onboarding or remote desktop", not ({"rpi-connect", "rpi-connect-lite", "raspberrypi-sys-mods"} & have.keys()))
-    elif family == "armbian-rk3588":
+    elif family == "rk3588":
         mali_fw = (img.exists("/lib/firmware/arm/mali/arch10.8/mali_csffw.bin")
                    or img.exists("/usr/lib/firmware/arm/mali/arch10.8/mali_csffw.bin"))
         check("Mali-G610 CSF firmware (mali_csffw.bin) installed for panthor", mali_fw)
@@ -638,7 +645,8 @@ def check_packages(img, repo, family):
                   == "../ap6275p/BCM4362A2.hcd")
             check("Bluetooth attaches on UART9", bool(img.wanted("couchmix-ap6275p-bluetooth.service"))
                   and "/dev/ttyS9 bcm43xx" in img.read("/usr/lib/systemd/system/couchmix-ap6275p-bluetooth.service", ""))
-            check("AP6275P kernel drivers loaded", set(img.read("/etc/modules-load.d/couchmix-ap6275p.conf", "").split())
+            check("AP6275P kernel drivers loaded",
+                  modules_load_entries(img.read("/etc/modules-load.d/couchmix-ap6275p.conf", ""))
                   == {"bcmdhd", "hci_uart"})
             for module in ("bcmdhd", "hci_uart"):
                 abis = list(Path(img.p("/usr/lib/modules")).iterdir())
@@ -654,17 +662,20 @@ def check_packages(img, repo, family):
         check("no proprietary Rockchip libmali blob (upstream Mesa panfrost/panvk used)", not libmali,
               ", ".join(libmali))
         check_root_files(img, repo, [
-            ("/usr/local/libexec/couchmix-rk3588-tune", "image/boards/rk3588/couchmix-rk3588-tune", 0o755),
-            ("/etc/systemd/system/couchmix-rk3588-tune.service", "image/boards/rk3588/couchmix-rk3588-tune.service", 0o644),
-            ("/etc/udev/rules.d/60-couchmix-rk3588-tuning.rules", "image/boards/rk3588/60-couchmix-rk3588-tuning.rules", 0o644),
-            ("/etc/sysctl.d/99-couchmix-rk3588-perf.conf", "image/boards/rk3588/99-couchmix-rk3588-perf.conf", 0o644),
+            ("/usr/local/libexec/couchmix-rk3588-tune", "image/families/rk3588/couchmix-rk3588-tune", 0o755),
+            ("/etc/systemd/system/couchmix-rk3588-tune.service",
+             "image/families/rk3588/rootfs/etc/systemd/system/couchmix-rk3588-tune.service", 0o644),
+            ("/etc/udev/rules.d/60-couchmix-rk3588-tuning.rules",
+             "image/families/rk3588/rootfs/etc/udev/rules.d/60-couchmix-rk3588-tuning.rules", 0o644),
+            ("/etc/sysctl.d/99-couchmix-rk3588-perf.conf",
+             "image/families/rk3588/rootfs/etc/sysctl.d/99-couchmix-rk3588-perf.conf", 0o644),
         ])
         check("RK3588 tuning service enabled", bool(img.wanted("couchmix-rk3588-tune.service")))
         nice_lim = img.read("/etc/security/limits.d/30-couchmix-nice.conf", "")
         check("RK3588 nice limits configured without RT privileges",
               "couchmix - nice -12" in nice_lim and "rtprio" not in nice_lim
               and "DefaultLimitNICE=0" in img.read("/etc/systemd/user.conf.d/10-couchmix-default-nice.conf", ""))
-    elif family == "cix-sky1":
+    elif family == "sky1":
         check("G720 CSF firmware installed for Panthor",
               img.run("test", "-s", "/usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin").returncode == 0)
         check("ALSA configuration installed", "alsa-ucm-conf" in have)
@@ -700,7 +711,7 @@ def check_packages(img, repo, family):
               img.exists("/usr/lib/aarch64-linux-gnu/dri/panthor_dri.so")
               and img.exists("/usr/lib/aarch64-linux-gnu/libvulkan_panfrost.so"))
         check_sky1_kernel(img)
-    elif family == "armbian-sm8550":
+    elif family == "sm8550":
         for fw in ("qcom/a740_sqe.fw", "qcom/gmu_gen70200.bin", "qcom/vpu/vpu30_p4.mbn",
                    "qcom/sm8550/AYN-Odin2-tplg.bin", "ath12k/WCN7850/hw2.0/amss.bin",
                    "ath12k/WCN7850/hw2.0/board-2.bin", "qca/hmtbtfw20.tlv"):
@@ -724,7 +735,7 @@ def check_packages(img, repo, family):
         check("AYN Odin2 ALSA UCM installed",
               img.exists("/usr/share/alsa/ucm2/AYN/Odin2/AYN-Odin2.conf")
               and img.exists("/usr/share/alsa/ucm2/conf.d/sm8550/AYN-Odin2.conf"))
-        mods = set(img.read("/etc/modules-load.d/couchmix-sm8550.conf", "").split())
+        mods = modules_load_entries(img.read("/etc/modules-load.d/couchmix-sm8550.conf", ""))
         check("SM8550 modules-load includes nvmem-reboot-mode and defers qcom_q6v5_pas",
               {"nvmem-reboot-mode", "pwm-fan"} <= mods and "qcom_q6v5_pas" not in mods)
         abis = list(Path(img.p("/usr/lib/modules")).iterdir())
@@ -936,16 +947,16 @@ def check_unified(img, repo, board, records):
         check("recovery media identifies the board", marker.is_file()
               and marker.read_text().splitlines()[:2] == ["couchmix-boot 1", f"board={board}"])
     if board in ("odin2portal", "opi6"):
-        sources = "sm8550" if board == "odin2portal" else board
+        sources = "families/sm8550" if board == "odin2portal" else f"boards/{board}"
         cursors = "/usr/share/icons/couchmix-blank/cursors"
         check("labwc uses the transparent cursor theme",
               "Inherits=couchmix-blank" in img.read("/usr/share/icons/default/index.theme", "").splitlines()
               and all(img.link(f"{cursors}/{name}") == "blank" for name in ("default", "left_ptr", "grab")))
         check_root_files(img, repo, [
             (f"{cursors}/blank", None, 0o644),
-            ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/boards/arm64-uefi/grub.cfg.in", 0o644),
+            ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/families/arm64-uefi/grub.cfg.in", 0o644),
             ("/usr/local/lib/couchmix-updater/BOOTAA64.EFI", None, 0o644),
-            ("/usr/share/doc/couchmix-bsp/sources", f"image/boards/{sources}/sources", 0o644),
+            ("/usr/share/doc/couchmix-bsp/sources", f"image/{sources}/sources", 0o644),
         ])
     if board == "odin2portal":
         check_root_files(img, repo, [
@@ -998,7 +1009,7 @@ def platform_files(board):
     profile = f"image/boards/{board}/device.json"
     return [
         ("/etc/couchmix/device.json", profile, 0o644),
-        ("/usr/local/bin/couchmix-hw-check", "console/pi/couchmix-hw-check", 0o755),
+        ("/usr/local/bin/couchmix-hw-check", "console/setup/couchmix-hw-check", 0o755),
         (lib + "/bootargs.py", "system/couchmix_system/bootargs.py", 0o644),
         (lib + "/device.py", "system/couchmix_system/device.py", 0o644),
         (f"{lib}/profiles/{board}.json", profile, 0o644),
@@ -1137,7 +1148,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--root")
     ap.add_argument("--boot")
-    ap.add_argument("--card", help="the card's own partition (armbian-rk3588), if not --boot")
+    ap.add_argument("--card", help="the card's own partition (rk3588), if not --boot")
     ap.add_argument("--repo")
     ap.add_argument("--records")
     ap.add_argument("--git-files")

@@ -17,7 +17,7 @@ mkdir -p "$home/couchmix"/{dev,github,itch,results,saves,data} /boot/couchmix-ca
 install -d -m 0700 "$home/couchmix/.itch-credentials"
 for name in console launcher system; do ln -s "/opt/couchmix/$name" "$home/couchmix-$name"; done
 ln -s /opt/couchmix/lib "$home/couchmix/lib"
-steps=$CM_REPO/console/pi/steps
+steps=$CM_REPO/console/setup/steps
 source "$steps/lib.sh"
 for f in boot session devices network time helpers; do source "$steps/$f.sh"; done
 step_session_boot

@@ -18,7 +18,7 @@ case $arch in amd64|arm64) ;; *) echo 'expected --arch amd64 or arm64' >&2; exit
 if [[ -n $snapshot && ! $snapshot =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; then
     echo 'invalid snapshot date' >&2; exit 2
 fi
-key=$({ printf '%s\n' "$arch" "$snapshot"; cat "$0" "$repo/console/pi/steps/packages.sh" "$repo/launcher/packages.txt"; } | sha256sum | cut -d' ' -f1)
+key=$({ printf '%s\n' "$arch" "$snapshot"; cat "$0" "$repo/console/setup/steps/packages.sh" "$repo/launcher/packages.txt"; } | sha256sum | cut -d' ' -f1)
 dest=$cache/base-$arch-$key
 mkdir -p "$dest"
 exec 9>"$dest/lock"
@@ -28,7 +28,7 @@ if [[ $refresh = 1 || ! -s $dest/rootfs.tar.zst ]]; then
     work=$(mktemp -d)
     part=$(mktemp "$dest/.rootfs.XXXXXX")
     trap 'rm -rf "$work"; rm -f "$part"' EXIT
-    source "$repo/console/pi/steps/packages.sh"
+    source "$repo/console/setup/steps/packages.sh"
     mapfile -t qt < <(grep -vE '^(#|$)' "$repo/launcher/packages.txt")
     packages=("${PKGS_CONSOLE[@]}" "${qt[@]}" zstd gdisk fdisk e2fsprogs cloud-guest-utils dosfstools
               network-manager avahi-daemon libnss-mdns iw rfkill wpasupplicant wireless-regdb

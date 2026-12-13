@@ -1,0 +1,17 @@
+# Extract device-signed AYN firmware from local UFS partitions on first boot,
+# deferring qcom_q6v5_pas until /data is mounted and extraction completes.
+[Unit]
+Description=Extract Odin 2 Portal device firmware and start Qualcomm DSPs
+ConditionVirtualization=!container
+After=local-fs.target couchmix-data.service
+Wants=couchmix-data.service
+Before=multi-user.target getty@tty1.service sound.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardError=journal+console
+ExecStart=/usr/local/libexec/couchmix-odin2portal-firmware
+
+[Install]
+WantedBy=multi-user.target

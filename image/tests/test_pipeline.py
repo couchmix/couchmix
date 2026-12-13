@@ -69,8 +69,8 @@ class Layout(unittest.TestCase):
             self.assertTrue(check_rootfs.packaged(name))
         for name in ("console/tests/test_itch_pairing.py", "sites/couchmix.gg/pairing-tests/receiver.py"):
             self.assertFalse(check_rootfs.packaged(name))
-        self.assertIn("iproute2", read("console", "pi", "steps", "packages.sh"))
-        for unit in ("console/pi/systemd/couchmix-supervisor.service", "launcher/systemd/couchmix-launcher.service"):
+        self.assertIn("iproute2", read("console", "setup", "steps", "packages.sh"))
+        for unit in ("console/setup/systemd/couchmix-supervisor.service", "launcher/systemd/couchmix-launcher.service"):
             self.assertIn("LimitCORE=0", read(unit).splitlines())
         with tempfile.TemporaryDirectory() as tmp:
             img = check_rootfs.Image(tmp, tmp)
@@ -159,7 +159,7 @@ class Profiles(unittest.TestCase):
             draft = os.path.join(tmp, "image", "boards", "draft")
             os.makedirs(draft)
             with open(os.path.join(draft, "board.conf"), "w") as out:
-                out.write("BOARD=draft\nBOARD_FAMILY=armbian-rk3588\nARCH=arm64\nRELEASE=0\n")
+                out.write("BOARD=draft\nBOARD_FAMILY=rk3588\nARCH=arm64\nRELEASE=0\n")
             self.assertEqual(matrix(tmp, "all")["include"], [])
             self.assertEqual(matrix(tmp, "draft")["include"], [
                 {"board": "draft", "arch": "arm64", "runner": "ubuntu-24.04-arm"}])
@@ -395,13 +395,13 @@ class DeveloperModeByDefault(unittest.TestCase):
 
 class HardeningAndAudioTest(unittest.TestCase):
     def test_audio_capture_dropins_and_libpipewire_runtime_kept(self):
-        wp = read("console", "pi", "wireplumber", "50-couchmix-no-capture.conf")
+        wp = read("console", "setup", "wireplumber", "50-couchmix-no-capture.conf")
         for needle in ("monitor.alsa.rules", "~alsa_input.*",
                        "monitor.bluez.rules", "~bluez_input.*",
                        "Audio/Source", "node.disabled = true"):
             self.assertIn(needle, wp)
 
-        pw_pulse = read("console", "pi", "pipewire", "50-couchmix-no-record.conf")
+        pw_pulse = read("console", "setup", "pipewire", "50-couchmix-no-record.conf")
         for needle in ("pulse.rules", "quirks = [ block-record-stream block-sink-volume block-source-volume ]",
                        '{ pulse.server.type = "~.*" }', '{ pulse.server.type = null }',
                        '{ address = "unix:native" client.access = "restricted" }',
@@ -411,7 +411,7 @@ class HardeningAndAudioTest(unittest.TestCase):
             stripped = line.split("#", 1)[0]
             self.assertNotIn("{ }", stripped)
 
-        devices = read("console", "pi", "steps", "devices.sh")
+        devices = read("console", "setup", "steps", "devices.sh")
         self.assertIn("step_no_audio_capture() {", devices)
         self.assertIn("/etc/wireplumber/wireplumber.conf.d/50-couchmix-no-capture.conf", devices)
         self.assertIn("/etc/pipewire/pipewire-pulse.conf.d/50-couchmix-no-record.conf", devices)
@@ -419,7 +419,7 @@ class HardeningAndAudioTest(unittest.TestCase):
         # libpipewire-0.3-0t64 must stay in PKGS_RUNTIME (ld.so load-time dep of libsdl3-0/libopenal1).
         sys.path.insert(0, os.path.join(REPO, "image", "check"))
         import check_rootfs
-        pkgs_text = read("console", "pi", "steps", "packages.sh")
+        pkgs_text = read("console", "setup", "steps", "packages.sh")
         self.assertIn("libpipewire-0.3-0t64", check_rootfs.shell_array(pkgs_text, "PKGS_RUNTIME"))
         # A ")" in a comment doesn't end the array: the GLFW libraries after it count too.
         runtime = check_rootfs.shell_array(pkgs_text, "PKGS_RUNTIME")
@@ -432,25 +432,25 @@ class HardeningAndAudioTest(unittest.TestCase):
         self.assertIn("50-couchmix-no-record.conf", check_src)
 
     def test_udev_and_systemd_quoting_hardening(self):
-        devices = read("console", "pi", "steps", "devices.sh")
+        devices = read("console", "setup", "steps", "devices.sh")
         self.assertIn("/bin/chgrp -- input '/sys%p/brightness'", devices)
         self.assertIn("/bin/chmod -- g+w '/sys%p/brightness'", devices)
-        switch = read("console", "pi", "udev", "63-couchmix-switch-hidraw.rules")
+        switch = read("console", "setup", "udev", "63-couchmix-switch-hidraw.rules")
         self.assertIn('SUBSYSTEMS=="hid", KERNELS=="0005:057E:*|0003:057E:*"', switch)
         self.assertIn('OWNER:="root", GROUP:="input", MODE:="0660"', switch)
-        hidraw = read("console", "pi", "udev", "72-couchmix-hidraw.rules")
+        hidraw = read("console", "setup", "udev", "72-couchmix-hidraw.rules")
         self.assertIn('TAG-="uaccess"', hidraw)
         self.assertIn('ENV{COUCHMIX_SWITCH_HIDRAW}!="1", OWNER:="root", GROUP:="root", MODE:="0600"', hidraw)
 
-        pads_rule = read("console", "pi", "udev", "71-couchmix-pads.rules")
+        pads_rule = read("console", "setup", "udev", "71-couchmix-pads.rules")
         self.assertIn("'$attr{phys}'", pads_rule)
         self.assertNotRegex(pads_rule, r'(?<!\')\$attr\{phys\}')
 
-        pad_node = read("console", "pi", "udev", "couchmix-pad-node")
+        pad_node = read("console", "setup", "udev", "couchmix-pad-node")
         self.assertIn("case $major in\n  ''|*[!0-9]*)", pad_node)
         self.assertIn("case $minor in\n  ''|*[!0-9]*)", pad_node)
 
-        reboot = read("console", "pi", "systemd", "couchmix-reboot@.service")
+        reboot = read("console", "setup", "systemd", "couchmix-reboot@.service")
         self.assertIn('_ "%i" "%h"', reboot)
         self.assertNotIn("'%i'", reboot)
         # Verify the sh -c snippet treats $1 as data even if it contains quotes/command substitutions.
@@ -474,13 +474,13 @@ class HardeningAndAudioTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_deploy_and_claim_validate_host_arguments(self):
         for script in ("deploy-component.sh", "claim.sh"):
-            source = read("console", "pi", script)
+            source = read("console", "setup", script)
             calls = [line for line in source.splitlines() if not line.lstrip().startswith("#")
                      and re.search(r"(?:^|[|(\s])(ssh|rsync) ", line)]
             self.assertTrue(calls, script)
             for line in calls:
                 self.assertRegex(line, r"(?:ssh|rsync)(?: [^ ]+)* -- ", f"{script}: {line}")
-        for rel in (("console", "pi", "deploy.sh"), ("console", "pi", "claim.sh")):
+        for rel in (("console", "setup", "deploy.sh"), ("console", "setup", "claim.sh")):
             r = subprocess.run(
                 ["bash", os.path.join(REPO, *rel), "-oProxyCommand=evil"],
                 capture_output=True, text=True,
@@ -548,7 +548,7 @@ class RootfsChecksTest(unittest.TestCase):
         os.makedirs(os.path.join(root, "var", "lib", "dpkg"), exist_ok=True)
         os.makedirs(boot, exist_ok=True)
 
-        steps = read("console", "pi", "steps", "packages.sh")
+        steps = read("console", "setup", "steps", "packages.sh")
         pkgs = list(self.cr.shell_array(steps, "PKGS_CONSOLE"))
         pkgs += [l.strip() for l in read("launcher", "packages.txt").splitlines()
                  if l.strip() and not l.startswith("#")]

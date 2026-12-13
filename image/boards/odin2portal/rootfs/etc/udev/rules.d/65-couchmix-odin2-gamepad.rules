@@ -1,0 +1,3 @@
+# Built-in AYN Odin2 serial gamepad (rsinput): tag as joystick for SDL/udev and
+# suppress libinput mouse classification (which would draw a cursor in labwc).
+SUBSYSTEM=="input", ATTRS{name}=="AYN Odin2 Gamepad", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_INPUT_MOUSE}="", ENV{LIBINPUT_IGNORE_DEVICE}="1"

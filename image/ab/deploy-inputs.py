@@ -9,9 +9,9 @@ import sys
 
 
 INPUTS = (
-    "console/pi/boot/*", "console/pi/labwc/*", "console/pi/pipewire/*",
-    "console/pi/udev/*", "console/pi/wireplumber/*", "console/pi/steps/*.sh",
-    "console/pi/couchmix-hw-check", "console/bt/couchmix_lsto.c",
+    "console/setup/boot/*", "console/setup/labwc/*", "console/setup/pipewire/*",
+    "console/setup/udev/*", "console/setup/wireplumber/*", "console/setup/steps/*.sh",
+    "console/setup/couchmix-hw-check", "console/bt/couchmix_lsto.c",
     "console/updater/artifacts.py", "console/updater/slots.py", "console/updater/healthcheck.py",
     "launcher/packages.txt",
     "system/devmode/*", "system/root/*", "system/updater/*",
@@ -29,7 +29,7 @@ def snapshot(app, component):
             continue
         for path in app.glob(pattern):
             name = path.relative_to(app).as_posix()
-            if name == "console/pi/steps/runner.sh":
+            if name == "console/setup/steps/runner.sh":
                 continue  # refresh console builds the native runner helpers directly
             mode = path.lstat().st_mode
             if stat.S_ISREG(mode):

@@ -760,7 +760,7 @@ class Supervisor:
 
     # ── focus ──
     def hold_raise(self):
-        """The game's window maps below the launcher's (console/pi/labwc/rc.xml),
+        """The game's window maps below the launcher's (console/setup/labwc/rc.xml),
         which may still show the starting screen. Raised with its first
         frame, the game would cover that screen before the launcher had
         cleared it: the launcher's last frame is what a later Home shows

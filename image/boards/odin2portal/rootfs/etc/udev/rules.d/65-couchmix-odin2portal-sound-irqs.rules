@@ -1,0 +1,2 @@
+# Re-pin SoundWire IRQs once ADSP finishes attaching the ALSA sound card.
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC0", RUN+="/usr/local/libexec/couchmix-odin2portal-tune --irqs-only"

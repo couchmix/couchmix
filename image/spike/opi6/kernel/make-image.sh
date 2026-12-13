@@ -50,7 +50,7 @@ dd if=disk.img of=esp.img bs=1M skip=1 count=128 status=none
 mcopy -i esp.img ::/couchmix-boot.txt ::/EFI/couchmix/slots.cfg ::/EFI/couchmix/grubenv .
 printf 'couchmix-boot 1\nboard=opi6\n' | cmp - couchmix-boot.txt
 for vendor in BOOT debian; do
-    mtype -i esp.img "::/EFI/$vendor/grub.cfg" | cmp - "$here/../../../boards/arm64-uefi/grub.cfg.in"
+    mtype -i esp.img "::/EFI/$vendor/grub.cfg" | cmp - "$here/../../../families/arm64-uefi/grub.cfg.in"
 done
 python3 - "$here" <<'PY'
 import json
@@ -77,7 +77,7 @@ def check_env(file, expected):
         raise SystemExit(f"Unexpected {file} or pending update")
 check_env("slots.cfg", f"root_a_uuid={a}\nroot_b_uuid={b}\nroot_a_part=2\nroot_b_part=3\n")
 check_env("grubenv", "committed_slot=A\ntrial_slot=\n")
-menu = (here / "../../../boards/arm64-uefi/grub.cfg.in").read_text()
+menu = (here / "../../../families/arm64-uefi/grub.cfg.in").read_text()
 pos = '            configfile "($root)/boot/couchmix-slot.cfg"'
 if menu.count(pos) != 1:
     raise SystemExit("Unexpected boot selector")

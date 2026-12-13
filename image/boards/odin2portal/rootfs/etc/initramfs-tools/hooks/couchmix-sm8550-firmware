@@ -1,0 +1,23 @@
+#!/bin/bash
+# Bundle early-probed redistributable GPU/VPU/Wi-Fi/BT firmware into the
+# initramfs so msm_dpu and adreno never fail direct firmware load before rootfs
+# mounts. Device-signed AYN DSP/ZAP blobs live on /data and load later.
+set -e
+[ "$1" = "prereqs" ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+for path in \
+    qcom/a740_sqe.fw \
+    qcom/gmu_gen70200.bin \
+    qcom/vpu/vpu30_p4_s7.mbn \
+    qcom/vpu/vpu30_p4.mbn \
+    qcom/sm8550/AYN-Odin2-tplg.bin \
+    qcom/sm8550/QCS8550-AYN-ODIN2-tplg.bin; do
+    add_firmware "$path"
+done
+for f in /lib/firmware/ath12k/WCN7850/hw2.0/*; do
+    [ -f "$f" ] || continue
+    add_firmware "${f#/lib/firmware/}"
+done
+for f in /lib/firmware/qca/hmtbtfw20.tlv /lib/firmware/qca/hmtnv20.*; do
+    [ -e "$f" ] && add_firmware "${f#/lib/firmware/}"
+done

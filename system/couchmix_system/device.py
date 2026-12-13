@@ -56,6 +56,9 @@ def _validate_leds(leds):
             raise ValueError("invalid device capability leds.stick_lights.devices")
 
 
+OPTIONAL_BOOT_FIELDS = ("grow_data", "shared_disk", "esp_sector_size", "dtb", "panels", "kargs")
+
+
 def _validate(doc):
     if not isinstance(doc, dict) or type(doc.get("schema")) is not int or doc["schema"] != 1 or not isinstance(doc.get("board"), str):
         raise ValueError("invalid Couchmix device profile")
@@ -65,26 +68,42 @@ def _validate(doc):
     for key in ("arch", "elf"):
         if doc.get(key) != template[key]:
             raise ValueError(f"incompatible {key} in Couchmix device profile")
+    doc = dict(doc)
     for key in ("family", "boot", "install", "form_factor", "power", "audio", "display", "input", "gpu"):
         if not isinstance(doc.get(key), type(template[key])):
             raise ValueError(f"invalid {key} in Couchmix device profile")
         if isinstance(template[key], dict):
+            section = dict(doc[key])
             for field, expected in template[key].items():
-                value = doc[key].get(field)
+                if key == "boot" and field in OPTIONAL_BOOT_FIELDS and field not in section:
+                    section[field] = copy.deepcopy(expected)
+                    continue
+                value = section.get(field)
                 if type(value) is not type(expected):
                     raise ValueError(f"invalid device capability {key}.{field}")
                 if isinstance(value, list) and not all(isinstance(item, str) and item for item in value):
                     raise ValueError(f"invalid device capability {key}.{field}")
+            doc[key] = section
     boot = doc["boot"]
     if (boot["slots"] not in (["ROOT"], ["ROOT", "BOOT"])
             or boot["karg_backend"] not in ("pi-cmdline", "armbian-env", "grub", "systemd-boot")
             or boot["backend"] not in ("pi-tryboot", "rk-uboot", "uefi-grub", "systemd-boot")
             or boot["card_mount"] != "/boot/couchmix-card"):
         raise ValueError("unsupported Couchmix boot configuration")
+    if "esp_sector_size" in boot and (type(boot["esp_sector_size"]) is not int or boot["esp_sector_size"] not in (512, 4096)):
+        raise ValueError("invalid device capability boot.esp_sector_size")
+    if "dtb" in boot and (not isinstance(boot["dtb"], str) or not boot["dtb"]
+                          or boot["dtb"].startswith("/") or ".." in Path(boot["dtb"]).parts):
+        raise ValueError("invalid device capability boot.dtb")
+    if "panels" in boot and (not isinstance(boot["panels"], list) or not boot["panels"]
+                             or not all(isinstance(p, str) and re.fullmatch(r"[a-z0-9_-]+", p) for p in boot["panels"])):
+        raise ValueError("invalid device capability boot.panels")
+    if "kargs" in boot and (not isinstance(boot["kargs"], str) or not boot["kargs"].strip()):
+        raise ValueError("invalid device capability boot.kargs")
     if "leds" in doc:
         _validate_leds(doc["leds"])
     elif "leds" in template:
-        doc = {**doc, "leds": copy.deepcopy(template["leds"])}
+        doc["leds"] = copy.deepcopy(template["leds"])
     return doc
 
 

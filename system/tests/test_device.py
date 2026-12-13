@@ -27,6 +27,15 @@ class DeviceProfiles(unittest.TestCase):
         profile = device.profile_for("pi5")
         for bad in ({}, dict(profile, boot={}), dict(profile, input=dict(power_button_names=["", None])),
                     dict(profile, schema=True), dict(profile, schema=999), dict(profile, arch="amd64"),
+                    dict(profile, boot={**profile["boot"], "grow_data": "yes"}),
+                    dict(profile, boot={**profile["boot"], "esp_sector_size": 1024}),
+                    dict(profile, boot={**profile["boot"], "esp_sector_size": True}),
+                    dict(profile, boot={**profile["boot"], "dtb": "../evil.dtb"}),
+                    dict(profile, boot={**profile["boot"], "dtb": 123}),
+                    dict(profile, boot={**profile["boot"], "panels": ["../evil"]}),
+                    dict(profile, boot={**profile["boot"], "panels": "vtdr6130"}),
+                    dict(profile, boot={**profile["boot"], "panels": [123]}),
+                    dict(profile, boot={**profile["boot"], "kargs": 123}),
                     dict(profile, leds="bad"),
                     dict(profile, leds={"stick_lights": {"backend": ""}}),
                     dict(profile, leds={"stick_lights": {"backend": "sysfs-multicolor", "devices": ["../evil"]}})):
@@ -34,12 +43,14 @@ class DeviceProfiles(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     device.load_profile()
 
-    def test_older_installed_profile_inherits_optional_leds(self):
-        older = dict(device.profile_for("odin2portal"))
+    def test_older_installed_profile_inherits_optional_leds_and_boot_fields(self):
+        older = json.loads(json.dumps(device.profile_for("odin2portal")))
         older.pop("leds", None)
+        for field in device.OPTIONAL_BOOT_FIELDS:
+            older["boot"].pop(field, None)
         with patch.object(device, "trusted_text", return_value=json.dumps(older)):
             loaded = device.load_profile()
-            self.assertEqual(loaded["leds"], device.profile_for("odin2portal")["leds"])
+            self.assertEqual(loaded, device.profile_for("odin2portal"))
 
     def test_legacy_release_dt_and_simulator(self):
         with tempfile.TemporaryDirectory() as tmp:

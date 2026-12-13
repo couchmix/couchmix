@@ -8,8 +8,8 @@ import time
 import unittest
 
 CONSOLE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-STEP = os.path.join(CONSOLE, "pi", "steps", "boot.sh")
-DROPIN = os.path.join(CONSOLE, "pi", "boot", "getty-tty1.conf")
+STEP = os.path.join(CONSOLE, "setup", "steps", "boot.sh")
+DROPIN = os.path.join(CONSOLE, "setup", "boot", "getty-tty1.conf")
 
 # Trixie's /usr/lib/systemd/system/systemd-user-sessions.service, its
 # ExecStart moved into the fake root.

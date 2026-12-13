@@ -1,0 +1,5 @@
+# Armbian's panel-chipone-icna35xx initializes brightness=4096 (0x1000), which
+# overflows the ICNA3512 12-bit DBV register (0x000..0xFFF) to 0x000 (pitch
+# black). Clamp brightness below the vendor 3413 ceiling at udev add and after
+# systemd-backlight restore.
+ACTION=="add", SUBSYSTEM=="backlight", KERNEL=="ae96000.dsi.0", RUN+="/bin/chgrp video /sys%p/brightness", RUN+="/bin/chmod 0664 /sys%p/brightness", ATTR{brightness}="2400"

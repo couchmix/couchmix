@@ -2244,13 +2244,13 @@ def has_group(name):
                      "needs Linux, root (for mknod) and an input group, as the console has (in the sim: "
                      "groupadd -f input first)")
 class PadNodeTest(unittest.TestCase):
-    """pi/udev/couchmix-pad-node, as udev runs it on the console for each
+    """setup/udev/couchmix-pad-node, as udev runs it on the console for each
     clone (71-couchmix-pads.rules): its node made as event<slot>, from its
     phys, over one the slot's last clone left; a remove takes only the
     node of the device removed, which may have lost its name to the
     slot's next clone by then. In a directory of the test's own."""
 
-    SCRIPT = os.path.join(os.path.dirname(HERE), "pi", "udev", "couchmix-pad-node")
+    SCRIPT = os.path.join(os.path.dirname(HERE), "setup", "udev", "couchmix-pad-node")
 
     def setUp(self):
         self.dir = os.path.join(tempfile.mkdtemp(prefix="cmx-input-padnode-"), "pads")
@@ -2523,7 +2523,7 @@ class LogFile(unittest.TestCase):
 class PadNodeValidationTest(unittest.TestCase):
     """couchmix-pad-node argument validation before mknod (needs only sh)."""
 
-    SCRIPT = os.path.join(os.path.dirname(HERE), "pi", "udev", "couchmix-pad-node")
+    SCRIPT = os.path.join(os.path.dirname(HERE), "setup", "udev", "couchmix-pad-node")
 
     @unittest.skipUnless(shutil.which("sh"), "needs sh")
     def test_major_and_minor_validated_separately(self):

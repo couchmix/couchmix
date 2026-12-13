@@ -14,7 +14,9 @@ with mock.patch.object(sys, "path", [str(Path(__file__).resolve().parents[2] / "
 
 class Build(unittest.TestCase):
     def test_pi_growth_checks_firmware_provenance_before_touching_the_disk(self):
+        profile = firstboot.device.profile_for("pi5")
         with (mock.patch.object(Path, "read_text", return_value="BOARD=pi5\nLAYOUT=ab\nSLOT=A"),
+              mock.patch.object(firstboot.device, "load_profile", return_value=profile),
               mock.patch.object(firstboot.bootdisk, "mounted_partition", return_value=Path("/sys/mmcblk0p4")),
               mock.patch.object(firstboot.bootdisk, "verify_pi_root", side_effect=ValueError("ambiguous")) as guard,
               mock.patch.object(firstboot, "partition_table") as partition_table):
@@ -26,7 +28,9 @@ class Build(unittest.TestCase):
     def test_installed_pc_keeps_its_full_size_data_partition_mounted(self):
         disk = Path("/sys/block/nvme0n1")
         partitions = [disk / f"nvme0n1p{n}" for n in (2, 4, 1)]
+        profile = firstboot.device.profile_for("x86_64")
         with mock.patch.object(Path, "read_text", side_effect=("BOARD=x86_64\nLAYOUT=ab\n", "1", "4", "2")), \
+                mock.patch.object(firstboot.device, "load_profile", return_value=profile), \
                 mock.patch.object(firstboot.bootdisk, "mounted_partition", side_effect=partitions), \
                 mock.patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1)) as run, \
                 mock.patch.object(firstboot, "finish") as finish:

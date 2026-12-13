@@ -1,0 +1,14 @@
+# Adreno 740 devfreq and hot IRQ tuning at boot.
+[Unit]
+Description=Apply Odin 2 Portal SM8550 GPU and IRQ performance tuning
+ConditionVirtualization=!container
+After=local-fs.target sys-kernel-debug.mount couchmix-odin2portal-firmware.service
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/couchmix-odin2portal-tune
+
+[Install]
+WantedBy=multi-user.target

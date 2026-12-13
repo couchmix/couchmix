@@ -139,7 +139,7 @@ def run(args, mode, profile, previous):
     from pi import claim
     from runner import jail, manifest
     holder = claim.holder()
-    check(args.who and holder and holder["who"] == args.who, "claim this console first with pi/claim.sh")
+    check(args.who and holder and holder["who"] == args.who, "claim this console first with setup/claim.sh")
     windows = subprocess.check_output(["wlrctl", "toplevel", "list"], text=True, timeout=3)
     check("couchmix-game:" not in windows, "close the running game before testing")
     print(f"Running {mode} with {profile}", flush=True)

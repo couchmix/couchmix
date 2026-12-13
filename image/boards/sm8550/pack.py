@@ -1,1 +1,0 @@
-../arm64-uefi/pack.py

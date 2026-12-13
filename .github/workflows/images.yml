@@ -4,7 +4,7 @@ on:
   pull_request:
     paths:
       - 'image/**'
-      - 'console/pi/**'
+      - 'console/setup/**'
       - 'console/supervisor/itch_config.py'
       - 'launcher/systemd/**'
       - 'launcher/packages.txt'
@@ -153,7 +153,7 @@ jobs:
         if: github.event_name == 'pull_request'
         with:
           path: image/cache/base-*
-          key: image-base-${{ runner.arch }}-${{ hashFiles('image/base.sh', 'console/pi/steps/packages.sh', 'launcher/packages.txt', 'image/builder/Dockerfile') }}
+          key: image-base-${{ runner.arch }}-${{ hashFiles('image/base.sh', 'console/setup/steps/packages.sh', 'launcher/packages.txt', 'image/builder/Dockerfile') }}
 
       - uses: actions/cache@v4
         if: github.event_name == 'pull_request' && env.PUBLIC_IMAGE == '1' && matrix.arch == 'arm64'
@@ -233,7 +233,7 @@ jobs:
           docker run --rm -v "$PWD:/repo:ro" -e BOARD debian:trixie-slim sh -ec '
             apt-get update -qq
             apt-get install -y --no-install-recommends qemu-system-x86 u-boot-qemu u-boot-tools fdisk dosfstools mtools e2fsprogs device-tree-compiler python3
-            /repo/image/boards/rk3588/test-selector.sh "$BOARD"'
+            /repo/image/families/rk3588/test-selector.sh "$BOARD"'
 
       - name: Verify PC installation and repair under UEFI Secure Boot
         if: matrix.board == 'x86_64'

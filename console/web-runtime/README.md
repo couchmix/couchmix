@@ -58,7 +58,7 @@ python3 console/web-runtime/build.py arm64 /tmp/runtime --sdk podman --rootfs /p
 node --test console/web-runtime/tests/server.test.cjs
 ```
 
-Claim the device with `console/pi/claim.sh`. Copy the staged runtime,
+Claim the device with `console/setup/claim.sh`. Copy the staged runtime,
 `probe/` and `tests/board.py` into a private scratch directory there.
 From that directory run the following with the name on the claim and the
 appropriate Wayland display.

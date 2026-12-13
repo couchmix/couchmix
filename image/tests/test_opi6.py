@@ -212,7 +212,7 @@ class OrangePi6(unittest.TestCase):
     def test_firstboot_only_grows_data_on_a_standalone_esp_disk(self):
         with patch.object(sys, "path", [str(REPO / "system/couchmix_system"), *sys.path]):
             firstboot = runpy.run_path(str(REPO / "image/firstboot/couchmix-firstboot"))
-        pack = runpy.run_path(str(REPO / "image/boards/arm64-uefi/pack.py"))
+        pack = runpy.run_path(str(REPO / "image/families/arm64-uefi/pack.py"))
         labels = firstboot["layout"](["BOARD=opi6", "LAYOUT=ab"])
         self.assertEqual(labels, ["COUCHMIX", "ROOT_A", "ROOT_B", "DATA"])
         with tempfile.TemporaryDirectory() as tmp:

@@ -14,7 +14,7 @@ be selected automatically once the console is online.
   - The answer counts only if it's one of the picker's zones (tzdata's
     zone.tab) with its TZif file here. It's set through systemd-timedated
     (`timedatectl set-timezone`), which polkit lets the console's user do
-    and nothing else of timedated's (the rule console/pi/steps/time.sh
+    and nothing else of timedated's (the rule console/setup/steps/time.sh
     writes). Then the marker goes: it's never looked up again, here or
     after a restart. The how-file (~/couchmix/time-zone.json) says it was
     looked up, so Settings can say so after a restart too.

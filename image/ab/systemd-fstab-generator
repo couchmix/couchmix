@@ -6,6 +6,7 @@ import sys
 
 sys.path.insert(0, "/usr/local/lib/couchmix-platform")
 from bootdisk import mounted_partition, resolved_fstab, verify_pi_root
+from device import load_profile
 
 GENERATOR = "/usr/lib/systemd/system-generators/systemd-fstab-generator"
 
@@ -20,7 +21,7 @@ def main():
             out = Path(sys.argv[1])
             try:
                 root = mounted_partition("/")
-                if "BOARD=pi5" in fields:
+                if load_profile()["boot"]["backend"] == "pi-tryboot":
                     verify_pi_root(root)
                 resolved = resolved_fstab(fstab, root)
             except (ValueError, OSError) as error:
