@@ -89,65 +89,46 @@
         </article>
       </div>
 
-      <!-- Row 3: Publish CLI (Black) + Share (Silver) -->
-      <div class="bento__row">
-        <article class="card card--black">
-          <div class="card__visual card__visual--cli">
-            <pre class="terminal" aria-label="Couchmix CLI commands"><code><span class="tok-prompt">$</span> <span class="tok-cmd">couchmix dev</span>
-<span class="tok-prompt">$</span> <span class="tok-bin">couchmix</span> <span class="tok-arg">release</span> <span class="tok-cmd">v0.1.0</span></code></pre>
-          </div>
-          <h2 class="card__title">Publish games to GitHub with one command.</h2>
-        </article>
-
-        <article class="card card--yellow" id="share-games">
-          <div class="card__visual card__visual--share">
-            <div class="share-diagram">
-              <svg
-                class="share-diagram__svg"
-                viewBox="0 0 380 124"
-                fill="none"
-                role="img"
-                aria-label="Console connected through GitHub to a friend's console"
-              >
-                <defs>
-                  <image id="share-console" href="{{ asset('assets/hero-console.svg') }}#share" width="90" height="70"/>
-                  <filter id="node-shadow" x="-20%" y="-20%" width="140%" height="150%">
-                    <feDropShadow dx="0" dy="5" stdDeviation="5" flood-color="#5C4400" flood-opacity="0.16"/>
-                  </filter>
-                </defs>
-
-                <!-- Left <-> Center bidirectional link -->
-                <line x1="106" y1="60" x2="152" y2="60" stroke="#14151A" stroke-opacity="0.45" stroke-width="1.9" stroke-dasharray="3 4" stroke-linecap="round"/>
-                <path d="M111 54.5L105 60l6 5.5" stroke="#14151A" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M147 54.5L153 60l-6 5.5" stroke="#14151A" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-
-                <!-- Center <-> Right bidirectional link -->
-                <line x1="228" y1="60" x2="274" y2="60" stroke="#14151A" stroke-opacity="0.45" stroke-width="1.9" stroke-dasharray="3 4" stroke-linecap="round"/>
-                <path d="M233 54.5L227 60l6 5.5" stroke="#14151A" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-                <path d="M269 54.5L275 60l-6 5.5" stroke="#14151A" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-
-                <!-- Stem from GitHub hub down to URL pill -->
-                <line x1="190" y1="90" x2="190" y2="122" stroke="#14151A" stroke-opacity="0.35" stroke-width="1.7" stroke-dasharray="3 3" stroke-linecap="round"/>
-
-                <use href="#share-console" x="11" y="25"/>
-                <use href="#share-console" x="279" y="25"/>
-
-                <!-- Center GitHub Hub -->
-                <g filter="url(#node-shadow)">
-                  <circle cx="190" cy="60" r="28" fill="#0A0A0C" stroke="#FFFFFF" stroke-width="3"/>
-                  <g transform="translate(176, 46) scale(1.75)" fill="#FFFFFF">
-                    <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
-                  </g>
-                </g>
-
-              </svg>
-
-              <div class="repo-pill">
-                <span class="repo-pill__url"><span class="repo-pill__host">github.com/</span>your/game</span>
+      <!-- Row 3: Playtest + Share -->
+      <div class="bento__row" id="playtest">
+        <a class="card card--black" href="{{ developer_url }}docs/develop/playtest/" aria-labelledby="playtest-title">
+          <div class="card__visual">
+            <div class="playtest-editor">
+              <p class="playtest-prompt">Let's add a double jump</p>
+              <div class="playtest-reply">
+                <svg width="17" height="17" viewBox="0 0 16 16" fill="#a5bcd1" aria-hidden="true">
+                  <path d="M6 3Q6.7 8.3 12 9Q6.7 9.7 6 15Q5.3 9.7 0 9Q5.3 8.3 6 3M12 0Q12.5 3.5 16 4Q12.5 4.5 12 8Q11.5 4.5 8 4Q11.5 3.5 12 0"/>
+                </svg>
+                <p>Double jump added! <code>couchmix dev</code> is running. Try it on your console.</p>
               </div>
             </div>
           </div>
-          <h2 class="card__title">Share with friends and fans.</h2>
+          <h2 class="card__title" id="playtest-title">Code on your computer. Play on your console.</h2>
+        </a>
+
+        <article class="card card--yellow" id="share-games">
+          <div class="card__visual">
+            <svg class="share-diagram" viewBox="0 0 380 144" fill="none" aria-hidden="true">
+              <defs>
+                <image id="share-console" href="{{ asset('assets/hero-console.svg') }}#share" width="90" height="70"/>
+                <g id="share-path" stroke="#14151A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M106 72H119C136 72 132 37 149 37H154M119 72C136 72 132 107 149 107H154" stroke-opacity=".55" stroke-dasharray="3 4"/>
+                  <path d="M111 66l-6 6 6 6M149 31l6 6-6 6M149 101l6 6-6 6"/>
+                </g>
+              </defs>
+              <use href="#share-console" x="11" y="37"/>
+              <use href="#share-console" x="279" y="37"/>
+              <use href="#share-path"/>
+              <use href="#share-path" transform="translate(380) scale(-1 1)"/>
+              <g class="share-providers">
+                <circle cx="190" cy="37" r="28" fill="#0A0A0C" stroke="white" stroke-width="3"/>
+                <use href="#github-icon" transform="translate(175 22) scale(1.875)" fill="white"/>
+                <circle cx="190" cy="107" r="28" fill="#FA5C5C" stroke="white" stroke-width="3"/>
+                <image href="{{ asset('assets/itchio-textless-white.svg') }}" x="174" y="92" width="32" height="30"/>
+              </g>
+            </svg>
+          </div>
+          <h2 class="card__title">Share with friends and fans on GitHub or itch.io.</h2>
         </article>
       </div>
 

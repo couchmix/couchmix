@@ -494,88 +494,62 @@ a:focus-visible {
               radial-gradient(circle at 9px 3px, var(--ink) 1px, transparent 1.3px);
 }
 
-/* Visual 5: Terminal */
-.card__visual--cli {
-  padding-block: 10px 24px;
+/* Visual 5: Edit on a computer and playtest on the console */
+#playtest {
+  scroll-margin-top: var(--gap);
 }
 
-.terminal {
-  width: min(100%, 360px);
-  padding: 18px 22px;
-  border-radius: 13px;
-  background: #14161b;
-  border: 1px solid #2b2e37;
-  font-family: var(--font-mono);
-  font-size: clamp(0.86rem, 1.35vw, 1rem);
-  font-weight: 500;
-  line-height: 1.72;
-  color: #e6e8ee;
-  overflow-x: auto;
+#playtest .card__title {
+  text-wrap: balance;
 }
 
-.tok-prompt {
-  color: #6d7382;
-  user-select: none;
-}
-
-.tok-cmd {
-  color: #e8eaf0;
-}
-
-.tok-bin {
-  color: #4ade80;
-}
-
-.tok-arg {
-  color: #ff6230;
-}
-
-/* Visual 6: Share vector diagram (console <-> GitHub <-> console) */
-.card__visual--share {
-  padding-block: 6px 16px;
-}
-
-.share-diagram {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+.playtest-editor {
   width: 100%;
 }
 
-.share-diagram__svg {
+.playtest-prompt {
+  width: fit-content;
+  margin: 0 0 12px auto;
+  padding: 10px 15px;
+  border-radius: 20px 20px 4px 20px;
+  background: #30445a;
+  color: #f2f6fa;
+  font-size: 0.94rem;
+  font-weight: 700;
+}
+
+.playtest-reply {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 9px;
+  width: min(86%, 316px);
+  padding: 12px 15px;
+  border-radius: 20px 20px 20px 4px;
+  background: #1c1d24;
+  color: #f2f3f8;
+  font-size: 0.94rem;
+  line-height: 1.4;
+  text-wrap: pretty;
+}
+
+.playtest-reply svg {
+  margin-top: 2px;
+}
+
+.playtest-reply code {
+  font: 500 0.9em var(--font-mono);
+  white-space: nowrap;
+  color: #4ade80;
+}
+
+/* Visual 6: Share through GitHub or itch.io */
+.share-diagram {
   width: min(100%, 356px);
   height: auto;
-  overflow: visible;
 }
 
-.repo-pill {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 16px;
-  border-radius: 999px;
-  background: #ffffff;
-  border: 1.5px solid #d7dbe4;
-  box-shadow:
-    0 1px 2px rgba(10, 10, 12, 0.04),
-    0 6px 16px rgba(10, 10, 12, 0.06);
-  font-family: var(--font-mono);
-  font-size: clamp(0.79rem, 1.05vw, 0.88rem);
-  font-weight: 600;
-  color: var(--ink);
-  letter-spacing: -0.02em;
-}
-
-.repo-pill__host {
-  color: #6b7180;
-  font-weight: 500;
-}
-
-.card--yellow .repo-pill {
-  border-color: rgba(10, 10, 12, 0.14);
-  box-shadow:
-    0 1px 2px rgba(92, 68, 0, 0.08),
-    0 6px 16px rgba(92, 68, 0, 0.14);
+.share-providers {
+  filter: drop-shadow(0 5px 5px rgb(92 68 0 / 16%));
 }
 
 /* Row 4: Bring Your Own Hardware comparison card */

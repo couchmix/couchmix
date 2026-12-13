@@ -172,7 +172,7 @@ tier = "Modern 3D"
 
 [ayn-odin-2-portal.specs]
 processor = "Snapdragon 8 Gen 2 · 8 cores up to 3.2 GHz"
-# Chip-level estimates for the Snapdragon 8 Gen 2, as in the Odin 2 comparison.
+# Chip-level estimates for the Snapdragon 8 Gen 2.
 gpu = { value = 2.09, label = "~2.09 TF" }
 bw = { value = 67, label = "~67 GB/s" }
 # Portal Geekbench 6 multi-core result: https://browser.geekbench.com/v6/cpu/16440561
@@ -324,23 +324,6 @@ price = { value = 500, label = "$500" }
 
 [nintendo-switch-2.comparison]
 group = "console"
-
-[ayn-odin-2]
-name = "AYN Odin 2"
-type = "Handheld"
-arch = "ARM64"
-tier = "Modern 3D"
-
-[ayn-odin-2.specs]
-processor = "8c X3/A715/A510 @ 3.2 GHz"
-gpu = { value = 2.09, label = "2.09 TF" }
-cpu = { value = 5400, label = "5.4k GB6" }
-ram = { value = 16, label = "8–16 GB", base = 8 }
-bw = { value = 67, label = "67 GB/s" }
-price = { value = 300, label = "~$300" }
-
-[ayn-odin-2.comparison]
-group = "couchmix"
 
 [orange-pi-6]
 name = "Orange Pi 6"
