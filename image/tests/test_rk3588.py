@@ -138,6 +138,45 @@ class SelectorUpdates(unittest.TestCase):
         self.assertNotIn("sched_rt_runtime_us", sysctl)
         self.assertNotIn("vm.swappiness", sysctl)
 
+    def test_rk3588_zram_activates_lzo_rle_or_lz4_capped_at_4gib(self):
+        tune = FAMILIES / "rk3588/couchmix-rk3588-tune"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            zram = root / "sys/block/zram0"
+            zram.mkdir(parents=True)
+            (zram / "comp_algorithm").write_text("[lzo-rle] lzo zstd\n")
+            (zram / "disksize").write_text("0\n")
+            proc = root / "proc"
+            (proc / "sys/vm").mkdir(parents=True)
+            (proc / "sys/vm/page-cluster").write_text("3\n")
+            (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n")
+            (proc / "meminfo").write_text("MemTotal:       16384000 kB\n")
+            calls = root / "calls.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("mkswap", "swapon"):
+                t = bin_dir / tool
+                t.write_text(f"#!/bin/sh\necho {tool} \"$*\" >> \"{calls}\"\n")
+                t.chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "SYSFS_ROOT": str(root / "sys"),
+                "PROC_ROOT": str(proc),
+            }
+            subprocess.run(["bash", str(tune), "zram"], env=env, check=True)
+            self.assertEqual((zram / "comp_algorithm").read_text().strip(), "lzo-rle")
+            self.assertEqual((zram / "disksize").read_text().strip(), str(4 * 1024 * 1024 * 1024))
+            self.assertEqual((proc / "sys/vm/page-cluster").read_text().strip(), "0")
+            self.assertEqual(calls.read_text().splitlines(), [
+                "mkswap -q /dev/zram0",
+                "swapon -p 100 /dev/zram0",
+            ])
+
+            # Second run with active swap is a no-op.
+            (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t4194300\t0\t100\n")
+            subprocess.run(["bash", str(tune), "zram"], env=env, check=True)
+            self.assertEqual(len(calls.read_text().splitlines()), 2)
+
 
 class DiskPacking(unittest.TestCase):
     def setUp(self):

@@ -49,6 +49,46 @@ tune_npu() {
     fi
 }
 
+tune_zram() {
+    # Activate compressed ZRAM swap (up to half of RAM, capped at 4 GiB) if no
+    # swap exists. Prefer lz4 when compiled in, otherwise fall back to lzo-rle
+    # (the RK3588 vendor 6.1 kernel's built-in fast default).
+    local sys_root=${SYSFS_ROOT:-/sys} proc_root=${PROC_ROOT:-/proc}
+    local swaps="$proc_root/swaps" zram="$sys_root/block/zram0"
+    local mem_kb zram_bytes max_bytes algos
+    if [ -s "$swaps" ] && [ "$(wc -l < "$swaps")" -gt 1 ]; then
+        return 0
+    fi
+    if [ ! -e "$zram/disksize" ]; then
+        modprobe zram num_devices=1 2>/dev/null || return 0
+    fi
+    if [ ! -w "$zram/disksize" ] || [ "$(cat "$zram/disksize" 2>/dev/null || echo 0)" != 0 ]; then
+        return 0
+    fi
+    mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$proc_root/meminfo" 2>/dev/null || echo 0)
+    zram_bytes=$(( (mem_kb / 2) * 1024 ))
+    max_bytes=$(( 4 * 1024 * 1024 * 1024 ))
+    if [ "$zram_bytes" -gt "$max_bytes" ]; then
+        zram_bytes=$max_bytes
+    fi
+    if [ "$zram_bytes" -lt $(( 256 * 1024 * 1024 )) ]; then
+        return 0
+    fi
+    algos=$(cat "$zram/comp_algorithm" 2>/dev/null || true)
+    case " $algos " in
+        *" lz4 "*|*" [lz4] "*) echo lz4 > "$zram/comp_algorithm" 2>/dev/null || true ;;
+        *" lzo-rle "*|*" [lzo-rle] "*) echo lzo-rle > "$zram/comp_algorithm" 2>/dev/null || true ;;
+    esac
+    echo "$zram_bytes" > "$zram/disksize"
+    if command -v mkswap >/dev/null 2>&1 && command -v swapon >/dev/null 2>&1; then
+        mkswap -q /dev/zram0 && swapon -p 100 /dev/zram0 || \
+            echo "couchmix-rk3588-tune: failed to activate /dev/zram0" >&2
+    fi
+    if [ -w "$proc_root/sys/vm/page-cluster" ]; then
+        echo 0 > "$proc_root/sys/vm/page-cluster" 2>/dev/null || true
+    fi
+}
+
 tune_cpu_and_irqs() {
     # Lock all CPU clusters to performance (1.8 GHz A55, 2.304 GHz A76) without
     # clamping scaling_min_freq so thermal cooling (85 C trip) stays unconstrained.
@@ -87,14 +127,18 @@ case "${1:-all}" in
         pin_irq "mmc0|mmc1|xhci|ehci|ohci" 4
         pin_irq "ttyS9|i2s|fde80000\.hdmi|fde50000\.dp" 8
         ;;
+    zram)
+        tune_zram
+        ;;
     all)
         tune_cpu_and_irqs
         tune_panthor
         tune_dmc
         tune_npu
+        tune_zram
         ;;
     *)
-        echo "usage: $0 [all|devfreq <name>|irqs]" >&2
+        echo "usage: $0 [all|devfreq <name>|irqs|zram]" >&2
         exit 2
         ;;
 esac

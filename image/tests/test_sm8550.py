@@ -505,6 +505,37 @@ class OdinPerformanceTuningTests(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("polling_interval", err.getvalue())
 
+    def test_tune_zram_activates_lz4_swap_and_is_idempotent(self):
+        self._put(self.sys_root / "block/zram0/comp_algorithm", "[lzo-rle] lzo lz4 zstd\n")
+        self._put(self.sys_root / "block/zram0/disksize", "0\n")
+        self._put(self.proc_root / "swaps", "Filename\tType\tSize\tUsed\tPriority\n")
+        self._put(self.proc_root / "meminfo", "MemTotal:       12288000 kB\n")
+        self._put(self.proc_root / "sys/vm/page-cluster", "3\n")
+        ran = []
+
+        def fake_run(cmd, **kwargs):
+            ran.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        state, errors = tune.tune_zram(
+            self.sys_root, self.proc_root, run=fake_run, which=lambda name: f"/sbin/{name}"
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(state, "4096MiB/lz4")
+        self.assertEqual((self.sys_root / "block/zram0/comp_algorithm").read_text().strip(), "lz4")
+        self.assertEqual((self.sys_root / "block/zram0/disksize").read_text().strip(), str(4 * 1024 * 1024 * 1024))
+        self.assertEqual((self.proc_root / "sys/vm/page-cluster").read_text().strip(), "0")
+        self.assertEqual(ran, [
+            ["/sbin/mkswap", "-q", "/dev/zram0"],
+            ["/sbin/swapon", "-p", "100", "/dev/zram0"],
+        ])
+
+        # Active swap makes a second run idempotent.
+        self._put(self.proc_root / "swaps", "Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t4194300\t0\t100\n")
+        state2, errors2 = tune.tune_zram(self.sys_root, self.proc_root, run=fake_run, which=lambda name: f"/sbin/{name}")
+        self.assertEqual((state2, errors2), ("already-active", []))
+        self.assertEqual(len(ran), 2)
+
     def test_bsp_rt_isolation_and_game_bus_preservation(self):
         board_dir = REPO / "image/boards/odin2portal"
         rootfs = board_dir / "rootfs"

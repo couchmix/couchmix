@@ -728,7 +728,10 @@ def check_packages(img, repo, family):
         check_root_files(img, repo, [
             ("/usr/local/libexec/couchmix-odin2portal-firmware",
              "image/boards/odin2portal/extract-firmware.py", 0o755),
+            ("/usr/local/libexec/couchmix-odin2portal-tune",
+             "image/boards/odin2portal/tune-odin2portal.py", 0o755),
         ])
+        check("Odin 2 Portal tuning service enabled", bool(img.wanted("couchmix-odin2portal-tune.service")))
         check("qcom_q6v5_pas deferred until device firmware extraction",
               "blacklist qcom_q6v5_pas" in img.read("/etc/modprobe.d/couchmix-odin2portal-firmware.conf", "")
               and bool(img.wanted("couchmix-odin2portal-firmware.service")))
