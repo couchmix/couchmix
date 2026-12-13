@@ -333,7 +333,7 @@ a:focus-visible {
 
 .card--emerald {
   background: var(--emerald);
-  color: #ffffff;
+  color: var(--ink);
 }
 
 @media (prefers-color-scheme: light) {
@@ -377,9 +377,10 @@ a:focus-visible {
   font-weight: 800;
   line-height: 1.26;
   letter-spacing: -0.02em;
+  text-wrap: balance;
 }
 
-/* Visual 1: Setup accessories */
+/* Setup accessories */
 .card__visual--hardware {
   padding-top: 2px;
   padding-bottom: 10px;
@@ -390,15 +391,7 @@ a:focus-visible {
   height: auto;
 }
 
-/* Visual 2: GitHub octocat (Install) */
-.card__visual--octocat {
-  align-items: flex-start;
-  justify-content: flex-start;
-  padding-top: 2px;
-  padding-bottom: 42px;
-}
-
-/* Visual 3: Controllers (Play) */
+/* Controllers */
 .card__visual--controllers {
   padding-top: 6px;
   padding-bottom: 14px;
@@ -486,13 +479,9 @@ a:focus-visible {
               radial-gradient(circle at 9px 3px, var(--ink) 1px, transparent 1.3px);
 }
 
-/* Visual 5: Edit on a computer and playtest on the console */
+/* Edit on a computer and playtest on the console */
 #playtest {
   scroll-margin-top: var(--gap);
-}
-
-#playtest .card__title {
-  text-wrap: balance;
 }
 
 .playtest-editor {
@@ -534,7 +523,7 @@ a:focus-visible {
   color: #4ade80;
 }
 
-/* Visual 6: Share through GitHub or itch.io */
+/* Share through GitHub or itch.io */
 .share-diagram {
   width: min(100%, 356px);
   height: auto;
@@ -1285,10 +1274,6 @@ details[open] > summary::before {
 
   .card {
     min-height: 210px;
-  }
-
-  .card__visual--octocat {
-    padding-bottom: 28px;
   }
 
   .topbar__inner {

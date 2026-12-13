@@ -1,6 +1,6 @@
 {% extends "base.html.j2" %}
 {% set title = "Couchmix — A modern, open game console" %}
-{% set description = "A modern, open console for players and builders. Install games straight from GitHub, build with your favorite engine, and play on your TV or handheld." %}
+{% set description = "A modern, open console for players and builders. Play on your TV or handheld, build games in the engine you love, and support your favorite creators directly." %}
 {% macro device_name(device, link_class) -%}
   {%- if device.guide is defined -%}
     <a class="{{ link_class }}" href="{{ devices_url }}{{ device.slug }}/">{{ device.name }}</a>
@@ -32,7 +32,7 @@
   <main class="container" id="features" tabindex="-1">
 
     <section class="bento" aria-label="Couchmix features">
-      <!-- Row 1: Set up + Install -->
+      <!-- Row 1: Set up + Play -->
       <div class="bento__row">
         <a class="card card--pink" href="{{ guides_url }}" aria-labelledby="setup-title">
           <div class="card__visual card__visual--hardware">
@@ -47,18 +47,6 @@
           <h2 class="card__title" id="setup-title">Set up your couchmix console in minutes.</h2>
         </a>
 
-        <article class="card card--emerald">
-          <div class="card__visual card__visual--octocat" aria-hidden="true">
-            <svg viewBox="0 0 16 16" width="56" height="56" fill="currentColor">
-              <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
-            </svg>
-          </div>
-          <h2 class="card__title">Install games straight from GitHub.</h2>
-        </article>
-      </div>
-
-      <!-- Row 2: Play + Build -->
-      <div class="bento__row">
         <a class="card card--cobalt" href="{{ root }}first-time-setup/" aria-labelledby="controllers-title">
           <div class="card__visual card__visual--controllers">
             <img
@@ -73,7 +61,10 @@
           </div>
           <h2 class="card__title" id="controllers-title">Play with Switch Pro, Xbox, and PlayStation controllers.</h2>
         </a>
+      </div>
 
+      <!-- Row 2: Build + Playtest -->
+      <div class="bento__row">
         <article class="card engine-card" id="game-engines" aria-labelledby="engines-title">
           <h2 class="card__title" id="engines-title">Build games with the engines you love.</h2>
           <div class="engine-groups">
@@ -87,11 +78,8 @@
             </div>
           </div>
         </article>
-      </div>
 
-      <!-- Row 3: Playtest + Share -->
-      <div class="bento__row" id="playtest">
-        <a class="card card--black" href="{{ developer_url }}docs/develop/playtest/" aria-labelledby="playtest-title">
+        <a class="card card--black" id="playtest" href="{{ developer_url }}docs/develop/playtest/" aria-labelledby="playtest-title">
           <div class="card__visual">
             <div class="playtest-editor">
               <p class="playtest-prompt">Let's add a double jump</p>
@@ -105,7 +93,10 @@
           </div>
           <h2 class="card__title" id="playtest-title">Code on your computer. Play on your console.</h2>
         </a>
+      </div>
 
+      <!-- Row 3: Share + Support -->
+      <div class="bento__row">
         <article class="card card--yellow" id="share-games">
           <div class="card__visual">
             <svg class="share-diagram" viewBox="0 0 380 144" fill="none" aria-hidden="true">
@@ -129,6 +120,20 @@
             </svg>
           </div>
           <h2 class="card__title">Share with friends and fans on GitHub or itch.io.</h2>
+        </article>
+
+        <article class="card card--emerald" id="support-creators">
+          <div class="card__visual">
+            <img
+              src="{{ asset('assets/creator-support.svg') }}"
+              alt="Choose “Support developer” where available, then scan the QR code on your TV to open the creator’s funding page on your phone."
+              width="356"
+              height="144"
+              loading="lazy"
+              decoding="async"
+            >
+          </div>
+          <h2 class="card__title">Support your favorite creators directly.</h2>
         </article>
       </div>
 

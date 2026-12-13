@@ -54,6 +54,10 @@
     repeating-linear-gradient(0deg, transparent 0 4px, #a4baff0b 4px 5px);
 }
 
+#support-creators {
+  --emerald: #006849;
+}
+
 .card--pink {
   background-image: radial-gradient(#34692530 1px, transparent 1.2px);
   background-size: 10px 10px;
