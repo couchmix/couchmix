@@ -16,8 +16,7 @@ One [web build](/docs/build/web/) works on both processors.
 | [Radxa ROCK 5C](https://couchmix.gg/devices/rock-5c/) | Mali-G610 MC4 | `arm64` |
 | [Orange Pi 5B](https://couchmix.gg/devices/orange-pi-5b/) | Mali-G610 MC4 | `arm64` |
 | [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/) | Adreno 740 | `arm64` |
-| [wo-we H7](https://couchmix.gg/devices/wo-we-h7/) | Radeon Vega 8 | `amd64` |
-| Other x86-64 PCs | Varies by model | `amd64` |
+| [x86-64 PC](https://couchmix.gg/devices/x86-64/) | Varies by model | `amd64` |
 
 The Pi 5 needs [16 KiB alignment](/docs/reference/runtime/#native-binaries)
 for ARM64 executables and libraries. The ROCK 5C Lite lacks the GPU in the

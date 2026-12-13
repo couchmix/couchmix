@@ -130,7 +130,7 @@ name = "wo-we H7"
 type = "Mini PC"
 arch = "x86_64"
 tier = "2D & Light 3D"
-full_name = "wo-we H7 Mini PC"
+guide_slug = "x86-64"
 
 [wo-we-h7.specs]
 processor = "4c Zen+ @ 4.0 GHz"
@@ -149,20 +149,12 @@ price_usd = 240 # Fallback estimate for 8 GB / 256 GB
 title = "wo-we H7 Mini PC (Ryzen 3 3200G)"
 configuration = "Ryzen 3 3200G · 8 GB RAM · 256 GB SSD"
 primary_variant = "8 GB / 256 GB"
+photo = { file = "wo-we-h7.webp", width = 900, height = 600, credit = "Starry Hope", source = "https://www.starryhope.com/minipcs/models/wo-we-h7/" }
+install_note = "Tap F7 at startup to choose the Couchmix USB stick."
 
 [wo-we-h7.shop.retailers]
 "wo-we" = { url = "https://www.wo-we.com/products/wo-we-am4-upgradeable-cpu-h7-mini-pc-amd-ryzen-3-3200g-8gb-256gb-2-2-5g-lan-triple-display-4k-60hz-full-65w-power-4c-4t-3200mhz-ddr4-nvme-ssd-wifi-6e-bt-5-2-hdmi-dp-usb-c-compact-mini-computer", variant = "8 GB / 256 GB", variant_id = "57940577747127" }
 "Amazon US" = "https://www.amazon.com/dp/B0HKHFWRQ8"
-
-[wo-we-h7.guide]
-show_in_picker = false
-setup_time = "15–20 minutes"
-difficulty = [{ level = "Intermediate" }]
-intro = "Press F7 at startup and choose the USB stick in the H7’s boot menu. Try Couchmix on your TV, then use your controller to install it on the internal SSD when you’re ready."
-photo = { file = "wo-we-h7.webp", width = 900, height = 600, alt = "Silver wo-we H7 mini PC viewed from the front, with the power button and USB ports visible." }
-board = "x86_64"
-setup_cost = "$200–$235"
-description = "Complete Couchmix setup guide for the wo-we H7 Mini PC: where to buy, required accessories, estimated time, step-by-step live USB tryout and internal NVMe installation, and tested hardware details."
 
 [ayn-odin-2-portal]
 name = "AYN Odin 2 Portal"
@@ -260,8 +252,9 @@ group = "console"
 [minisforum-um780l-slim]
 name = "MINISFORUM UM780L Slim"
 type = "Mini PC"
-arch = "x86"
+arch = "x86_64"
 tier = "Modern 3D"
+guide_slug = "x86-64"
 
 [minisforum-um780l-slim.specs]
 processor = "8c/16t Zen 4 @ 5.1 GHz"

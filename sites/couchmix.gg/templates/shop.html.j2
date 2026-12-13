@@ -94,6 +94,9 @@
       </tbody>
     </table>
     {% if specs.bw is defined and specs.bw.note is defined %}<p>*{{ specs.bw.note }}</p>{% endif %}
+    {% if device.shop.photo.credit is defined %}
+    <p>Photo from <a href="{{ device.shop.photo.source }}">{{ device.shop.photo.credit }}</a>.</p>
+    {% endif %}
   </div>
 {% endmacro %}
 
@@ -171,13 +174,13 @@
         {% for slug, device in listings.items() %}
         <article class="shop-product" data-models="{{ slug }}" data-price="{{ device.shop.effective_price_usd }}">
           <div class="shop-photo">
-            <img src="{{ root }}{{ asset('assets/' ~ device.guide.photo.file) }}" width="{{ device.guide.photo.width }}" height="{{ device.guide.photo.height }}" alt="">
+            <img src="{{ root }}{{ asset('assets/' ~ device.shop.photo.file) }}" width="{{ device.shop.photo.width }}" height="{{ device.shop.photo.height }}" alt="">
           </div>
           <div class="shop-product-heading">
             <h2>{{ device.shop.title | default(device.full_name) }}</h2>
             {{ estimate(device.shop.effective_price_usd, 'shop-price-tag') }}
           </div>
-          <p class="shop-difficulty">Setup difficulty {{ setup_difficulty(device.guide.difficulty[0]) }}</p>
+          <p class="shop-difficulty">Setup difficulty {{ setup_difficulty(device.shop.difficulty) }}</p>
           <div class="shop-actions">
             {{ disclosure('Where to buy', 'the ' ~ device.name, 'retailers-' ~ slug, 'shop-buy') }}
             {{ disclosure('Info', 'about ' ~ device.name, 'info-' ~ slug, 'shop-info') }}
@@ -186,7 +189,7 @@
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v5m8-5v5M5 8h14m-13 0v4a6 6 0 0 0 12 0V8m-6 10v4"/></svg>
                 Accessories<span class="sr-only"> for {{ device.name }}</span>
               </a>
-              <a href="{{ devices_url }}{{ slug }}/">
+              <a href="{{ devices_url }}{{ device.guide_slug }}/">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 6 3.5 2 4v15c4-.5 7 0 10 2 3-2 6-2.5 10-2V4c-4-.5-7 0-10 2Zm0 0v15"/></svg>
                 Setup<span class="sr-only"> for {{ device.name }}</span>
               </a>
@@ -214,7 +217,7 @@
               {% set device = listings[slug] %}
               <li>
                 <a class="shop-parts-link" href="?device={{ slug }}&amp;items=accessories#catalog">
-                  <img src="{{ root }}{{ asset('assets/' ~ device.guide.photo.file | replace('.webp', '-cutout.webp')) }}" alt="" width="36" height="24" loading="lazy" decoding="async">
+                  <img src="{{ root }}{{ asset('assets/' ~ device.shop.photo.file | replace('.webp', '-cutout.webp')) }}" alt="" width="36" height="24" loading="lazy" decoding="async">
                   <span><span class="sr-only">Filter accessories for </span>{{ device.name }}</span>
                 </a>
               </li>

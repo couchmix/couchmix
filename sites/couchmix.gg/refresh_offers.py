@@ -457,7 +457,7 @@ def collect_tracked_entries():
 
     tracked = []
     for slug, device in devices.items():
-        if "guide" not in device or "shop" not in device:
+        if "shop" not in device:
             continue
         for entry in iter_retailer_entries(device["shop"].get("retailers", {})):
             if entry["tracked"]:

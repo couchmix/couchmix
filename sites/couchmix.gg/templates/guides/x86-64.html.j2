@@ -37,12 +37,29 @@
 {% endblock %}
 
 {% block setup %}
-{% include "guides/_x86-usb.html.j2" %}
+<h3 id="write-usb">1. Make a Couchmix USB stick</h3>
+<p><strong>Writing the installer erases the USB stick.</strong> Check the drive model and capacity before you confirm. You’ll choose whether to install on the internal drive after booting from USB.</p>
+<div data-tabs>
+  <div class="manual-tabs" role="tablist" aria-label="USB writing tool">
+    <button type="button" role="tab" data-tab="cli" id="cli-tab" aria-controls="cli-panel" aria-selected="true">Couchmix CLI</button>
+    <button type="button" role="tab" data-tab="gui" id="gui-tab" aria-controls="gui-panel" aria-selected="false" tabindex="-1">Etcher or Rufus</button>
+  </div>
+  <div role="tabpanel" data-panel="cli" id="cli-panel" aria-labelledby="cli-tab" tabindex="0">
+    <p>Plug the USB stick into your computer and install the CLI.</p>
+    {{ cli_installers() }}
+    {{ command('Write the live USB stick', 'couchmix flash --board ' ~ device.guide.board ~ ' --no-prepare') }}
+    <p>Select the USB stick from the numbered list and confirm the erase prompt. The CLI downloads the <code>x86_64</code> image, writes the stick, and verifies the result. Eject the stick when the command finishes.</p>
+    {{ wifi_setup() }}
+  </div>
+  <div role="tabpanel" data-panel="gui" id="gui-panel" aria-labelledby="gui-tab" tabindex="0" hidden>
+    <p>Download <code>couchmix-launcher-x86_64-*.img.xz</code> from the <a href="https://github.com/couchmix/couchmix/releases/latest" target="_blank" rel="noopener">latest Couchmix release</a>. Open balenaEtcher or Rufus, select the image and your USB stick, and write it. Choose <strong>DD Image mode</strong> if Rufus asks. Eject the stick when it finishes.</p>
+  </div>
+</div>
 
 <h3 id="boot-usb">2. Boot the PC from USB</h3>
 <ol>
   <li>Connect the display, keyboard, and Couchmix USB stick. Turn on the display and select the input connected to your PC.</li>
-  <li>Start or restart the PC. Open the one-time boot menu with the key shown at startup. The key varies by model. Check your PC’s manual if the prompt goes by too quickly.</li>
+  <li>Start or restart the PC. Press the key shown at startup to open the one-time boot menu. On the wo-we H7, tap <strong>F7</strong> as soon as you turn it on. For other models, check your PC’s manual if you miss the prompt.</li>
   <li>Select the <strong>UEFI</strong> entry for the USB stick and press <strong>Enter</strong>. Leave the stick connected.</li>
   <li>When Couchmix starts, plug in a controller or <a href="{{ root }}first-time-setup/#pair-controller">pair a Bluetooth controller</a>.</li>
 </ol>
@@ -69,6 +86,7 @@
 <details>
   <summary>The PC starts the usual operating system</summary>
   <p>Connect the stick directly to a USB port before powering on. Open the boot menu and look for the stick under UEFI devices. If the stick is missing, check that you wrote the image with a flashing tool. Copying the downloaded file onto the stick won’t make a bootable drive.</p>
+  <p>If you miss the boot menu, try a wired USB keyboard. In Windows, you can also go to <strong>Settings → System → Recovery → Advanced startup → Restart now</strong>, then select <strong>Use a device</strong> and choose the USB stick.</p>
 </details>
 <details>
   <summary>Secure Boot rejects the USB stick</summary>
@@ -77,6 +95,10 @@
 <details>
   <summary>The TV has no picture or sound</summary>
   <p>Check the TV input and try another HDMI or DisplayPort connector. On a desktop with integrated graphics, try the motherboard’s display output. Test sound in a game with the TV connected before the PC starts.</p>
+</details>
+<details>
+  <summary>No Wi-Fi networks appear on the wo-we H7</summary>
+  <p>If you’re using an older USB stick, write the latest <code>x86_64</code> release and try again. The H7’s MediaTek MT7902 Wi-Fi adapter needs the <code>mt7921e</code> driver from Linux 7.1 or later.</p>
 </details>
 <details>
   <summary>The installer can’t find my internal drive</summary>
@@ -90,5 +112,6 @@
 {% endblock %}
 
 {% block tested %}
-<p>The <a href="{{ devices_url }}wo-we-h7/#tested">wo-we H7 Mini PC</a> is one tested configuration. The same USB image works across different PC models. Graphics, Wi-Fi, Bluetooth, and audio support depend on the components in your PC. Use <strong>Try from USB</strong> to check your setup.</p>
+<p>We tested this setup on the <a href="{{ shop_url }}?device=wo-we-h7">wo-we H7</a> and the MINISFORUM UM780L Slim.</p>
+<p>Graphics, Wi-Fi, Bluetooth, and audio support depend on the components in your PC. Choose <strong>Try from USB</strong> to check them before installing.</p>
 {% endblock %}

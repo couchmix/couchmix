@@ -26,7 +26,7 @@
         <h2 class="hw-section__title" id="device-guides-title">I have a device</h2>
         <p class="hw-section__desc">Choose your device to start setup.</p>
         <ul>
-          {% for device in guides if device.guide.get('show_in_picker', true) %}
+          {% for device in guides %}
           <li><a href="{{ devices_url }}{{ device.slug }}/">{{ device.full_name }}</a></li>
           {% endfor %}
         </ul>

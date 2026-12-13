@@ -112,6 +112,14 @@ def load_devices():
         device["slug"] = slug
         device.setdefault("full_name", device["name"])
         device.setdefault("specs", {})
+        if "guide" in device:
+            device["guide_slug"] = slug
+        if "guide_slug" in device and "guide" not in devices.get(device["guide_slug"], {}):
+            raise ValueError(f"Unknown setup guide for {slug}: {device['guide_slug']}")
+        if "shop" in device:
+            guide = devices[device["guide_slug"]]["guide"]
+            device["shop"].setdefault("photo", guide["photo"])
+            device["shop"]["difficulty"] = guide["difficulty"][0]
     return list(devices.values())
 
 
@@ -290,7 +298,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
            guides=guides, type_icons=TYPE_ICONS)
     render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
     redirect("developers/", DEVELOPER_URL + "docs/")
-    listings = {device["slug"]: device for device in guides if "shop" in device}
+    listings = {device["slug"]: device for device in devices if "shop" in device}
     with SHOP.open("rb") as source:
         shop = tomllib.load(source)
     prepare_shop_devices(listings, offers_map)

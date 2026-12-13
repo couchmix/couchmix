@@ -111,7 +111,7 @@ name = "SanDisk Ultra Fit USB drive"
 search = "SanDisk Ultra Fit 32GB USB 3.1 flash drive"
 price_usd = 17
 devices = ["wo-we-h7"]
-note = "Write the H7 installer to a 32 GB stick and keep it for recovery."
+note = "Write the Couchmix x86-64 installer to a 32 GB stick and keep it for recovery."
 
 [[accessories]]
 slug = "ddr4-3200-8gb-sodimm"

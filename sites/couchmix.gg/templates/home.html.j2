@@ -2,8 +2,8 @@
 {% set title = "Couchmix — A modern, open game console" %}
 {% set description = "A modern, open console for players and builders. Play on your TV or handheld, build games in the engine you love, and support your favorite creators directly." %}
 {% macro device_name(device, link_class) -%}
-  {%- if device.guide is defined -%}
-    <a class="{{ link_class }}" href="{{ devices_url }}{{ device.slug }}/">{{ device.name }}</a>
+  {%- if device.guide_slug is defined -%}
+    <a class="{{ link_class }}" href="{{ devices_url }}{{ device.guide_slug }}/">{{ device.name }}</a>
   {%- else -%}
     {{ device.name }}
   {%- endif -%}

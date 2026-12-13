@@ -68,12 +68,16 @@ login and live purchases.
   Every device keeps its hardware specs under `<slug>.specs` (CPU, GPU, memory,
   bandwidth and fallback comparison price), which both the homepage comparison
   and the shop Info panel read. A `guide` entry publishes a guide at
-  `devices/<slug>/` and adds its links to the homepage and directory. A
+  `devices/<slug>/` and adds its links to the homepage and directory. For a
+  model that uses an existing guide, set `guide_slug` on the device instead.
+  For example, the wo-we H7 and MINISFORUM UM780L Slim both use `"x86-64"`. A
   `comparison` entry adds the device to the homepage chart and table, and can
   name a `reference_offer` (`{ retailer, variant }`) so the BYOH price tracks a
   specific configuration in `offers.json` without being skewed by other SKUs.
   Guide `setup_cost` includes the accessories in the guide.
-- The shop at `devices/shop/` lists devices with both a guide and a `shop` entry. Record the tested
+- The shop at `devices/shop/` lists devices with a `shop` entry. Each listing
+  uses the setup difficulty and photo from its own or shared guide. Set
+  `shop.photo` to show a model-specific image. Record the tested
   configuration, fallback `price_usd`, `primary_variant` and retailer listings
   there. Plain URL strings stay untracked "Where to buy" links (good for category
   or search pages); structured `{ url, variant, variant_id }` entries (or a list

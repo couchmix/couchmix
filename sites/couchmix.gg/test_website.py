@@ -327,13 +327,34 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertNotIn('data-models="x86-64"', shop)
         self.assertNotIn("?device=x86-64", guide)
 
-        h7 = pages[build.DIST / "devices/wo-we-h7/index.html"]
-        for html in (guide, h7):
-            self.assertIn('data-copy="couchmix flash --board x86_64 --no-prepare"', html)
-            self.assertIn('couchmix-launcher-x86_64-*.img.xz', html)
+        self.assertIn('data-copy="couchmix flash --board x86_64 --no-prepare"', guide)
+        self.assertIn('couchmix-launcher-x86_64-*.img.xz', guide)
         self.assertIn('href="../../first-time-setup/#pair-controller"', guide)
         self.assertIn('href="../../first-time-setup/#tv-and-network"', guide)
-        self.assertIn('data-models="wo-we-h7"', shop)
+
+    def test_mini_pcs_share_one_x86_guide(self):
+        pages = build.render_pages()
+        home = pages[build.DIST / "index.html"]
+        guide = pages[build.DIST / "devices/x86-64/index.html"]
+        self.assertIn('id="repair"', guide)
+        tested = guide.split('<section id="tested"')[1]
+        for slug, name in (("wo-we-h7", "wo-we H7"), ("minisforum-um780l-slim", "MINISFORUM UM780L Slim")):
+            self.assertIn(name, tested)
+            self.assertIn(f'href="devices/x86-64/">{name}</a>', home)
+            self.assertNotIn(build.DIST / f"devices/{slug}/index.html", pages)
+            self.assertNotIn(build.DIST / f"hardware/{slug}/index.html", pages)
+            for page in ("index.html", "devices/index.html", "devices/guides/index.html",
+                         "devices/shop/index.html", "sitemap.xml"):
+                self.assertNotIn(f"devices/{slug}/", pages[build.DIST / page])
+
+    def test_h7_keeps_its_shop_listing_and_tracked_offer(self):
+        shop = build.render_pages()[build.DIST / "devices/shop/index.html"]
+        h7 = shop.split('data-models="wo-we-h7"')[1].split("</article>")[0]
+        self.assertIn('href="../../devices/x86-64/"', h7)
+        self.assertIn("Intermediate", h7)
+        self.assertIn("assets/wo-we-h7.webp", h7)
+        self.assertIn("assets/wo-we-h7-cutout.webp", shop)
+        self.assertTrue(any(entry["item_slug"] == "wo-we-h7" for entry in refresh_offers.collect_tracked_entries()))
 
     def test_odin_portal_routes_to_its_guide_and_handheld_setup(self):
         pages = build.render_pages()
