@@ -21,7 +21,7 @@ from couchmix_launcher.console import Console  # noqa: E402
 from test_console import Base, Sock, game  # noqa: E402
 
 
-def screen(off_s=300, power="on", outputs=(), sleep_s=900, poweroff_s=14400, resume_seq=0):
+def screen(off_s=300, power="on", outputs=(), sleep_s=900, poweroff_s=0, resume_seq=0):
     """couchmix-system's "system" event, with only what these read."""
     idle_power = {"sleep_s": sleep_s, "poweroff_s": poweroff_s}
     if resume_seq:
@@ -193,6 +193,15 @@ class Sleep(LivingBase):
         c = self.connect()
         c.on_system(screen(off_s=0, poweroff_s=0))
         self.idle(7200, step=60)
+        self.assertEqual(c.sleep, "awake")
+
+    def test_wired_console_stays_on_by_default(self):
+        c = self.connect()
+        c.on_system(screen())
+        self.idle(20000, step=60)
+        self.assertEqual(c.sleep, "off")
+        self.assertIsNone(self.system.last("power"))
+        self.pad("confirm")
         self.assertEqual(c.sleep, "awake")
 
     def test_auto_poweroff_after_four_hours_even_with_screen_off_never(self):

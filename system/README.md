@@ -85,15 +85,26 @@ patching labwc itself.
   to relock the console and for an expiring Local Dev playtest to save
   and exit. It then blanks the display and stick lights, arms
   `/sys/class/rtc/rtc0/wakealarm` for periodic silent battery checks and
-  calls `systemctl --no-ask-password suspend`. If the battery drains to
-  8% or lower the console saves and shuts down. On user resume (detected via
+  calls `systemctl --no-ask-password suspend`. On battery, the handheld
+  saves and shuts down after 4 hours asleep or when a check finds 8%
+  charge or less, whichever comes first. If the handheld is charging at
+  a check, the service resets the timer and puts it back to sleep.
+  On user resume (detected via
   `CLOCK_BOOTTIME - CLOCK_MONOTONIC`), the service relocks the console
   again in case the supervisor was unavailable before sleep, and restores
   the display and stick lights.
-  Idle power defaults are auto-sleep after 15 minutes (`power.sleep_s`: 900)
-  on undocked suspend-capable handhelds and auto-shut down after 4 hours
-  (`power.poweroff_s`: 14400) on wired consoles and docked handhelds.
   `--power-dry-run` asks logind `CanReboot`/`CanPowerOff`/`CanSuspend`/`CanRebootToFirmwareSetup` instead.
+- **Idle power:** defaults to sleep after 15 minutes (`power.sleep_s`: 900)
+  on undocked handhelds that support suspend, even while charging.
+  Wired consoles and docked handhelds stay on by default
+  (`power.poweroff_s`: 0) so a controller press can wake the display.
+  **Settings > Power > Auto shut down** offers Never, 30 minutes, 1 hour,
+  2 hours or 4 hours.
+
+  Existing consoles keep any valid `poweroff_s` in `~/couchmix/settings.json`.
+  Older releases saved the 4-hour default (14400) even when you only
+  changed the volume. That value looks the same as an explicit choice.
+  Select **Never** to disable a saved timer.
 - **Wi-Fi:** NetworkManager does it, through `nmcli`, as the console's user
   (the factory image supplies the polkit rule). A new
   network gets a connection of its own, autoconnect off until it works;

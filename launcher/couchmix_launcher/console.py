@@ -250,7 +250,7 @@ AUTO_SLEEP_CHOICES = [(300, "5 minutes"), (600, "10 minutes"), (900, "15 minutes
 AUTO_SLEEP_DEFAULT = 900
 AUTO_POWEROFF_CHOICES = [(1800, "30 minutes"), (3600, "1 hour"), (7200, "2 hours"), (14400, "4 hours"),
                          (0, "Never")]
-AUTO_POWEROFF_DEFAULT = 14400
+AUTO_POWEROFF_DEFAULT = 0
 DIM_FLOOR_S = 120  # dimming comes a third of the way in, but not before this
 SLEEP_LEVELS = ("awake", "dim", "off")
 # couchmix-system couldn't turn the output on (wlopm failed or hung): asked

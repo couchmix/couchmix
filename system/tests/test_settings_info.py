@@ -38,7 +38,7 @@ class SettingsFile(unittest.TestCase):
                                "display": {"overrides": {"TV": "1280x720@60000", "Bad": 5}}, "extra": 1}))
         self.assertEqual(load(self.path), {"display": {"overrides": {"TV": "1280x720@60000"},
                                                        "screen_off_s": 300},
-                                           "power": {"sleep_s": 900, "poweroff_s": 14400},
+                                           "power": {"sleep_s": 900, "poweroff_s": 0},
                                            "sound": {"volume": 40, "muted": False}})
         self.write(json.dumps({"sound": {"volume": 300, "muted": True}}))
         self.assertEqual(load(self.path)["sound"], {"volume": 80, "muted": True})
@@ -70,11 +70,20 @@ class SettingsFile(unittest.TestCase):
         def power(p):
             self.write(json.dumps({"power": p}))
             return load(self.path)["power"]
-        self.assertEqual(power({}), {"sleep_s": 900, "poweroff_s": 14400})
+        self.assertEqual(power({}), {"sleep_s": 900, "poweroff_s": 0})
         self.assertEqual(power({"sleep_s": 1800, "poweroff_s": 7200}), {"sleep_s": 1800, "poweroff_s": 7200})
         self.assertEqual(power({"sleep_s": 0, "poweroff_s": 0}), {"sleep_s": 0, "poweroff_s": 0})
         for bad in (5, 86401, -1, 900.0, True, "900", None):
-            self.assertEqual(power({"sleep_s": bad, "poweroff_s": bad}), {"sleep_s": 900, "poweroff_s": 14400}, bad)
+            self.assertEqual(power({"sleep_s": bad, "poweroff_s": bad}), {"sleep_s": 900, "poweroff_s": 0}, bad)
+
+    def test_saved_four_hour_poweroff_survives_a_volume_change(self):
+        # The old default and a deliberate four-hour choice look identical on disk.
+        self.write('{"power": {"poweroff_s": 14400}}')
+        s = Settings(self.path, lambda *a, **k: None)
+        s.data["sound"]["volume"] = 35
+        s.save()
+        self.assertTrue(s.flush())
+        self.assertEqual(load(self.path)["power"]["poweroff_s"], 14400)
 
     def test_saved_and_read_back(self):
         s = Settings(self.path, lambda *a, **k: None)

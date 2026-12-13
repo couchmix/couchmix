@@ -324,16 +324,24 @@ class SettingsScreen(SystemBase):
         self.to("power")
         self.assertEqual(self.rows(0), {"Restart": "", "Shut down": ""})
         self.assertEqual(c.settings_view()["groups"][1]["label"], "Auto shut down")
-        self.assertEqual(self.rows(1), {"4 hours": ""})
+        self.assertEqual(self.rows(1), {"Never": ""})
         self.to("power", "Shut down")
         self.press("confirm")
         self.assertEqual((c.power_ask, c.dialog_view()["focus"]), ("poweroff", "no"))
         self.press("back")
-        self.to("power", "4 hours")
+        self.to("power", "Never")
         self.press("confirm")
-        self.assertEqual(c.picker_view()["title"], "Auto shut down")
-        self.press("up", "confirm")  # 2 hours
+        picker = c.picker_view()
+        self.assertEqual(picker["title"], "Auto shut down")
+        self.assertEqual([r["label"] for r in picker["rows"]],
+                         ["30 minutes", "1 hour", "2 hours", "4 hours", "Never"])
+        self.assertEqual([r["label"] for r in picker["rows"] if r["check"]], ["Never"])
+        self.press("up", "up", "confirm")  # 2 hours
         self.assertEqual(self.system.last("set_auto_poweroff"), {"cmd": "set_auto_poweroff", "seconds": 7200})
+        c.on_system({**system_state(), "idle_power": {"poweroff_s": 7200}})
+        self.assertEqual(self.rows(1), {"2 hours": ""})
+        self.press("confirm", "down", "down", "confirm")
+        self.assertEqual(self.system.last("set_auto_poweroff"), {"cmd": "set_auto_poweroff", "seconds": 0})
 
     def test_without_couchmix_system(self):
         self.system.up = False

@@ -3,12 +3,12 @@
   {"display": {"overrides": {"<EDID name>": "1280x720@60000"},
                "screen_off_s": 300},
    "sound": {"volume": 80, "muted": false},
-   "power": {"sleep_s": 900, "poweroff_s": 14400}}
+   "power": {"sleep_s": 900, "poweroff_s": 0}}
 
-screen_off_s is how long the launcher waits with no press before the display's
-output goes off (0: never). power.sleep_s (handhelds with suspend) and
-power.poweroff_s (wired consoles) are the idle timeouts before sleeping or
-shutting down cleanly (0: never).
+After screen_off_s of inactivity, the launcher turns off the display output.
+Undocked handhelds suspend after power.sleep_s. Wired consoles and docked
+handhelds shut down after power.poweroff_s. Zero disables the respective
+timer, so idle shutdown is off by default.
 
 Written atomically: a temporary file next to it, fsynced, renamed over it,
 and the directory fsynced. On a thread of its own, because an fsync can
@@ -25,7 +25,7 @@ import threading
 
 DEFAULTS = {"display": {"overrides": {}, "screen_off_s": 300},
             "sound": {"volume": 80, "muted": False},
-            "power": {"sleep_s": 900, "poweroff_s": 14400}}
+            "power": {"sleep_s": 900, "poweroff_s": 0}}
 
 
 def is_int(v):

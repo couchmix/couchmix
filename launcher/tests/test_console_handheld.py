@@ -280,7 +280,7 @@ class HandheldFirstSetup(NetBase):
 class HandheldSleepAndPower(SystemBase):
     def odin_state(self, **extra):
         return {**system_state(), "device": ODIN_DEVICE, "display": ODIN_DSI_DISPLAY,
-                "idle_power": {"sleep_s": 900, "poweroff_s": 14400}, **extra}
+                "idle_power": {"sleep_s": 900, "poweroff_s": 0}, **extra}
 
     def idle(self, seconds, step=5.0):
         end = self.clock() + seconds
@@ -327,7 +327,7 @@ class HandheldSleepAndPower(SystemBase):
 
         # System announces going -> then resumes with resume_seq=1: wakes silently with no error toast.
         c.on_system(self.odin_state(power={"action": "suspend", "state": "going", "detail": None}))
-        c.on_system(self.odin_state(power=None, idle_power={"sleep_s": 900, "poweroff_s": 14400, "resume_seq": 1}))
+        c.on_system(self.odin_state(idle_power={"resume_seq": 1}))
         self.assertIsNone(c.powering)
         self.assertEqual(c.sleep, "awake")
         self.assertEqual(c.toasts_said, [])
@@ -339,7 +339,7 @@ class HandheldSleepAndPower(SystemBase):
         off_disp = {**ODIN_DSI_DISPLAY, "screen": {"off_s": 300, "power": "off"}}
         c.on_system(self.odin_state(display=off_disp, power={"action": "suspend", "state": "going", "detail": None}))
         self.assertEqual([m for m in self.system.sent if m["cmd"] == "screen_power"], [])
-        c.on_system(self.odin_state(power=None, idle_power={"sleep_s": 900, "poweroff_s": 14400, "resume_seq": 1}))
+        c.on_system(self.odin_state(idle_power={"resume_seq": 1}))
         self.assertIsNone(c.powering)
         self.assertEqual(c.sleep, "awake")
 
@@ -382,17 +382,15 @@ class HandheldSleepAndPower(SystemBase):
         self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
 
         # Resume resets idle clock; a running game blocks auto sleep indefinitely.
-        c.on_system(self.odin_state(power=None, idle_power={"sleep_s": 900, "poweroff_s": 14400, "resume_seq": 1}))
+        c.on_system(self.odin_state(idle_power={"resume_seq": 1}))
         self.system.sent.clear()
         c.on_sup({"event": "state", "state": "running", "game": "a1"})
         self.idle(3600, step=60)
         self.assertIsNone(self.system.last("power"))
 
-    def test_docked_handheld_pauses_auto_sleep_and_uses_auto_poweroff(self):
+    def test_docked_handheld_pauses_auto_sleep_and_stays_on_by_default(self):
         c = self.connect()
-        docked = {**system_state(), "device": ODIN_DEVICE,
-                  "idle_power": {"sleep_s": 900, "poweroff_s": 14400}}
-        c.on_system(docked)
+        c.on_system({**system_state(), "device": ODIN_DEVICE})
         self.assertTrue(c.is_docked())
 
         # Settings > Power keeps Sleep action, switches idle picker to Auto shut down with docked note.
@@ -401,25 +399,26 @@ class HandheldSleepAndPower(SystemBase):
         groups = c.settings_view()["groups"]
         self.assertEqual([r["label"] for r in groups[0]["rows"]], ["Sleep", "Restart", "Shut down"])
         self.assertEqual(groups[1]["label"], "Auto shut down")
-        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["4 hours"])
+        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["Never"])
         self.assertIn("docked", groups[1]["note"])
 
-        # Idle 30 minutes while docked: TV output goes off at 5m, but does NOT suspend at 15m.
-        self.idle(1800, step=30)
+        self.idle(14410, step=60)
         self.assertEqual(c.sleep, "off")
         self.assertIsNone(self.system.last("power"))
 
-        # After 4 hours total idle while docked: shuts down cleanly.
-        self.idle(12610, step=60)
-        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
-
         # Undocking back to DSI-1 restores Auto sleep (15m).
-        c.powering = None
-        c.idle_power_sent = False
-        self.system.sent.clear()
         c.on_system(self.odin_state())
         self.assertFalse(c.is_docked())
         self.assertEqual(c.settings_view()["groups"][1]["label"], "Auto sleep")
+
+    def test_docked_handheld_honors_auto_poweroff_when_enabled(self):
+        c = self.connect()
+        c.on_system({**system_state(), "device": ODIN_DEVICE,
+                     "idle_power": {"sleep_s": 900, "poweroff_s": 14400}})
+        self.idle(14390, step=60)
+        self.assertIsNone(self.system.last("power"))
+        self.idle(15)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
 
     def test_long_suspend_across_rtc_checks_does_not_false_timeout(self):
         c = self.connect()
@@ -440,7 +439,7 @@ class HandheldSleepAndPower(SystemBase):
         self.assertEqual(c.sleep, "off")
         self.assertIsNone(self.system.last("screen_power"))
         self.assertEqual(c.toasts_said, [])
-        c.on_system(self.odin_state(power=None, idle_power={"sleep_s": 900, "poweroff_s": 14400, "resume_seq": 1}))
+        c.on_system(self.odin_state(idle_power={"resume_seq": 1}))
         self.assertIsNone(c.powering)
         self.assertEqual(c.sleep, "awake")
         self.assertEqual(c.toasts_said, [])
@@ -466,11 +465,11 @@ class HandheldSleepAndPower(SystemBase):
 
         # Handheld: auto-sleep blocked while inhibited, then fires 15m after release.
         c2 = self.connect()
-        c2.on_system(self.odin_state(idle_power={"sleep_s": 900, "poweroff_s": 14400, "inhibited": True}))
+        c2.on_system(self.odin_state(idle_power={"inhibited": True}))
         self.system.sent.clear()
         self.idle(1800, step=30)
         self.assertIsNone(self.system.last("power"))
-        c2.on_system(self.odin_state(idle_power={"sleep_s": 900, "poweroff_s": 14400}))
+        c2.on_system(self.odin_state())
         self.idle(880, step=20)
         self.assertIsNone(self.system.last("power"))
         self.idle(30, step=5)

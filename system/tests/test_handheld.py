@@ -491,21 +491,24 @@ class HandheldServiceTests(unittest.TestCase):
                 cli = Lines(args.listen)
                 first = cli.wait(lambda m: m.get("event") == "system")
                 self.assertTrue(first["device"]["power"]["can_suspend"])
-                self.assertEqual(first["idle_power"], {"sleep_s": 900, "poweroff_s": 14400})
+                self.assertEqual(first["idle_power"], {"sleep_s": 900, "poweroff_s": 0})
 
                 # Set auto sleep and auto poweroff, validate bad values, verify persistence.
                 self.assertEqual(cli.call("set_auto_sleep", seconds=1800),
                                  {"ok": True, "seconds": 1800, "reply_to": "set_auto_sleep"})
-                self.assertEqual(cli.call("set_auto_poweroff", seconds=0),
-                                 {"ok": True, "seconds": 0, "reply_to": "set_auto_poweroff"})
-                ev = cli.state(lambda m: m["idle_power"] == {"sleep_s": 1800, "poweroff_s": 0})
+                self.assertEqual(cli.call("set_auto_poweroff", seconds=14400),
+                                 {"ok": True, "seconds": 14400, "reply_to": "set_auto_poweroff"})
+                timers = {"sleep_s": 1800, "poweroff_s": 14400}
+                ev = cli.state(lambda m: m["idle_power"] == timers)
                 self.assertIsNotNone(ev)
                 self.assertFalse(cli.call("set_auto_sleep", seconds=5)["ok"])
                 self.assertFalse(cli.call("set_auto_poweroff", seconds=True)["ok"])
-                self.assertEqual(cli.call("status")["idle_power"], {"sleep_s": 1800, "poweroff_s": 0})
-                svc.settings.flush()
+                self.assertEqual(cli.call("status")["idle_power"], timers)
+                self.assertTrue(svc.settings.flush())
                 with open(args.settings) as f:
-                    self.assertEqual(json.load(f)["power"], {"sleep_s": 1800, "poweroff_s": 0})
+                    self.assertEqual(json.load(f)["power"], timers)
+                self.assertTrue(cli.call("set_auto_poweroff", seconds=0)["ok"])
+                self.assertEqual(cli.call("status")["idle_power"]["poweroff_s"], 0)
 
                 # Suspend with a paused game in memory: does not quit the game, blanks display,
                 # calls systemctl suspend, detects boottime jump, restores display & increments resume_seq.
@@ -674,9 +677,9 @@ class HandheldServiceTests(unittest.TestCase):
                     _write(os.path.join(rtc_dir, "since_epoch"), f"{epoch[0]}\n")
                     _write(os.path.join(rtc_dir, "wakealarm"), "\n")
                     offset[0] += 3600.0
-                    # On the second silent wake, battery has drained to 6%.
+                    # On the second silent wake, battery has reached the 8% cutoff.
                     if suspend_count[0] == 2:
-                        _write(os.path.join(ps_dir, "battery", "capacity"), "6\n")
+                        _write(os.path.join(ps_dir, "battery", "capacity"), "8\n")
                     return subprocess.CompletedProcess(cmd, 0, "", "")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
 
@@ -709,7 +712,7 @@ class HandheldServiceTests(unittest.TestCase):
                 sup_sent = self.paused_supervisor(svc)
                 self.assertEqual(cli.call("power", action="suspend"), {"ok": True, "reply_to": "power"})
 
-                # First RTC wake (60%) silently re-suspends; second RTC wake (6%) cleanly quits paused
+                # First RTC wake (60%) silently re-suspends; second RTC wake (8%) cleanly quits paused
                 # game and triggers poweroff — never turning the display on or incrementing resume_seq.
                 ev = cli.wait(lambda m: m.get("event") == "system"
                               and (m.get("power") or {}).get("action") == "poweroff"
@@ -1226,7 +1229,16 @@ class SpuriousResumeTests(unittest.TestCase):
                 svc.request_stop()
                 th.join(5.0)
 
-    def test_discharging_sleep_powers_off_after_max_duration_clamping_rtc_alarm(self):
+    def test_discharging_sleep_powers_off_on_first_four_hour_alarm_even_if_early(self):
+        for slept_s in (14400, 14398):
+            with self.subTest(slept_s=slept_s):
+                self._check_discharging_sleep(rtc_sleep_s=slept_s, expected_alarms=[14400])
+
+    def test_discharging_sleep_clamps_rtc_alarm_after_spurious_wake(self):
+        # Round the remaining 4399.75 seconds up to a whole RTC second.
+        self._check_discharging_sleep(spurious_s=10000.25, rtc_sleep_s=4400, expected_alarms=[14400, 4400])
+
+    def _check_discharging_sleep(self, *, rtc_sleep_s, expected_alarms, spurious_s=0):
         with tempfile.TemporaryDirectory() as tmp:
             ps_dir = os.path.join(tmp, "power_supply")
             rtc_dir = os.path.join(tmp, "rtc0")
@@ -1244,7 +1256,6 @@ class SpuriousResumeTests(unittest.TestCase):
             args = self._make_args(tmp, ps_dir, rtc_dir, irqs_path, drm_dir)
             cmds = []
             offset = [0.0]
-            epoch = [1700000000]
             suspends = [0]
             poweroff_called = threading.Event()
 
@@ -1257,23 +1268,12 @@ class SpuriousResumeTests(unittest.TestCase):
                     return subprocess.CompletedProcess(cmd, 0, "", "")
                 if cmd and cmd[0] == "systemctl" and "suspend" in cmd:
                     suspends[0] += 1
-                    if suspends[0] == 1:
-                        # Early spurious wake after 10000s (alarm armed for 14400s).
-                        offset[0] += 10000.0
-                        epoch[0] += 10000
-                        _write(os.path.join(rtc_dir, "since_epoch"), f"{epoch[0]}\n")
-                    elif suspends[0] == 2:
-                        # Scheduled 4h RTC wake (total discharging sleep = 24400s).
-                        offset[0] += 14400.0
-                        epoch[0] += 14400
-                        _write(os.path.join(rtc_dir, "since_epoch"), f"{epoch[0]}\n")
+                    if spurious_s and suspends[0] == 1:
+                        offset[0] += spurious_s
+                    else:
+                        offset[0] += rtc_sleep_s
                         _write(os.path.join(rtc_dir, "wakealarm"), "\n")
-                    elif suspends[0] == 3:
-                        # Final clamped RTC wake after remaining 11600s (total = 36000s = limit).
-                        offset[0] += 11600.0
-                        epoch[0] += 11600
-                        _write(os.path.join(rtc_dir, "since_epoch"), f"{epoch[0]}\n")
-                        _write(os.path.join(rtc_dir, "wakealarm"), "\n")
+                    _write(os.path.join(rtc_dir, "since_epoch"), f"{1700000000 + int(offset[0])}\n")
                     return subprocess.CompletedProcess(cmd, 0, "", "")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
 
@@ -1284,8 +1284,7 @@ class SpuriousResumeTests(unittest.TestCase):
                                       run=fake_run, announcer=FakeAnnouncer(),
                                       boot_offset=lambda: offset[0],
                                       sleep_settle_s=0.03, spurious_backoff_s=(0.03,),
-                                      spurious_poll_s=0.02,
-                                      sleep_max_discharging_s=36000)
+                                      spurious_poll_s=0.02)
             ready = threading.Event()
 
             def run_svc():
@@ -1310,17 +1309,20 @@ class SpuriousResumeTests(unittest.TestCase):
                                        and (m.get("power") or {}).get("state") == "going", timeout=5.0)
                 self.assertIsNotNone(powered_off)
                 self.assertTrue(poweroff_called.wait(5.0))
-                self.assertEqual(suspends[0], 3)
+                self.assertEqual(suspends[0], len(expected_alarms))
                 self.assertIn(["systemctl", "--no-ask-password", "poweroff"], cmds)
-                self.assertNotIn(["wlopm", "--on", "HDMI-A-1"], cmds, "never turned screen on before timeout poweroff")
+                self.assertFalse(any(c[:2] == ["wlopm", "--on"] for c in cmds),
+                                 "never turned screen on before timeout poweroff")
                 svc.log_f.flush()
                 with open(os.path.join(args.results, "system.jsonl")) as fh:
                     logs = [json.loads(l) for l in fh]
                 armed = [r["seconds"] for r in logs if r.get("kind") == "sleep_alarm_armed"]
-                self.assertEqual(armed, [14400, 14400, 11600])
+                self.assertEqual(armed, expected_alarms)
+                self.assertEqual([r["slept_s"] for r in logs if r.get("kind") == "sleep_battery_wake"], [rtc_sleep_s])
                 to_logs = [r for r in logs if r.get("kind") == "sleep_timeout_poweroff"]
                 self.assertEqual(len(to_logs), 1)
-                self.assertEqual(to_logs[0]["total_slept_s"], 36000.0)
+                self.assertEqual(to_logs[0]["limit_s"], 14400)
+                self.assertEqual(to_logs[0]["total_slept_s"], spurious_s + rtc_sleep_s)
                 cli.close()
             finally:
                 svc.request_stop()
@@ -1334,7 +1336,7 @@ class SpuriousResumeTests(unittest.TestCase):
             irqs_path = os.path.join(tmp, "interrupts")
             _write(os.path.join(ps_dir, "battery", "type"), "Battery\n")
             _write(os.path.join(ps_dir, "battery", "present"), "1\n")
-            _write(os.path.join(ps_dir, "battery", "capacity"), "90\n")
+            _write(os.path.join(ps_dir, "battery", "capacity"), "8\n")
             _write(os.path.join(ps_dir, "battery", "status"), "Charging\n")
             _write(os.path.join(rtc_dir, "since_epoch"), "1700000000\n")
             _write(os.path.join(rtc_dir, "wakealarm"), "\n")
@@ -1370,8 +1372,7 @@ class SpuriousResumeTests(unittest.TestCase):
                                       run=fake_run, announcer=FakeAnnouncer(),
                                       boot_offset=lambda: offset[0],
                                       sleep_settle_s=0.03, spurious_backoff_s=(0.03,),
-                                      spurious_poll_s=0.02,
-                                      sleep_max_discharging_s=20000)
+                                      spurious_poll_s=0.02)
             ready = threading.Event()
 
             def run_svc():
