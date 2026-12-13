@@ -122,6 +122,11 @@ def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
     else:
         check("Native hardware graphics", bool(probe["graphics"]) and not probe.get("software_gpu"),
               ", ".join(f"{api}: {version}" for api, version in probe["graphics"].items()))
+        details = probe.get("details") or {}
+        if details.get("vulkan_error"):
+            check("Vulkan queue submit", False, details["vulkan_error"])
+        elif "vulkan" in probe["graphics"]:
+            check("Vulkan queue submit", True, details.get("vulkan_device") or "")
     firmware_checks(run, add)
     network_checks(sys_root, check, add)
     if any((sys_root / "class/bluetooth").glob("hci[0-9]*")):
@@ -151,9 +156,12 @@ def main(argv=None):
             print(f"GPU {g['pci'] or 'platform'}{ids} {g['driver'] or 'unbound'}"
                   f" | Render {', '.join(g['render_nodes']) or 'none'} | Connected {', '.join(g['connected']) or 'none'}")
         profile = report["probe"] or {}
+        details = profile.get("details") or {}
         for api, version in profile.get("graphics", {}).items():
             key = "vulkan_device" if api == "vulkan" else "gl_renderer"
-            print(api.upper(), version, (profile.get("details") or {}).get(key) or "")
+            print(api.upper(), version, details.get(key) or "")
+        if details.get("vulkan_error"):
+            print("VULKAN FAILED", details["vulkan_error"])
         for row in report["checks"]:
             print(f"{row['level']:<5} {row['check']}", row["detail"])
     return int(any(row["level"] == "FAIL" for row in report["checks"]))

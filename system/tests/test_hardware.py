@@ -170,3 +170,30 @@ class Graphics(unittest.TestCase):
         self.assertTrue(hardware.can_firmware_setup(self.root))
         snap = hardware.snapshot(profile_for("x86_64"), "wo-we H7", False, sys_root=self.root, dev_root=self.root)
         self.assertTrue(snap["power"]["can_firmware_setup"])
+
+    def test_hw_check_reports_vulkan_submit_pass_and_failure(self):
+        passing_probe = {
+            "graphics": {"gles": "3.1", "vulkan": "1.4"},
+            "software_gpu": False,
+            "details": {"gl_renderer": "Mali-G720 MC10", "vulkan_device": "Mali-G720 MC10"},
+        }
+        failing_probe = {
+            "graphics": {"gles": "3.2"},
+            "software_gpu": False,
+            "details": {
+                "gl_renderer": "FD740",
+                "vulkan_device": None,
+                "vulkan_error": "Turnip Adreno (TM) 740: vkQueueSubmit returned VK_ERROR_DEVICE_LOST (-4)",
+            },
+        }
+        with unittest.mock.patch.object(hardware, "runner_probe", return_value=passing_probe):
+            rep = hw_check.collect(sys_root=self.root, dev_root=self.root, run=lambda args: (True, "[]"))
+        checks = {row["check"]: row for row in rep["checks"]}
+        self.assertEqual(checks["Vulkan queue submit"]["level"], "PASS")
+        self.assertEqual(checks["Vulkan queue submit"]["detail"], "Mali-G720 MC10")
+
+        with unittest.mock.patch.object(hardware, "runner_probe", return_value=failing_probe):
+            rep = hw_check.collect(sys_root=self.root, dev_root=self.root, run=lambda args: (True, "[]"))
+        checks = {row["check"]: row for row in rep["checks"]}
+        self.assertEqual(checks["Vulkan queue submit"]["level"], "FAIL")
+        self.assertIn("VK_ERROR_DEVICE_LOST", checks["Vulkan queue submit"]["detail"])

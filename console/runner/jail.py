@@ -26,7 +26,7 @@ import stat
 import threading
 import time
 
-from runner import device_profile, hardware, network as game_network, wayland
+from runner import device_profile, graphics_probe, hardware, network as game_network, wayland
 
 try:
     import seccomp
@@ -131,6 +131,9 @@ CLONE_NEWUSER = 0x10000000
 TIOCSTI = 0x5412
 TIOCLINUX = 0x541C
 DRM_IOCTL_SET_MASTER = 0x641E
+# Mesa 26.1 / Linux 6.18 uses DRM_IOWR (0xC0186441); older headers use DRM_IOW (0x40186441).
+DRM_IOCTL_MSM_SET_PARAM_IOWR = 0xC0186441
+DRM_IOCTL_MSM_SET_PARAM_IOW = 0x40186441
 
 
 def find_shim(environ=None):
@@ -181,7 +184,7 @@ def dri_nodes():
     return [os.path.join("/dev/dri", n) for n in sorted(names) if n.startswith(("renderD", "card"))]
 
 
-def seccomp_filter_fd():
+def seccomp_filter_fd(*, disable_msm_vm_bind=None):
     """A memfd holding the filter's BPF program, at offset 0, inheritable."""
     if seccomp is None:
         raise RuntimeError("python3-seccomp isn't installed")
@@ -196,6 +199,16 @@ def seccomp_filter_fd():
     # No injecting terminal input or claiming DRM master on a primary node.
     for cmd in (TIOCSTI, TIOCLINUX, DRM_IOCTL_SET_MASTER):
         f.add_rule(seccomp.ERRNO(errno.EPERM), "ioctl", seccomp.Arg(1, seccomp.MASKED_EQ, 0xFFFFFFFF, cmd))
+    # Linux 6.18 drm/msm enables MSM_PARAM_EN_VM_BIND without advertising
+    # DRIVER_SYNCOBJ_TIMELINE, causing Mesa 26.1 Turnip to fail every fenced
+    # submit with -EOPNOTSUPP -> VK_ERROR_DEVICE_LOST. Keep Turnip on its
+    # legacy submit path until the kernel advertises syncobj timelines.
+    if disable_msm_vm_bind is None:
+        disable_msm_vm_bind = graphics_probe.msm_lacks_syncobj_timeline()
+    if disable_msm_vm_bind:
+        for cmd in (DRM_IOCTL_MSM_SET_PARAM_IOWR, DRM_IOCTL_MSM_SET_PARAM_IOW):
+            f.add_rule(seccomp.ERRNO(errno.EINVAL), "ioctl",
+                       seccomp.Arg(1, seccomp.MASKED_EQ, 0xFFFFFFFF, cmd))
     # The default persona only (no ADDR_NO_RANDOMIZE, READ_IMPLIES_EXEC...).
     f.add_rule(seccomp.ERRNO(errno.EPERM), "personality", seccomp.Arg(0, seccomp.NE, 0))
     fd = os.memfd_create("couchmix-seccomp", 0)
@@ -203,6 +216,20 @@ def seccomp_filter_fd():
         f.export_bpf(out)
     os.lseek(fd, 0, os.SEEK_SET)
     return fd
+
+
+def install_msm_novmbind_seccomp(*, force=False):
+    """Apply the MSM_SET_PARAM seccomp workaround in the current short-lived process."""
+    if seccomp is None:
+        return False
+    if not force and not graphics_probe.msm_lacks_syncobj_timeline():
+        return False
+    f = seccomp.SyscallFilter(defaction=seccomp.ALLOW)
+    for cmd in (DRM_IOCTL_MSM_SET_PARAM_IOWR, DRM_IOCTL_MSM_SET_PARAM_IOW):
+        f.add_rule(seccomp.ERRNO(errno.EINVAL), "ioctl",
+                   seccomp.Arg(1, seccomp.MASKED_EQ, 0xFFFFFFFF, cmd))
+    f.load()
+    return True
 
 
 def _memfd(name, data):

@@ -124,13 +124,18 @@ def probe(allow_software=False, memory_max_mb=None):
     total = memtotal_bytes()
     if memory_max_mb is None:
         memory_max_mb = auto_memory_max(total) >> 20
-    devices = graphics_probe.detect(allow_software)
+    errors = {}
+    devices = graphics_probe.detect(allow_software, errors=errors)
     graphics = {api: item.version for api, item in devices.items()}
     gl = devices.get("gles") or devices.get("gl")
     vk = devices.get("vulkan")
     hardware_vk = vk.name if vk and not vk.software else ""
     arch = load_profile()["arch"]
     parts = cpu_parts() if arch == "arm64" else set()
+    details = {"gl_renderer": gl.name if gl else None, "max_texture_size": gl.max_texture if gl else None,
+               "vulkan_device": vk.name if vk else None}
+    if "vulkan" in errors:
+        details["vulkan_error"] = errors["vulkan"]
     return {
         "arch": arch,
         "memory_total_mb": total >> 20 if total is not None else None,
@@ -139,14 +144,18 @@ def probe(allow_software=False, memory_max_mb=None):
         "preferred_graphics": "vulkan" if hardware_vk and "v3d" not in hardware_vk.lower() else "gles",
         "tier": performance_tier(graphics, memory_max_mb, parts, os.cpu_count() or 1, hardware_vk, arch),
         "software_gpu": any(device.software for device in devices.values()),
-        "details": {"gl_renderer": gl.name if gl else None, "max_texture_size": gl.max_texture if gl else None,
-                    "vulkan_device": vk.name if vk else None},
+        "details": details,
     }
 
 
 if __name__ == "__main__":
+    from runner import jail
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-software", action="store_true")
     parser.add_argument("--memory-max-mb", type=int)
     args = parser.parse_args()
+    # Match the game jail's MSM VM_BIND workaround so the short-lived probe
+    # tests the same Vulkan submit path jailed games use.
+    jail.install_msm_novmbind_seccomp()
     print(json.dumps(probe(args.allow_software or software_gpu_allowed(), args.memory_max_mb)))
