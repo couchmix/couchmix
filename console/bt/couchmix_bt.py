@@ -110,6 +110,7 @@ Events (manager -> every client):
    "address": ..., "name": ..., "icon": ..., "uuid": ..., "passkey": ..., "timeout": 30}
   {"event": "prompt_closed", "id": 3, "result": "accepted|rejected|timeout|canceled"}
   {"event": "bluez", "up": true}
+  {"event": "adapter", "present": true}
   {"event": "no_input", "address": ..., "name": ..., "action": "disconnect|backoff",
    "nudges": 1, "after_s": 12.0}
       a connected gamepad with no input device (below)
@@ -1318,6 +1319,7 @@ class Manager:
         """bluetoothd or the adapter came or went. A multi session waits
         them out: its discovery went with them, and it starts discovery
         again once they're back."""
+        self.emit("adapter", present=self.backend.ready)
         s = self.session
         if not s or not s.multi:
             return

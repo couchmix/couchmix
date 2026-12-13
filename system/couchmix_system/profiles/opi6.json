@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "board": "opi6",
+  "family": "sky1",
+  "arch": "arm64",
+  "elf": {
+    "machine": 183,
+    "interp": "/lib/ld-linux-aarch64.so.1",
+    "page_size_min": 16384
+  },
+  "form_factor": "tv",
+  "boot": {
+    "backend": "uefi-grub",
+    "slots": [
+      "ROOT"
+    ],
+    "card_mount": "/boot/couchmix-card",
+    "karg_backend": "grub"
+  },
+  "install": {
+    "method": "disk"
+  },
+  "audio": {
+    "policy": "display_first"
+  },
+  "display": {
+    "internal_panel": false,
+    "dockable": false
+  },
+  "power": {
+    "has_battery": false,
+    "can_suspend": false
+  },
+  "input": {
+    "builtin_pad": false,
+    "power_button_names": [
+      "Power Button"
+    ]
+  },
+  "gpu": {
+    "memory_accounting": "panthor-fdinfo",
+    "env_prefixes": [
+      "PAN_",
+      "PANFROST_"
+    ]
+  }
+}

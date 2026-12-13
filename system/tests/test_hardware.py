@@ -64,6 +64,31 @@ class Graphics(unittest.TestCase):
         self.gpu("panthor", 1, connected=False)
         self.assertEqual(self.inventory("rock5c")["warnings"], [])
 
+    def test_sky1_needs_acpi_and_separate_panthor_renderer(self):
+        self.gpu("linlon-dp", 0, render=False)
+        self.gpu("panthor", 1, connected=False)
+        self.assertEqual([w["code"] for w in self.inventory("opi6")["warnings"]], ["no_acpi"])
+        dsdt = self.root / "firmware/acpi/tables/DSDT"
+        dsdt.parent.mkdir(parents=True)
+        dsdt.touch()
+        self.assertEqual(self.inventory("opi6")["warnings"], [])
+        self.assertEqual(hw_check.firmware_package("arm/mali/arch12.8/mali_csffw.bin"), "firmware-misc-nonfree")
+
+    def test_radio_firmware_diagnostics(self):
+        for blob, package in (
+            ("intel/iwlwifi/iwlwifi-ty-a0-gf-a0-89.ucode", "iwlwifi"),
+            ("intel/ibt-0041-0041.sfi", "iwlwifi"),
+            ("rtl_bt/rtl8761bu_fw.bin", "realtek"),
+            ("mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin", "mediatek"),
+            ("htc_9271.fw", "atheros"),
+            ("qca/rampatch_usb_00000302.bin", "atheros"),
+            ("brcm/brcmfmac4356-pcie.bin", "brcm80211"),
+            ("brcm/BCM-0a5c-6410.hcd", "misc-nonfree"),
+        ):
+            with self.subTest(blob=blob):
+                self.assertEqual(hw_check.firmware_package(blob), f"firmware-{package}")
+        self.assertIn("Bluetooth", hw_check.firmware_package("brcm/BCM-unknown.hcd"))
+
     def test_msm_dpu_adreno_on_odin2portal(self):
         self.gpu("msm_dpu", 0, render=True, connected=True)
         self.assertEqual(self.inventory("odin2portal")["warnings"], [])

@@ -129,7 +129,10 @@ def classify(profile, *, sys_root="/sys", dev_root="/dev", run_root="/run"):
     efi = sys_root / "firmware/efi"
     if profile["boot"]["backend"] == "uefi-grub" and (not efi.is_dir() or read(efi / "fw_platform_size") == "32"):
         warnings.append({"code": "not_uefi", "summary": "64-bit UEFI boot is required.",
-                         "action": "Start the USB in UEFI mode."})
+                         "action": "Start the boot drive in UEFI mode."})
+    if profile["family"] == "sky1" and not (sys_root / "firmware/acpi/tables/DSDT").is_file():
+        warnings.append({"code": "no_acpi", "summary": "Sky1 ACPI tables are missing.",
+                         "action": "In UEFI setup, set System Table Selection to ACPI and reboot."})
     fw_err = read(Path(run_root) / "couchmix-firmware-error")
     if fw_err:
         warnings.append({"code": "device_firmware_missing",

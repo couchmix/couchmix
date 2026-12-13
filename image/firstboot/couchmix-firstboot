@@ -46,7 +46,7 @@ def layout(release):
         raise ValueError("requires a Couchmix A/B image")
     if "BOARD=pi5" in release:
         return ["COUCHMIX", "BOOT_A", "BOOT_B", "ROOT_A", "ROOT_B", "DATA"]
-    if {"BOARD=rock5c", "BOARD=opi5b", "BOARD=x86_64", "BOARD=odin2portal"}.intersection(release):
+    if {"BOARD=rock5c", "BOARD=opi5b", "BOARD=opi6", "BOARD=x86_64", "BOARD=odin2portal"}.intersection(release):
         return ["COUCHMIX", "ROOT_A", "ROOT_B", "DATA"]
     raise ValueError("unrecognized A/B board")
 
@@ -77,6 +77,7 @@ def grow_data():
     if "BOARD=x86_64" in release:
         raise ValueError("an installed PC disk already uses its full capacity")
     shared_disk = "BOARD=odin2portal" in release
+    esp = shared_disk or "BOARD=opi6" in release
     root = bootdisk.mounted_partition("/")
     if "BOARD=pi5" in release:
         bootdisk.verify_pi_root(root)
@@ -91,7 +92,7 @@ def grow_data():
     if offset not in (len(labels) - 3, len(labels) - 2) or "SLOT=" + labels[offset][-1] not in release:
         raise ValueError("the running root is not the expected A/B partition")
     disk_device = bootdisk.device_node(disk)
-    table = partition_table(disk_device, labels, trailing=shared_disk, esp=shared_disk)
+    table = partition_table(disk_device, labels, trailing=shared_disk, esp=esp)
     sysfs = bootdisk.partition(parts, "DATA")
     data_dev = bootdisk.device_node(sysfs)
     devnum = (sysfs / "dev").read_text().strip()
@@ -108,11 +109,11 @@ def grow_data():
     # sysfs size is always in 512-byte units, even for 4K physical sectors.
     disk_bytes = int((disk / "size").read_text()) * 512
     if disk_bytes - (last["start"] + last["size"]) * sector > 1024 * 1024:
-        grow_table(disk_device, labels, trailing=shared_disk, esp=shared_disk, part_number=data_num)
+        grow_table(disk_device, labels, trailing=shared_disk, esp=esp, part_number=data_num)
 
     # The kernel may still expose the old size after an interrupted resize.
     # Never mount until the kernel, current on-disk GPT and filesystem agree.
-    last = partition_table(disk_device, labels, trailing=shared_disk, esp=shared_disk)["partitions"][-1]
+    last = partition_table(disk_device, labels, trailing=shared_disk, esp=esp)["partitions"][-1]
     target = last["size"] * sector
     if int((sysfs / "size").read_text()) * 512 != target:
         resize_kernel_partition(disk_device, data_num, last["start"] * sector, target)

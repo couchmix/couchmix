@@ -191,6 +191,8 @@ QUIET_ENDS = ("quit", "exited", "cancelled")
 
 PAIR_TITLE = "Connect a controller"
 PAIR_LINE = "Press a button on a paired controller, or hold the pairing button on a new one."
+RECONNECT_LINE = ("Press Home or turn the controller off and on. "
+                  "For a new controller, hold its pairing button.")
 # Pads listed on the pairing screen: as many as fit at 1080p under its
 # line and above its Done (qml/Pairing.qml).
 PAIR_ROWS = 5
@@ -557,6 +559,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.pad_pause_sent = False
         # couchmix-bt.
         self.bt_pads = []
+        self.bt_adapter_present = None
         self.prompt = None
         # The pairing screen: where B goes, and the pads pairing on it
         # ({address: {"name", "state", "reason", "n"}}).
@@ -2608,6 +2611,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.check_no_pad()
 
     def on_bt_down(self):
+        self.bt_adapter_present = None
         self.pair_session = None
         self.pair_starts = []
         self.pair_stale = False
@@ -2620,6 +2624,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if rt == "list" and msg.get("ok"):
             self.bt_pads = [p for p in dicts(msg.get("pads")) if string(p.get("address"))]
         elif rt == "status" and msg.get("ok"):
+            if "adapter" in msg:
+                self.bt_adapter_present = msg["adapter"] is not None
             # A session the last launcher left running (couchmix-bt keeps a
             # session going until it's cancelled): not ours to leave on.
             s = msg.get("session")
@@ -2633,12 +2639,20 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             if not msg.get("ok") and self.pair_stale:
                 self.pair_stale = False  # it had ended already
                 self.sync_pairing()
+        elif ev == "adapter" and isinstance(msg.get("present"), bool):
+            self.bt_adapter_present = msg["present"]
+        elif ev == "discovering" and msg.get("on") is True and self.ours(msg):
+            self.bt_adapter_present = True
+            self.pair_session.pop("discovery_failed", None)
         elif ev == "pairing":
             self.pair_pad(msg, "pairing")
         elif ev == "paired":
             self.pair_pad(msg, "connecting")
         elif ev == "failed":
-            self.pair_pad(msg, "failed")
+            if msg.get("reason") == "discovery_failed" and self.ours(msg):
+                self.pair_session["discovery_failed"] = True
+            else:
+                self.pair_pad(msg, "failed")
         elif ev == "session_done":
             self.on_pair_done(msg)
             self.bt.send(cmd="list")
@@ -3692,13 +3706,23 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
                             "connected": ("Connecting...", "busy"),
                             "failed": ("Didn't pair: hold its pairing button again", "bad")}[p["state"]]
             rows.append({"label": p["name"], "player": "", "status": status, "tone": tone})
+        line = PAIR_LINE
         if not self.bt.up:
             status, tone = "Bluetooth isn't running, so nothing can pair. It starts again by itself.", "bad"
+        elif self.bt_adapter_present is False:
+            line = "Plug in a controller with a USB data cable or use its USB receiver."
+            status, tone = "Waiting for a Bluetooth adapter", "bad"
+        elif self.pair_session and self.pair_session.get("discovery_failed"):
+            status, tone = "Bluetooth scan failed. Trying again...", "bad"
         elif self.pair_error:
             status, tone = self.pair_error, "bad"
         else:
+            # Holding Pair on an already bonded 8BitDo starts a fresh pairing.
+            # Keep Settings > Pair and first setup focused on adding a pad.
+            if not rows and self.pair_return == "home" and any(p.get("paired") for p in self.bt_pads):
+                line = RECONNECT_LINE
             status, tone = "Looking for controllers", "busy"
-        return {"title": PAIR_TITLE, "line": PAIR_LINE, "pads": rows[:PAIR_ROWS], "status": status, "tone": tone,
+        return {"title": PAIR_TITLE, "line": line, "pads": rows[:PAIR_ROWS], "status": status, "tone": tone,
                 "active": self.pair_session is not None,
                 "done": "Next" if self.setup_first_step() or self.pair_return == "install" else "Done"}
 

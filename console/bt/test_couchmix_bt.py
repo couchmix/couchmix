@@ -1324,11 +1324,14 @@ class BluezTest(dbusmock.DBusTestCase if dbusmock else unittest.TestCase):
         c = self.client
         self.stop_bluez()
         c.wait("bluez", up=False)
+        c.wait("adapter", present=False)
+        self.assertIsNone(c.cmd("status")["adapter"])
         self.assertFalse(c.cmd("pair_start")["ok"], "a single session still needs one")
         r = c.cmd("pair_start", multi=True)
         self.assertTrue(r["ok"], r)
         wait_until(lambda: self.session()["state"] == "no_adapter", what="waiting")
         self.start_bluez()
+        c.wait("adapter", present=True)
         c.wait("discovering", on=True, session=r["session"]["id"])
         wait_until(self.discovering, what="discovery")
 

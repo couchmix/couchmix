@@ -1,0 +1,12 @@
+CIX trixie/main ARM64 package index and signing key
+https://archive.cixtech.com/debian/dists/trixie/InRelease
+https://archive.cixtech.com/ppa-gpg-public-key.asc
+OpenPGP fingerprint 03953A5B64B263FECF6B55771736B9F1A2FAE91E
+
+CIX linux-upstream (linux-image-7.0.0-generic 7.0.0-g972eaec2228c-1)
+https://archive.cixtech.com/debian/pool/main/l/linux-upstream/
+https://github.com/cixtech/cix-linux-main
+
+Debian trixie-backports firmware-misc-nonfree, firmware-atheros, firmware-brcm80211,
+firmware-iwlwifi, firmware-mediatek and firmware-realtek
+https://packages.debian.org/source/trixie-backports/firmware-nonfree

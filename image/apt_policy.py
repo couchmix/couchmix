@@ -22,6 +22,9 @@ def vendor_pins(repo, board):
     elif meta["BOARD_FAMILY"] in ("armbian-rk3588", "armbian-sm8550"):
         vendor, host = "armbian", "apt.armbian.com"
         allowed = [row for row in locked if row["package"].startswith(("linux-image-", "linux-dtb-", "linux-u-boot-"))]
+    elif meta["BOARD_FAMILY"] == "cix-sky1":
+        vendor, host = "cix", "archive.cixtech.com"
+        allowed = [row for row in locked if row["package"].startswith("linux-image-")]
     else:
         raise ValueError(f"unknown vendor APT configuration for {board}")
     return vendor, host, locked, {row["package"]: row["version"] for row in allowed}

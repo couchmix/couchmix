@@ -507,11 +507,9 @@ def run(args, *, console_factory=None):
         say(f"Repair complete. {board} is rebooting into Couchmix.")
         return 0
 
-    board = args.board or (recovery.board if recovery else None)
-    if board is None and args.image:
-        board, _ = local_identity(args.image)
+    board = args.board or (recovery.board if recovery else local_board)
     if board is None:
-        raise Fail("Select the board for this card with --board pi5, --board rock5c or --board opi5b")
+        raise Fail("Select the board for this card with --board pi5, --board rock5c, --board opi5b or --board opi6")
     # The transport workspace holds only loader readback, separate from
     # multi-gigabyte signed release staging.
     with repair_workspace(144 * CHUNK if recovery and board in flash_image.RK_BOARDS else CHUNK) as work:

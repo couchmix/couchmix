@@ -1,0 +1,60 @@
+--- a/drivers/pci/controller/cadence/pci-sky1-cix.c
++++ b/drivers/pci/controller/cadence/pci-sky1-cix.c
+@@ -1931,7 +1931,7 @@
+ 		base = pcie->rcsu_base + APP_OFFSET_STATUS_REG + STRAP_REG(40);
+ 		break;
+ 	default:
+-		break;
++		return ~0U;
+ 	}
+ 
+ 	return readl_relaxed(base + reg);
+@@ -1963,7 +1963,7 @@
+ 			val &= BIT(9);
+ 			break;
+ 		default:
+-			break;
++			return -EINVAL;
+ 		}
+ 		if (!val)
+ 			break;
+@@ -2082,7 +2082,7 @@
+ 	res = devm_pci_create_bus_range(dev);
+ 	if (!res) {
+ 		dev_err(dev, "acpi pci create bus range fail\n");
+-		goto bus_err;
++		return -EINVAL;
+ 	}
+ 
+ 	pci_add_resource(&list, res);
+@@ -2109,9 +2109,7 @@
+ bar_err:
+ 	resource_list_for_each_entry_safe(entry, tmp, &info.resources)
+ 		resource_list_destroy_entry(entry);
+-bus_err:
+-	if (res)
+-		devm_kfree(dev, res);
++	devm_kfree(dev, res);
+ 
+ 	return ret;
+ }
+--- a/drivers/phy/cix/phy-cix-pcie.c
++++ b/drivers/phy/cix/phy-cix-pcie.c
+@@ -359,6 +359,7 @@
+ 		ret = regmap_multi_reg_write(pcie_phy->phy_regmap, pcie_x211, ARRAY_SIZE(pcie_x211));
+ 	} else {
+ 		dev_err(pcie_phy->dev, "Invalid Phy Config\n");
++		return -EINVAL;
+ 	}
+ 
+ 	if (ret) {
+--- a/drivers/pci/controller/cadence/pci-sky1-debugfs.c
++++ b/drivers/pci/controller/cadence/pci-sky1-debugfs.c
+@@ -970,6 +970,7 @@
+ 			speed = "16 GT/sec";
+ 			break;
+ 		default:
++			speed = "unknown";
+ 			break;
+ 		}
+ 		dev_info(pcie->dev, "current link speed is %s\n", speed);

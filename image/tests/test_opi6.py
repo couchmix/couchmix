@@ -1,0 +1,143 @@
+"""The standard Orange Pi 6 is a local ARM64 image with a dedicated boot disk."""
+from pathlib import Path
+import re
+import runpy
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+class OrangePi6(unittest.TestCase):
+    def test_default_cursor_is_one_transparent_pixel(self):
+        install = runpy.run_path(str(REPO / "image/install-blank-cursor.py"))["install"]
+        with tempfile.TemporaryDirectory() as tmp:
+            icons = Path(tmp)
+            install(icons)
+            install(icons)  # Reinstall over existing aliases.
+            self.assertEqual((icons / "default/index.theme").read_text(),
+                             "[Icon Theme]\nInherits=couchmix-blank\n")
+            theme = icons / "couchmix-blank/cursors"
+            for name in ("default", "left_ptr", "grab", "grabbing", "text", "nw-resize"):
+                self.assertEqual((theme / name).readlink(), Path("blank"))
+            data = (theme / "default").read_bytes()
+            self.assertEqual(struct.unpack_from("<4s6I", data), (b"Xcur", 16, 65536, 1, 0xfffd0002, 1, 28))
+            self.assertEqual(struct.unpack("<10I", data[28:]), (36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0, 0))
+
+    def test_audio_buffering_only_matches_sky1_hdmi_outputs(self):
+        rule = (REPO / "image/boards/opi6/60-couchmix-opi6-hdmi.conf").read_text()
+        pattern = re.search(r'node\.name\s*=\s*"~([^"]+)"', rule).group(1)
+        for node in ("alsa_output.platform-CIXH6070_00.HiFi__HDMI4__sink",
+                     "alsa_output.platform-CIXH6070_01.HiFi__HDMI1__sink"):
+            self.assertRegex(node, pattern)
+        for node in ("alsa_output.usb-audio.stereo", "alsa_output.platform-CIXH6070_00.HiFi__Headphones__sink",
+                     "alsa_output.pci-0000_00_1f.3.HiFi__HDMI4__sink"):
+            self.assertNotRegex(node, pattern)
+        self.assertIn("api.alsa.period-size = 256", rule)
+        self.assertIn("api.alsa.headroom = 512", rule)
+
+    def test_session_uses_the_card_with_the_tv_and_panthor_when_present(self):
+        # Each Linlon controller has a separate DRM device. Reproduce the
+        # five controllers observed on BIOS 0.8, then vary probe order,
+        # checking both software fallback and hardware Panthor render selection.
+        profile = REPO / "image/spike/opi6/kernel/overlay/opi6-profile"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            results = root / "couchmix/results"
+            results.mkdir(parents=True)
+            log = results / "labwc.log"
+            for name, body in (
+                ("id", "echo couchmix"),
+                ("tty", "echo /dev/tty1"),
+                ("labwc", 'echo "${WLR_RENDERER:-auto} ${LIBGL_ALWAYS_SOFTWARE:-0} ${WLR_DRM_DEVICES:-auto} ${WLR_RENDER_DRM_DEVICE:-none}"'),
+            ):
+                tool = root / name
+                tool.write_text("#!/bin/sh\n" + body + "\n")
+                tool.chmod(0o755)
+            script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/')
+            script = script.replace("/dev/dri/", '"$HOME"/')
+            for n in range(5):
+                (root / f"card{n}").symlink_to("/dev/null")
+            outputs = ["card0-DP-1", "card1-DP-2", "card2-eDP-1", "card3-DP-3", "card4-DP-4"]
+            for output in [*outputs, "card0-Writeback-1", "card5-DP-5"]:
+                (root / output).mkdir()
+                (root / output / "status").write_text("connected\n")
+            env = {"PATH": f"{tmp}:/usr/bin:/bin", "HOME": tmp}
+            for active, expected in [("card4-DP-4", "card4"), ("card1-DP-2", "card1"), (None, None)]:
+                with self.subTest(mode="software", output=active):
+                    for output in outputs:
+                        status = "connected" if output == active else "disconnected"
+                        (root / output / "status").write_text(status + "\n")
+                    subprocess.run(["/bin/sh", "-ec", script], env=env, check=True)
+                    device = root / expected if expected else "auto"
+                    self.assertEqual(log.read_text().splitlines()[-1], f"pixman 1 {device} none")
+
+            # Add a Panthor render node and verify hardware compositing is selected.
+            rnode = root / "renderD128"
+            (rnode / "device").mkdir(parents=True)
+            (rnode / "device/driver").symlink_to("/sys/bus/platform/drivers/panthor")
+            # /dev/dri/renderD128 needs to be a character device for [ -c ]; use /dev/null via a separate dir.
+            devdir = root / "dri"
+            devdir.mkdir()
+            for n in range(5):
+                (devdir / f"card{n}").symlink_to("/dev/null")
+            (devdir / "renderD128").symlink_to("/dev/null")
+            hw_script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/')
+            hw_script = hw_script.replace("/dev/dri/", '"$HOME"/dri/')
+            for output in outputs:
+                (root / output / "status").write_text("connected\n" if output == "card4-DP-4" else "disconnected\n")
+            subprocess.run(["/bin/sh", "-ec", hw_script], env=env, check=True)
+            self.assertEqual(
+                log.read_text().splitlines()[-1],
+                f"auto 0 {devdir / 'card4'} {devdir / 'renderD128'}",
+            )
+
+    def test_manual_build_only_and_only_kernel_pinned_from_cix(self):
+        with patch.object(sys, "path", [str(REPO / "image"), *sys.path]):
+            import apt_policy
+            import board_matrix
+            import publish
+
+        self.assertIn("opi6", publish.BOARDS)
+        self.assertNotIn("opi6", publish.PUBLIC_BOARDS)
+        self.assertEqual(board_matrix.matrix(REPO, "opi6")["include"],
+                         [{"board": "opi6", "arch": "arm64", "runner": "ubuntu-24.04-arm"}])
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            board_matrix.matrix(REPO, "opi6", release=True)
+        vendor, host, locked, pins = apt_policy.vendor_pins(REPO, "opi6")
+        self.assertEqual((vendor, host), ("cix", "archive.cixtech.com"))
+        kernel, = locked
+        self.assertTrue(kernel["package"].startswith("linux-image-"))
+        self.assertEqual(kernel["arch"], "arm64")
+        self.assertEqual(pins, {kernel["package"]: kernel["version"]})
+        self.assertTrue(kernel["upstream"].startswith("https://archive.cixtech.com/debian/"))
+
+    @unittest.skipUnless(shutil.which("sfdisk"), "requires sfdisk")
+    def test_firstboot_only_grows_data_on_a_standalone_esp_disk(self):
+        with patch.object(sys, "path", [str(REPO / "system/couchmix_system"), *sys.path]):
+            firstboot = runpy.run_path(str(REPO / "image/firstboot/couchmix-firstboot"))
+        pack = runpy.run_path(str(REPO / "image/boards/arm64-uefi/pack.py"))
+        labels = firstboot["layout"](["BOARD=opi6", "LAYOUT=ab"])
+        self.assertEqual(labels, ["COUCHMIX", "ROOT_A", "ROOT_B", "DATA"])
+        with tempfile.TemporaryDirectory() as tmp:
+            disk = Path(tmp) / "sd.img"
+            create = pack["create_gpt"]
+            layout = pack["LAYOUT"]
+            create(disk, layout, 2048)
+            with self.assertRaisesRegex(ValueError, "partition layout"):
+                firstboot["grow_table"](disk, labels, esp=True)
+            create(disk, (("unrelated", 1024**2), *layout), 2048, card_type=pack["ESP_TYPE"])
+            with self.assertRaisesRegex(ValueError, "partition layout"):
+                firstboot["grow_table"](disk, labels, esp=True)
+            before = list(create(disk, layout, 2048, card_type=pack["ESP_TYPE"]).values())
+            with disk.open("r+b") as out:
+                out.truncate(disk.stat().st_size + 64 * 1024**2)
+            firstboot["grow_table"](disk, labels, esp=True)
+            after = firstboot["partition_table"](disk, labels, esp=True)["partitions"]
+            self.assertGreater(after[-1]["size"], before[-1]["size"])
+            self.assertEqual(after, [*before[:-1], {**before[-1], "size": after[-1]["size"]}])

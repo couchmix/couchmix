@@ -733,8 +733,15 @@ class Headless(Driver, unittest.TestCase):
         self.assertEqual(self.item("pairLine").property("text"),
                          "Press a button on a paired controller, or hold the pairing button on a new one.")
         self.shot("pairing-no-controller")
+        # A saved controller may still be lit after the console rebooted.
+        # Don't send its owner straight into making a new pairing.
+        bt.paired["E4:17:D8:00:06:01"] = {"name": "Pro Controller", "connected": False}
+        la.bt.send(cmd="list")
+        self.assertTrue(self.pump(lambda: self.item("pairLine").property("text") == console.RECONNECT_LINE))
+        self.shot("pairing-reconnect")
         self.input({"event": "pads", "pads": [dict(self.PAD)]})  # a paired pad wakes
         self.pump(timeout=0.5)
+        self.assertEqual(self.item("pairLine").property("text"), console.PAIR_LINE)
         self.assertEqual(la.screen, "pairing", "it stays until it's closed")
         self.assertEqual(self.rows(), [("Xbox 360 Controller · Player 1", "")])
         self.tap("a")  # Done

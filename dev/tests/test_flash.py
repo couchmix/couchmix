@@ -437,6 +437,26 @@ class FlashCommand(unittest.TestCase):
         self.assertNotIn("Pi 5:", out)
         self.assertNotIn("Orange Pi 5B:", out)
 
+    def test_opi6_image_uses_disk_even_with_recovery_board_attached(self):
+        self.board("rk3588")
+        self.replace(flash.sys.stdin, "isatty", lambda: True)
+        with mock.patch("builtins.input", side_effect=["1", "y"]):
+            self.assertEqual(self.run_cli("--image", self.make_image("opi6"), "--system"), 0)
+        self.attached.assert_not_called()
+        self.resolve_tools.assert_not_called()
+        self.native.assert_not_called()
+        self.disk_writer.assert_called_once()
+        self.assertIn(card.SYSTEM, self.payloads[0])
+        self.assertNotIn("MaskROM", self.out.getvalue())
+
+    def test_opi6_requires_disk_and_rejects_fastboot_flags_and_wrong_images(self):
+        self.fail_cli("--board", "opi6", "--yes", text="--device PATH")
+        self.fail_cli("--board", "opi6", "--keep-data", "--yes", text="only supported for Fastboot")
+        self.fail_cli("--board", "opi6", "--device", self.disk.path, "--image",
+                      self.make_image("opi5b"), "--yes", text="board mismatch")
+        self.attached.assert_not_called()
+        self.disk_writer.assert_not_called()
+
     def test_choose_target_x86_never_waits_for_arm_usb_recovery(self):
         self.disks.return_value = []
         args = SimpleNamespace(device=None, board="x86_64", yes=True)

@@ -1,4 +1,4 @@
-"""Flash and provision the two board images, keeping user state outside privileged writers."""
+"""Flash and provision Couchmix images, keeping user state outside privileged writers."""
 from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import lzma
@@ -139,17 +139,18 @@ def choose_target(args, timeout=120, board=None):
         raise Fail(f"{selected} flashes internal UFS over Fastboot USB; remove --device")
     if args.device:
         return None, flash_host.get_disk(args.device)
-    devices = poll_recovery()
+    disk_only = selected in flash_image.DISK_ONLY_BOARDS
+    devices = [] if disk_only else poll_recovery()
     if devices == [] and selected not in flash_image.FASTBOOT_BOARDS and not args.yes and sys.stdin.isatty():
         disks = flash_host.list_disks()
         if disks:
-            if selected == "x86_64":
-                say("Choose a USB drive:")
+            if disk_only:
+                say("Choose a USB drive or card reader:")
             else:
                 say("Choose a card reader / enclosure, or press Enter to wait for a board over USB:")
             for i, disk in enumerate(disks, 1):
                 say(f"  {i}. {disk_label(disk)}")
-            prompt = "Drive number: " if selected == "x86_64" else "Drive number or Enter: "
+            prompt = "Drive number: " if disk_only else "Drive number or Enter: "
             try:
                 answer = input(prompt).strip()
             except EOFError:
@@ -158,8 +159,8 @@ def choose_target(args, timeout=120, board=None):
                 if not answer.isascii() or not answer.isdecimal() or not 1 <= int(answer) <= len(disks):
                     raise Fail("invalid drive selection")
                 return None, disks[int(answer) - 1]
-    if selected == "x86_64":
-        raise Fail("no removable USB drive found; plug in a USB drive and retry, or pass --device PATH")
+    if disk_only:
+        raise Fail("no removable USB drive found; plug in a USB drive or card reader, or pass --device PATH")
     if not devices:
         say(connect_hint(selected))
     deadline = time.monotonic() + timeout
@@ -676,6 +677,8 @@ def run(args, command, pair_key, *, console_factory=None):
                     f"Automatic reboot could not be confirmed ({exc}).", stream=sys.stderr)
     if rock:
         say("Flash complete. Disconnect the USB data cable and connect the console to the TV.")
+    elif part.board == "opi6":
+        say("Flash complete. After the drive ejects, install it in the Orange Pi 6 and power it on.")
     else:
         say("Flash complete. After the drive ejects, disconnect USB, connect the console to the TV, and power it on.")
     if not args.no_prepare:

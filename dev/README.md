@@ -44,7 +44,13 @@ couchmix flash --board pi5 --image ./couchmix-launcher-pi5.img.xz
 
 `--image` accepts local `.img` and `.img.xz` files. Keep the matching `.sha256` beside the file for verification. Without `--image`, the CLI looks up the latest stable published image for the board (pass `--prerelease` to allow weekly snapshots or pre-releases). Pass `--no-prepare` for a stock image, or `--system` to grant the console user passwordless sudo. Scripts can pass `--yes` and read Wi-Fi credentials with `--wifi-psk-stdin`. For direct RK3588 eMMC flashing, pass `--board rock5c` or `--board opi5b`. Both boards report USB ID `2207:350b` in MaskROM mode.
 
-The first flash downloads the USB tool and firmware for your board. The kit verifies their pinned SHA-256 on download and on cache reuse. macOS and Linux store them under `$XDG_CACHE_HOME/couchmix/flash-tools` (default `~/.cache/couchmix/flash-tools`). Windows uses `%LOCALAPPDATA%\couchmix\flash-tools`. After the first download, use `--image` with a local image for an offline flash.
+The first flash over USB recovery downloads the USB tool and firmware for your board. The kit verifies their pinned SHA-256 on download and on cache reuse. macOS and Linux store them under `$XDG_CACHE_HOME/couchmix/flash-tools` (default `~/.cache/couchmix/flash-tools`). Windows uses `%LOCALAPPDATA%\couchmix\flash-tools`. After the first download, use `--image` with a local image for an offline flash.
+
+For the experimental [Orange Pi 6](../image/spike/opi6/README.md) target, use a microSD reader and a local image for the standard board. Select the reader's whole drive for both flashing and offline repair. On macOS, use `diskutil list` and substitute the whole card's `/dev/diskN` path. The kit does not support direct USB recovery on this board.
+
+```sh
+couchmix flash --board opi6 --device /dev/sdX --image image/out/opi6/couchmix-launcher-opi6-*.img.xz
+```
 
 For an [x86-64 PC](https://couchmix.gg/devices/x86-64/), write the live USB with `couchmix flash --board x86_64 --device /dev/sdX`. Boot the PC from that drive to try Couchmix, install to internal storage, or repair an existing installation while preserving games and saves.
 

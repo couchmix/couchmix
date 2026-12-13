@@ -1,5 +1,8 @@
 # SM8550 target chroot. All vendor bytes were verified before entering it.
 # Only the installed kernel and DTBs may come from Armbian APT.
+# shellcheck source=image/boards/arm64-uefi/bsp.sh
+source "$CM_REPO/image/boards/arm64-uefi/bsp.sh"
+
 install_sm8550_kernel() {
     local dtb=${1:?DTB relative to /boot/dtb, e.g. qcom/qcs8550-ayn-odin2portal.dtb}
     local bsp=/tmp/couchmix-bsp
@@ -28,15 +31,7 @@ install_sm8550_kernel() {
     abi=${abi#vmlinuz-}
     test -s "/boot/vmlinuz-$abi"
     test -s "/boot/dtb-$abi/$dtb"
-    # Use Debian's monolithic ARM64 UEFI GRUB binary from grub-efi-arm64-bin.
-    # It ships all required modules (part_gpt, fat, ext2, linux, fdt, loadenv,
-    # regexp, probe, EFI_DT_FIXUP_PROTOCOL) and reads /EFI/debian/grub.cfg
-    # relative to the loaded ESP at any GPT partition number (e.g. gpt18 on UFS).
-    install -D -o root -g root -m 0644 \
-        /usr/lib/grub/arm64-efi/monolithic/grubaa64.efi \
-        /usr/local/lib/couchmix-updater/BOOTAA64.EFI
-    install -D -o root -g root -m 0644 "$CM_REPO/image/boards/sm8550/grub.cfg.in" \
-        /usr/local/lib/couchmix-updater/grub.cfg.in
+    install_arm64_grub
     # Load Qualcomm nvmem reboot-mode (so "systemctl reboot bootloader" lands
     # back in OpenABL Fastboot hands-free) and PWM fan early. qcom_q6v5_pas and
     # qcom_battmgr are loaded by the board firmware service after /data mounts.

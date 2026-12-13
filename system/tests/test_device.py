@@ -12,6 +12,7 @@ class DeviceProfiles(unittest.TestCase):
         boards = {"pi5": ("arm64", "pi-tryboot", "V3D_"),
                   "rock5c": ("arm64", "rk-uboot", "PAN_"),
                   "opi5b": ("arm64", "rk-uboot", "PAN_"),
+                  "opi6": ("arm64", "uefi-grub", "PAN_"),
                   "odin2portal": ("arm64", "uefi-grub", "FD_"),
                   "x86_64": ("amd64", "uefi-grub", "RADV_")}
         for board, (arch, backend, gpu) in boards.items():

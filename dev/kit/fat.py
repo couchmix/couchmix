@@ -13,7 +13,7 @@ from dataclasses import dataclass, replace
 
 from cli_common import Fail
 from kit import card
-from .flash_image import FASTBOOT_BOARDS, RK_BOARDS
+from .flash_image import ARM64_GRUB_BOARDS, RK_BOARDS
 
 SECTOR = 512
 ESP = uuid.UUID("c12a7328-f81f-11d2-ba4b-00a0c93ec93b").bytes_le
@@ -115,7 +115,7 @@ def _gpt(image, sectors, *, for_repair=False):
         return ranges, [Partition("x86_64", start, size)], partitions
 
     # Released ROCK cards have one FAT card partition and an Armbian root.
-    # With A/B, boards use GPT: Pi has extra BOOT slots, SM8550 uses a UEFI ESP.
+    # With A/B, Pi has extra BOOT slots and ARM64 GRUB boards use an ESP.
     board, ab = "rock5c", False
     if any(name in {"ROOT_A", "ROOT_B", "BOOT_A", "BOOT_B", "DATA"} for name, _ in layout.values()):
         pi = any(name in {"BOOT_A", "BOOT_B"} for name, _ in layout.values())
@@ -127,7 +127,7 @@ def _gpt(image, sectors, *, for_repair=False):
             for i, name in enumerate(labels, 1)
         }
         _require(layout == expected, "unexpected A/B partition layout")
-        board, ab = ("pi5" if pi else "sm8550" if uefi_esp else "rk3588"), True
+        board, ab = ("pi5" if pi else "arm64-grub" if uefi_esp else "rk3588"), True
     else:
         matches = [(start, length) for start, length in matches
                    if ("COUCHMIX", BASIC_DATA) in layout.values()]
@@ -178,9 +178,9 @@ def marked_partition(image, part, *, repair=False):
         _require(len(board_ids) == 1 and board_ids[0] in [b.encode() for b in RK_BOARDS],
                  "invalid RK3588 board marker")
         return replace(part, board=board_ids[0].decode("ascii"))
-    if part.board == "sm8550":
-        _require(len(board_ids) == 1 and board_ids[0] in [b.encode() for b in FASTBOOT_BOARDS],
-                 "invalid SM8550 board marker")
+    if part.board == "arm64-grub":
+        _require(len(board_ids) == 1 and board_ids[0] in [b.encode() for b in ARM64_GRUB_BOARDS],
+                 "invalid ARM64 GRUB board marker")
         return replace(part, board=board_ids[0].decode("ascii"))
     _require(not board_ids or board_ids == [part.board.encode()], "board marker disagrees with partition layout")
     return part
@@ -607,7 +607,7 @@ def patch_subfile(stream, partition, path_parts, data, *, slice_only=False):
 
 
 def grub_env_block(**values):
-    """Encode a 1024-byte GRUB environment block matching sm8550/slot.py."""
+    """Encode a 1024-byte GRUB environment block for the ARM64 boot selector."""
     data = b"# GRUB Environment Block\n" + "".join(f"{k}={v}\n" for k, v in values.items()).encode("ascii")
     if len(data) > 1024:
         raise Fail("GRUB environment block exceeds 1024 bytes")
@@ -619,7 +619,7 @@ def reset_boot_selector(stream, partition):
     if partition.board == "pi5":
         values = {"autoboot.txt": b"[all]\ntryboot_a_b=1\nboot_partition=2\n[tryboot]\nboot_partition=3\n"}
         _replace_controls(stream, partition, values)
-    elif partition.board in FASTBOOT_BOARDS:
+    elif partition.board in ARM64_GRUB_BOARDS:
         patch_subfile(stream, partition, ("EFI", "couchmix", "backup.env"),
                       grub_env_block(backup_record="CMXA"), slice_only=True)
         patch_subfile(stream, partition, ("EFI", "couchmix", "grubenv"),

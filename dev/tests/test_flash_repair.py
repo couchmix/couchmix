@@ -99,23 +99,29 @@ class SignedRepairTests(unittest.TestCase):
             self.resolve(files, "pi5", tag, latest=latest)
 
     def test_local_candidate_uses_explicit_signers_without_network(self):
+        self.check_local_candidate("rock5c")
+
+    def test_local_opi6_candidate_uses_explicit_signers_without_network(self):
+        self.check_local_candidate("opi6")
+
+    def check_local_candidate(self, board):
         tag = "v1.2.3"
-        files = self.release("rock5c", tag)
+        files = self.release(board, tag)
         assets = self.root / "candidate"
         assets.mkdir()
         for name, contents in files.items():
             (assets / name).write_bytes(contents)
-        bundle = assets / f"couchmix-ota-rock5c-{tag}.tar.zst"
+        bundle = assets / f"couchmix-ota-{board}-{tag}.tar.zst"
         trusted = self.root / "update-signers"
         sizes = {"ROOT_A": 4096, "ROOT_B": 4096}
         with mock.patch.object(repair, "_release_stream", side_effect=AssertionError("unexpected network access")):
-            with repair.repair_assets("rock5c", None, sizes, local=bundle, signers=trusted) as (resolved, images):
+            with repair.repair_assets(board, None, sizes, local=bundle, signers=trusted) as (resolved, images):
                 self.assertEqual(resolved, tag)
                 self.assertIn(b"points at ROOT_B", images["ROOT_B"].read_bytes())
             with self.assertRaisesRegex(Fail, "requested board and release"), \
-                    repair.repair_assets("rock5c", "v2.0.0", sizes, local=bundle, signers=trusted):
+                    repair.repair_assets(board, "v2.0.0", sizes, local=bundle, signers=trusted):
                 self.fail("invalid release accepted")
-            with self.assertRaisesRegex(Fail, "requires a local"), repair.repair_assets("rock5c", tag, sizes, signers=trusted):
+            with self.assertRaisesRegex(Fail, "requires a local"), repair.repair_assets(board, tag, sizes, signers=trusted):
                 self.fail("remote trust override accepted")
 
     def test_rejects_wrong_board_signature_and_bundle_tampering(self):

@@ -1,0 +1,12 @@
+# Sourced by initramfs-tools in place of the stock init-top list.
+for cmx_mod in sd_mod usb_storage uas vfat nls_cp437 nls_ascii nls_utf8; do
+    modprobe "$cmx_mod" || echo "Failed to load $cmx_mod"
+done
+/scripts/init-top/all_generic_ide "$@"
+[ -e /conf/param.conf ] && . /conf/param.conf
+/scripts/init-top/blacklist "$@"
+[ -e /conf/param.conf ] && . /conf/param.conf
+/scripts/init-top/keymap "$@"
+[ -e /conf/param.conf ] && . /conf/param.conf
+/scripts/init-top/udev "$@"
+[ -e /conf/param.conf ] && . /conf/param.conf

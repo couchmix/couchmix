@@ -149,7 +149,9 @@ class GraphicsProbe(unittest.TestCase):
         self.assertEqual(tier(apis, 1000, {0xd0b}, 8, "Mali-G610"), "light")
         self.assertEqual(tier(apis, 3000, {0xd0b}, 4, "V3D 7.1.7"), "standard")
         self.assertEqual(tier(apis, 3000, {0xd0b}, 8, "other Vulkan GPU"), "high")
+        self.assertEqual(tier(apis, 3000, {0xd80, 0xd81}, 12, "other Vulkan GPU"), "high")
         self.assertEqual(tier(apis, 3000, set(), 4, "Mali-G610"), "high")
+        self.assertEqual(tier(apis, 3000, set(), 4, "Mali-G720 MC10"), "high")
 
     def test_x86_tiers_use_cpu_count_gpu_and_available_memory(self):
         apis = {"gles": "3.2", "vulkan": "1.3"}

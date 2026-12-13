@@ -1,0 +1,67 @@
+# The boot device comes from the loaded EFI binary. Labels can repeat across
+# internal UFS LUNs, SD cards and USB drives; only inspect GPT entries on this
+# same disk.
+if ! regexp --set=1:cmx_disk --set=2:cmx_esp '^([^,]+),gpt([0-9]+)$' "$root"; then
+    echo "Couchmix: cannot identify the boot ESP from $root"
+    halt
+fi
+set cmx_state="($cmx_disk,gpt$cmx_esp)/EFI/couchmix"
+set committed_slot=
+set trial_slot=
+if ! load_env -f "$cmx_state/grubenv" committed_slot trial_slot; then
+    set committed_slot=
+fi
+if [ "$committed_slot" != A -a "$committed_slot" != B ]; then
+    set backup_record=
+    load_env -f "$cmx_state/backup.env" backup_record
+    if [ "$backup_record" = CMXB ]; then set committed_slot=B; else set committed_slot=A; fi
+    set trial_slot=
+fi
+set boot_slot=$committed_slot
+set couchmix_trial_arg=
+if [ "$trial_slot" = A -o "$trial_slot" = B ]; then
+    set cmx_wanted=$trial_slot
+    set trial_slot=
+    # Do not boot a trial until GRUB can read back its cleared one-shot request.
+    if save_env -f "$cmx_state/grubenv" trial_slot; then
+        set trial_slot=invalid
+        if load_env -f "$cmx_state/grubenv" trial_slot; then
+            if [ -z "$trial_slot" -a "$cmx_wanted" != "$committed_slot" ]; then
+                set boot_slot=$cmx_wanted
+                set couchmix_trial_arg=couchmix.trial=1
+            fi
+        fi
+    fi
+fi
+set root_a_part=
+set root_b_part=
+set panel=
+set couchmix_panel=
+if load_env -f "$cmx_state/slots.cfg" root_a_uuid root_b_uuid root_a_part root_b_part panel; then
+    if [ -n "$panel" ]; then
+        if regexp '^[a-z0-9_-]+$' "$panel"; then
+            set couchmix_panel=$panel
+        fi
+    fi
+    if [ -z "$root_a_part" ]; then set root_a_part=2; fi
+    if [ -z "$root_b_part" ]; then set root_b_part=3; fi
+    if [ "$boot_slot" = A ]; then
+        set root="$cmx_disk,gpt$root_a_part"
+        set couchmix_root_uuid=$root_a_uuid
+    else
+        set root="$cmx_disk,gpt$root_b_part"
+        set couchmix_root_uuid=$root_b_uuid
+    fi
+    set cmx_found=
+    if probe --set=cmx_found --part-uuid "($root)"; then
+        if [ -n "$cmx_found" -a "$cmx_found" = "$couchmix_root_uuid" ]; then
+            export couchmix_trial_arg
+            export couchmix_root_uuid
+            export couchmix_panel
+            configfile "($root)/boot/couchmix-slot.cfg"
+        fi
+    fi
+fi
+echo "Couchmix: failed to boot ROOT_$boot_slot on $cmx_disk"
+if [ -n "$couchmix_trial_arg" ]; then reboot; fi
+halt

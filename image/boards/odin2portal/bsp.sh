@@ -89,33 +89,7 @@ install -m 0644 "$bsp/modules/audioreach-topology.copyright" "$doc/audioreach-to
 cat >/etc/udev/rules.d/65-couchmix-odin2-gamepad.rules <<'RULES'
 SUBSYSTEM=="input", ATTRS{name}=="AYN Odin2 Gamepad", ENV{ID_INPUT_JOYSTICK}="1", ENV{ID_INPUT_MOUSE}="", ENV{LIBINPUT_IGNORE_DEVICE}="1"
 RULES
-# Install a 1x1 transparent default Xcursor theme so labwc/wlroots never falls
-# back to its built-in 16x16 white arrow when a touch or pointer device attaches
-# on the handheld (without changing the shared /etc/xdg/labwc config).
-python3 - <<'PY'
-import os, pathlib, struct
-cursors = pathlib.Path("/usr/share/icons/couchmix-blank/cursors")
-cursors.mkdir(parents=True, exist_ok=True)
-blank = cursors / "blank"
-# Xcursor 1.0: 16B header + 12B TOC + 36B 1x1 image header + 4B transparent ARGB.
-blank.write_bytes(
-    struct.pack("<4sIII", b"Xcur", 16, 0x00010000, 1)
-    + struct.pack("<III", 0xfffd0002, 1, 28)
-    + struct.pack("<9II", 36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0, 0x00000000)
-)
-blank.chmod(0o644)
-for name in ("default", "left_ptr", "grab", "grabbing", "text",
-             "e-resize", "n-resize", "ne-resize", "nw-resize",
-             "s-resize", "se-resize", "sw-resize", "w-resize"):
-    link = cursors / name
-    if link.exists() or link.is_symlink():
-        link.unlink()
-    os.symlink("blank", link)
-default_theme = pathlib.Path("/usr/share/icons/default")
-default_theme.mkdir(parents=True, exist_ok=True)
-(default_theme / "index.theme").write_text("[Icon Theme]\nInherits=couchmix-blank\n", encoding="ascii")
-(default_theme / "index.theme").chmod(0o644)
-PY
+python3 "$CM_REPO/image/install-blank-cursor.py" /usr/share/icons
 install -d /etc/environment.d
 cat >/etc/environment.d/99-couchmix-odin2-gamepad.conf <<'ENV'
 SDL_GAMECONTROLLERCONFIG="03000000202000000130000001000000,AYN Odin2 Gamepad,platform:Linux,crc:05b6,a:b0,b:b1,x:b3,y:b2,back:b6,guide:b8,start:b7,leftstick:b9,rightstick:b10,leftshoulder:b4,rightshoulder:b5,dpup:b11,dpdown:b12,dpleft:b13,dpright:b14,misc1:b15,leftx:a0,lefty:a1,rightx:a3,righty:a4,lefttrigger:a2,righttrigger:a5,"

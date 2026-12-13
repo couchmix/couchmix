@@ -1,0 +1,115 @@
+# Sourced by initramfs-tools in place of the stock init-premount list.
+# This image hands /run to systemd. All overrides expire at shutdown.
+mkdir -p /run/systemd/system/getty@tty1.service.d /run/systemd/user/couchmix-launcher.service.d
+cp /opi6-profile /run/cmx-display-profile
+chmod 0644 /run/cmx-display-profile
+cat >/run/systemd/system/getty@tty1.service.d/cmx-raster.conf <<'GETTY_EOF'
+[Service]
+BindReadOnlyPaths=/run/cmx-display-profile:/etc/profile.d/couchmix-session.sh
+GETTY_EOF
+
+cmx_dev=
+for _ in $(seq 1 35); do
+    cmx_dev=$(resolve_device "$ROOT") && [ -b "$cmx_dev" ] && break
+    sleep 1
+done
+cmx_result=FAIL
+if [ -n "$cmx_dev" ] && mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$cmx_dev" /root; then
+    if grep -qx BOARD=opi6 /root/etc/couchmix-release && grep -qx SLOT=A /root/etc/couchmix-release; then
+        cmx_result=PASS
+    fi
+    umount /root || panic "Cannot release the system partition"
+fi
+if [ "$cmx_result" != PASS ]; then
+    echo "Couchmix system check failed. Check the Orange Pi 6 image."
+    while :; do sleep 60; done
+fi
+# Mount ROOT_A read-only before probing GPU and radio drivers so Mali CSF
+# firmware (mali_csffw.bin) and wireless firmware are available in initramfs.
+cmx_fw_mounted=no
+mkdir -p /run/cmx-wireless
+if mount -t ext4 -o ro,noload,nodev,nosuid,noexec "$cmx_dev" /run/cmx-wireless; then
+    # This CIX kernel verifies the upstream signatures. The target's
+    # alternatives point to /etc, which does not exist here yet.
+    mkdir -p /lib/firmware
+    for cmx_db in regulatory.db regulatory.db.p7s; do
+        if [ ! -e "/lib/firmware/$cmx_db" ] && [ ! -L "/lib/firmware/$cmx_db" ]; then
+            cp "/run/cmx-wireless/usr/lib/firmware/$cmx_db-upstream" "/lib/firmware/$cmx_db" ||
+                echo "Cannot stage upstream $cmx_db" >> /run/cmx-display
+        fi
+    done
+    cmx_fw_mounted=yes
+    if [ -w /sys/module/firmware_class/parameters/path ]; then
+        echo /run/cmx-wireless/usr/lib/firmware > /sys/module/firmware_class/parameters/path
+    fi
+fi
+# Probe the display controller, DP transmitter, and Mali-G720 GPU in order.
+(
+    unset MODPROBE_OPTIONS
+    /sbin/modprobe linlon_dp
+    sleep 1
+    /sbin/modprobe trilin_dpsub
+    sleep 1
+    /sbin/modprobe panthor
+) >> /run/cmx-display 2>&1
+
+# Fall back to software Qt rendering only if Panthor failed to create a render node.
+cmx_have_gpu=no
+for _ in 1 2 3 4 5; do
+    for cmx_rnode in /sys/class/drm/renderD*; do
+        [ -L "$cmx_rnode/device/driver" ] || continue
+        cmx_drv=$(readlink "$cmx_rnode/device/driver") || continue
+        if [ "${cmx_drv##*/}" = panthor ]; then
+            cmx_have_gpu=yes
+            break
+        fi
+    done
+    [ "$cmx_have_gpu" = yes ] && break
+    sleep 1
+done
+if [ "$cmx_have_gpu" != yes ]; then
+    cat >/run/systemd/user/couchmix-launcher.service.d/cmx-raster.conf <<'RENDER_EOF'
+[Service]
+Environment=QT_QUICK_BACKEND=software
+Environment=LIBGL_ALWAYS_SOFTWARE=1
+RENDER_EOF
+fi
+
+cmx_start_radio() {
+    # The board firmware links the M.2 E slot to controller 4 and the
+    # pcie_wifibt_power regulator. The kernel tags that exact combination.
+    cmx_port=
+    for cmx_node in /sys/bus/platform/devices/sky1-pcie.*; do
+        [ -r "$cmx_node/driver_override" ] || continue
+        [ "$(cat "$cmx_node/driver_override")" = sky1-radio-pending ] || continue
+        if [ -n "$cmx_port" ]; then
+            echo "Ambiguous E-key slot, skipped" >> /run/cmx-display
+            return
+        fi
+        cmx_port=$cmx_node
+    done
+    if [ -z "$cmx_port" ] || [ -L "$cmx_port/driver" ]; then
+        echo "No waiting E-key slot" >>/run/cmx-display
+        return
+    fi
+    (
+        unset MODPROBE_OPTIONS
+        /sbin/modprobe btusb
+        /sbin/modprobe iwlwifi
+        if echo sky1-pcie-cix >"$cmx_port/driver_override"; then
+            echo "${cmx_port##*/}" >/sys/bus/platform/drivers_probe
+        fi
+    ) >> /run/cmx-display 2>&1 || echo "Wireless slot probe failed"
+}
+
+while [ "$(_uptime)" -lt 11 ]; do sleep 1; done
+cmx_start_radio
+# Give the USB and PCIe controllers time for their asynchronous firmware
+# requests before the read-only firmware mount is released.
+if [ "$cmx_fw_mounted" = yes ]; then
+    sleep 9
+    if [ -w /sys/module/firmware_class/parameters/path ]; then
+        echo /lib/firmware > /sys/module/firmware_class/parameters/path
+    fi
+    umount /run/cmx-wireless || panic "Cannot release the firmware mount"
+fi

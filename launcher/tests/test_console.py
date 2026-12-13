@@ -1946,6 +1946,36 @@ class Pairing(Base):
     def rows(self):
         return [(r["label"] + (" · " + r["player"] if r["player"] else ""), r["status"]) for r in self.c.pairing_view()["pads"]]
 
+    def test_missing_adapter_and_hotplug_during_pairing(self):
+        c = self.open()
+        c.on_bt({"reply_to": "status", "ok": True, "adapter": None})
+        v = c.pairing_view()
+        self.assertEqual((v["status"], v["tone"]), ("Waiting for a Bluetooth adapter", "bad"))
+        self.assertIn("USB", v["line"])
+        self.assertEqual(v["pads"][0]["player"], "Player 1")
+        c.on_bt({"event": "adapter", "present": True})
+        self.assertEqual(c.pairing_view()["line"], PAIR_LINE)
+        self.assertEqual(c.pairing_view()["status"], "Looking for controllers")
+        c.on_bt({"event": "adapter", "present": False})
+        self.assertEqual(c.pairing_view()["tone"], "bad")
+        self.assertEqual(self.bt.cmds().count("pair_start"), 1)
+        c.on_bt_up()
+        c.on_bt({"reply_to": "status", "ok": True, "adapter": {"path": "/org/bluez/hci0"}})
+        self.assertEqual(c.pairing_view()["status"], "Looking for controllers")
+
+    def test_scan_failure_and_recovery_belong_to_current_session(self):
+        c = self.open()
+        self.ev("failed", None, None, session=6, reason="discovery_failed")
+        self.assertEqual(c.pairing_view()["tone"], "busy")
+        self.ev("failed", None, None, reason="discovery_failed")
+        self.assertIn("scan failed", c.pairing_view()["status"])
+        c.on_bt({"event": "discovering", "session": 6, "on": True})
+        self.assertEqual(c.pairing_view()["tone"], "bad")
+        c.on_bt({"event": "discovering", "session": 7, "on": True})
+        self.assertEqual(c.pairing_view()["status"], "Looking for controllers")
+        c.on_bt({"event": "discovering", "session": 7, "on": False})
+        self.assertEqual(c.pairing_view()["tone"], "busy")
+
     def test_two_pads_pair_in_one_visit(self):
         c = self.open()
         v = c.pairing_view()
@@ -2220,6 +2250,25 @@ class NoPad(Base):
     def pads(self, *keys):
         self.c.on_input({"event": "pads", "pads": [{"key": k, "slot": i, "name": f"Pad {k}"}
                                                    for i, k in enumerate(keys)]})
+
+    def test_saved_controller_can_wake_without_pairing_again(self):
+        c = self.start()
+        self.advance(3.1)
+        self.assertEqual(c.pairing_view()["line"], PAIR_LINE)
+        saved = {"address": "AA:00", "name": "Pro Controller", "paired": True, "connected": False}
+        c.on_bt({"reply_to": "list", "ok": True, "pads": [saved]})
+        view = c.pairing_view()
+        self.assertIn("Press Home", view["line"])
+        self.assertIn("turn the controller off and on", view["line"])
+        self.assertIn("For a new controller, hold its pairing button", view["line"])
+        self.assertEqual(view["status"], "Looking for controllers")
+        c.on_bt({"reply_to": "status", "ok": True, "adapter": None})
+        self.assertIn("USB", c.pairing_view()["line"])
+        c.on_bt({"event": "adapter", "present": True})
+        self.assertEqual(c.pairing_view()["line"], view["line"])
+        self.pads("aa:00")
+        self.assertEqual(c.pairing_view()["line"], PAIR_LINE)
+        self.assertEqual(self.bt.cmds().count("pair_start"), 1)
 
     def test_at_start_with_no_pad(self):
         c = self.start()

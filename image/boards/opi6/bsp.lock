@@ -1,0 +1,2 @@
+package	version	arch	sha256	size	filename	upstream
+linux-image-7.0.0-generic	7.0.0-g972eaec2228c-1	arm64	188363ce8a05406375e2b2cd4aafb7d63c94391d9af85b020cab142deccb2075	103377716	linux-image-7.0.0-generic_7.0.0-g972eaec2228c-1_arm64.deb	https://archive.cixtech.com/debian/pool/main/l/linux-upstream/linux-image-7.0.0-generic_7.0.0-g972eaec2228c-1_arm64.deb

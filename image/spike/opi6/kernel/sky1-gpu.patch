@@ -1,0 +1,624 @@
+--- a/drivers/soc/cix/Kconfig
++++ b/drivers/soc/cix/Kconfig
+@@ -27,4 +27,15 @@
+ 
+ 	  Required for proper USB controller initialization under ACPI boot.
+ 
++config CIX_ACPI_GPU_SCAN
++	bool "CIX ACPI GPU coherency scan handler"
++	depends on ARCH_CIX || COMPILE_TEST
++	depends on ACPI
++	default ARCH_CIX
++	help
++	  Mark the CIX Sky1 GPU (CIXH5000) as not DMA-coherent during ACPI
++	  enumeration. The Sky1 DSDT declares it coherent (_CCA = 1), but
++	  the GPU does not snoop the CPU caches, so the DMA layer must do
++	  cache maintenance for it. Device Tree describes it the same way.
++
+ source "drivers/soc/cix/cix_dst/Kconfig"
+--- a/drivers/soc/cix/Makefile
++++ b/drivers/soc/cix/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0-only
+ obj-$(CONFIG_CIX_ACPI_RESOURCE_LOOKUP)	+= cix-acpi-resource-lookup.o
+ obj-$(CONFIG_CIX_ACPI_USB_SCAN)		+= cix-acpi-usb-scan.o
++obj-$(CONFIG_CIX_ACPI_GPU_SCAN)		+= cix-acpi-gpu-scan.o
+ obj-$(CONFIG_CIX_DST)			+= cix_dst/
+--- /dev/null
++++ b/drivers/soc/cix/cix-acpi-gpu-scan.c
+@@ -0,0 +1,64 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * ACPI scan handler that marks the CIX Sky1 GPU as not DMA-coherent.
++ *
++ * The Sky1 DSDT declares the GPU (CIXH5000) with _CCA = 1, so the DMA
++ * layer treats it as coherent and skips cache maintenance on mappings.
++ * The GPU does not snoop the CPU caches on Sky1: panthor programs its
++ * memory attributes as non-shareable, and the display engine reads DRAM
++ * without snooping too. Device Tree describes the GPU without
++ * dma-coherent for the same reason.
++ *
++ * Clear coherent_dma during enumeration, before the platform device and
++ * its DMA configuration are set up, so the DMA path matches the GPU
++ * setup. Scoped to Sky1 firmware by the MCFG OEM ID, like the USB scan
++ * handler.
++ */
++
++#include <linux/acpi.h>
++#include <linux/init.h>
++
++static int sky1_gpu_scan_attach(struct acpi_device *adev,
++				const struct acpi_device_id *id)
++{
++	if (adev->flags.coherent_dma) {
++		dev_info(&adev->dev, "Sky1: GPU _CCA overridden to non-coherent\n");
++		adev->flags.coherent_dma = 0;
++	}
++
++	/* Not claimed: the platform device is created as usual. */
++	return 0;
++}
++
++static const struct acpi_device_id sky1_gpu_scan_ids[] = {
++	{ "CIXH5000", 0 },
++	{ }
++};
++
++static struct acpi_scan_handler sky1_gpu_scan_handler = {
++	.ids = sky1_gpu_scan_ids,
++	.attach = sky1_gpu_scan_attach,
++};
++
++static int __init sky1_gpu_acpi_init(void)
++{
++	struct acpi_table_header *header;
++	bool sky1;
++
++	if (acpi_disabled)
++		return 0;
++
++	if (ACPI_FAILURE(acpi_get_table(ACPI_SIG_MCFG, 0, &header)))
++		return 0;
++
++	sky1 = !memcmp(header->oem_id, "CIXTEK", 6) &&
++	       !memcmp(header->oem_table_id, "SKY1EDK2", 8);
++	acpi_put_table(header);
++
++	if (!sky1)
++		return 0;
++
++	return acpi_scan_add_handler(&sky1_gpu_scan_handler);
++}
++/* Must run before subsys_initcall(acpi_init) enumerates the devices. */
++arch_initcall(sky1_gpu_acpi_init);
+--- a/drivers/gpu/drm/panthor/panthor_device.h
++++ b/drivers/gpu/drm/panthor/panthor_device.h
+@@ -140,6 +140,12 @@
+ 	/** @sky1_rcsu_reg: Sky1 RCSU register mapping (optional). */
+ 	void __iomem *sky1_rcsu_reg;
+ 
++	/** @sky1_scmi_shmem: Cached mapping of Sky1 SMC SCMI shared memory. */
++	void __iomem *sky1_scmi_shmem;
++
++	/** @sky1_scmi_lock: Serializes Sky1 SMC SCMI power calls. */
++	struct mutex sky1_scmi_lock;
++
+ 	/** @gpu_reset: Reset control for GPU (optional, Sky1). */
+ 	struct reset_control *gpu_reset;
+ 
+@@ -158,6 +164,13 @@
+ 	/** @coherency_mode: GPU bus coherency protocol. */
+ 	enum panthor_coherency_mode coherency_mode;
+ 
++	/**
++	 * @coherent: True if the CPU and GPU are memory coherent. Never true
++	 * on Sky1, where the bus protocol is ACE-Lite but the GPU does not
++	 * snoop the CPU caches.
++	 */
++	bool coherent;
++
+ 	/** @gpu_info: GPU information. */
+ 	struct drm_panthor_gpu_info gpu_info;
+ 
+--- a/drivers/gpu/drm/panthor/panthor_sky1.h
++++ b/drivers/gpu/drm/panthor/panthor_sky1.h
+@@ -10,6 +10,7 @@
+ 
+ bool panthor_is_sky1(struct panthor_device *ptdev);
+ int sky1_gpu_power_on(struct panthor_device *ptdev);
++int sky1_gpu_reassert_power(struct panthor_device *ptdev);
+ int sky1_hw_power_on(struct panthor_device *ptdev);
+ int sky1_resets_init(struct panthor_device *ptdev);
+ 
+@@ -25,6 +26,11 @@
+ 	return 0;
+ }
+ 
++static inline int sky1_gpu_reassert_power(struct panthor_device *ptdev)
++{
++	return 0;
++}
++
+ static inline int sky1_hw_power_on(struct panthor_device *ptdev)
+ {
+ 	return 0;
+--- a/drivers/gpu/drm/panthor/panthor_sky1.c
++++ b/drivers/gpu/drm/panthor/panthor_sky1.c
+@@ -49,23 +49,32 @@
+ #define SCMI_SHMEM_MSG_HEADER		0x18
+ #define SCMI_SHMEM_MSG_PAYLOAD		0x1c
+ 
+-static int sky1_smc_scmi_power_set(struct device *dev, u32 domain, u32 state)
++static int sky1_smc_scmi_power_set(struct panthor_device *ptdev, u32 domain,
++				   u32 state, bool quiet)
+ {
++	struct device *dev = ptdev->base.dev;
+ 	void __iomem *shmem;
+ 	struct arm_smccc_res res;
+ 	u32 msg_header, resp_status;
+ 	int timeout = 1000;
++	int ret = 0;
+ 
+-	shmem = ioremap(SKY1_SMC_SCMI_SHMEM_PHYS, SKY1_SMC_SCMI_SHMEM_SIZE);
+-	if (!shmem)
+-		return -ENOMEM;
++	mutex_lock(&ptdev->sky1_scmi_lock);
++	if (!ptdev->sky1_scmi_shmem)
++		ptdev->sky1_scmi_shmem = devm_ioremap(dev, SKY1_SMC_SCMI_SHMEM_PHYS,
++						      SKY1_SMC_SCMI_SHMEM_SIZE);
++	shmem = ptdev->sky1_scmi_shmem;
++	if (!shmem) {
++		ret = -ENOMEM;
++		goto out_unlock;
++	}
+ 
+ 	/* Wait for channel free */
+ 	while (!(ioread32(shmem + SCMI_SHMEM_CHAN_STATUS) & BIT(0))) {
+ 		if (--timeout <= 0) {
+ 			dev_err(dev, "SCMI SMC channel busy timeout\n");
+-			iounmap(shmem);
+-			return -ETIMEDOUT;
++			ret = -ETIMEDOUT;
++			goto out_unlock;
+ 		}
+ 		udelay(10);
+ 	}
+@@ -102,27 +108,44 @@
+ 
+ 	if (res.a0) {
+ 		dev_err(dev, "SCMI SMC returned error: 0x%lx\n", res.a0);
+-		iounmap(shmem);
+-		return -EIO;
++		ret = -EIO;
++		goto out_unlock;
+ 	}
+ 
+ 	/* Response: first word of payload is SCMI status */
+ 	resp_status = ioread32(shmem + SCMI_SHMEM_MSG_PAYLOAD);
+-	iounmap(shmem);
+-
+ 	if (resp_status != 0) {
+ 		dev_err(dev, "SCMI POWER_STATE_SET domain %u failed: %d\n",
+ 			domain, resp_status);
+-		return -EIO;
++		ret = -EIO;
++		goto out_unlock;
+ 	}
+ 
+-	dev_info(dev, "GPU power domain %u powered on via SMC SCMI\n", domain);
+-	return 0;
++	if (quiet)
++		dev_dbg(dev, "GPU power domain %u re-asserted via SMC SCMI\n", domain);
++	else
++		dev_info(dev, "GPU power domain %u powered on via SMC SCMI\n", domain);
++
++out_unlock:
++	mutex_unlock(&ptdev->sky1_scmi_lock);
++	return ret;
+ }
+ 
+ int sky1_gpu_power_on(struct panthor_device *ptdev)
+ {
+-	return sky1_smc_scmi_power_set(ptdev->base.dev, SKY1_PD_GPU, 0);
++	return sky1_smc_scmi_power_set(ptdev, SKY1_PD_GPU, 0, false);
++}
++
++/*
++ * Re-assert the GPU power domain and non-secure IDM grant on runtime resume
++ * and GPU reset recovery. Idempotent when the grant is still valid.
++ */
++int sky1_gpu_reassert_power(struct panthor_device *ptdev)
++{
++	if (!panthor_is_sky1(ptdev))
++		return 0;
++
++	return sky1_smc_scmi_power_set(ptdev, SKY1_PD_GPU, 0, true);
+ }
+ 
+ /*
+--- a/drivers/gpu/drm/panthor/panthor_device.c
++++ b/drivers/gpu/drm/panthor/panthor_device.c
+@@ -50,6 +50,19 @@
+ 		ptdev->coherency_mode = PANTHOR_COHERENCY_ACE_LITE;
+ 	}
+ 
++	ptdev->coherent = dma_coherent && !panthor_is_sky1(ptdev);
++
++	/*
++	 * Userspace reads selected_coherency as CPU/GPU coherency, not the bus
++	 * protocol. On Sky1 the GPU uses ACE-Lite on the CHI fabric but does
++	 * not snoop CPU caches, so report NONE to Mesa so it performs required
++	 * cache maintenance.
++	 */
++	if (panthor_is_sky1(ptdev))
++		ptdev->gpu_info.selected_coherency = GPU_COHERENCY_NONE;
++	else
++		ptdev->gpu_info.selected_coherency = ptdev->coherency_mode;
++
+ 	if (ptdev->coherency_mode == PANTHOR_COHERENCY_NONE)
+ 		return 0;
+ 
+@@ -190,6 +203,7 @@
+ 	panthor_sched_pre_reset(ptdev);
+ 	panthor_fw_pre_reset(ptdev, true);
+ 	panthor_mmu_pre_reset(ptdev);
++	sky1_gpu_reassert_power(ptdev);
+ 	panthor_hw_soft_reset(ptdev);
+ 	panthor_hw_l2_power_on(ptdev);
+ 	panthor_mmu_post_reset(ptdev);
+@@ -231,6 +245,10 @@
+ 	ret = drmm_mutex_init(&ptdev->base, &ptdev->pm.mmio_lock);
+ 	if (ret)
+ 		return ret;
++
++	ret = drmm_mutex_init(&ptdev->base, &ptdev->sky1_scmi_lock);
++	if (ret)
++		return ret;
+ 
+ #ifdef CONFIG_DEBUG_FS
+ 	drmm_mutex_init(&ptdev->base, &ptdev->gems.lock);
+@@ -374,8 +390,8 @@
+ 
+ 	panthor_gem_init(ptdev);
+ 
+-	/* ~3 frames */
+-	pm_runtime_set_autosuspend_delay(ptdev->base.dev, 50);
++	/* ~3 frames (500ms on Sky1 to avoid churning SMC/MCU resume between frames) */
++	pm_runtime_set_autosuspend_delay(ptdev->base.dev, panthor_is_sky1(ptdev) ? 500 : 50);
+ 	pm_runtime_use_autosuspend(ptdev->base.dev);
+ 
+ 	ret = drm_dev_register(&ptdev->base, 0);
+@@ -578,6 +594,10 @@
+ 
+ 	atomic_set(&ptdev->pm.state, PANTHOR_DEVICE_PM_STATE_RESUMING);
+ 
++	ret = sky1_gpu_reassert_power(ptdev);
++	if (ret)
++		goto err_set_suspended;
++
+ 	ret = clk_prepare_enable(ptdev->clks.core);
+ 	if (ret)
+ 		goto err_set_suspended;
+--- a/drivers/gpu/drm/panthor/panthor_gem.c
++++ b/drivers/gpu/drm/panthor/panthor_gem.c
+@@ -99,7 +99,7 @@
+ 	 * CPU cache maintenance regardless of whether the device is coherent
+ 	 * or not.
+ 	 */
+-	if (ptdev->coherency_mode == PANTHOR_COHERENCY_ACE)
++	if (ptdev->coherent)
+ 		return false;
+ 
+ 	/* Cached mappings are explicitly requested, so no write-combine. */
+--- a/drivers/gpu/drm/panthor/panthor_gpu.c
++++ b/drivers/gpu/drm/panthor/panthor_gpu.c
+@@ -21,6 +21,7 @@
+ #include "panthor_gpu.h"
+ #include "panthor_hw.h"
+ #include "panthor_regs.h"
++#include "panthor_sky1.h"
+ 
+ /**
+  * struct panthor_gpu - GPU block management data.
+@@ -52,7 +53,8 @@
+ {
+ 	u32 val = ptdev->coherency_mode;
+ 
+-	if (val != PANTHOR_COHERENCY_NONE) {
++	/* The shareable cache bit is a Sky1 setting. */
++	if (panthor_is_sky1(ptdev) && val != PANTHOR_COHERENCY_NONE) {
+ 		u32 features = gpu_read(ptdev, GPU_COHERENCY_FEATURES);
+ 
+ 		if (features & GPU_COHERENCY_SHAREABLE_CACHE)
+--- a/drivers/gpu/drm/panthor/panthor_mmu.c
++++ b/drivers/gpu/drm/panthor/panthor_mmu.c
+@@ -21,6 +21,7 @@
+ #include <linux/io-pgtable.h>
+ #include <linux/iommu.h>
+ #include <linux/kmemleak.h>
++#include <linux/moduleparam.h>
+ #include <linux/platform_device.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/rwsem.h>
+@@ -35,6 +36,12 @@
+ #include "panthor_mmu.h"
+ #include "panthor_regs.h"
+ #include "panthor_sched.h"
++#include "panthor_sky1.h"
++
++static bool panthor_sky1_force_nc;
++module_param_named(sky1_force_nc, panthor_sky1_force_nc, bool, 0644);
++MODULE_PARM_DESC(sky1_force_nc,
++		 "Force non-cacheable GPU memory attributes for all BOs on Sky1 without IOMMU (default: false)");
+ 
+ #define MAX_AS_SLOTS			32
+ 
+@@ -737,7 +744,7 @@
+ 		   AS_TRANSCFG_PTW_RA |
+ 		   AS_TRANSCFG_ADRMODE_AARCH64_4K |
+ 		   AS_TRANSCFG_INA_BITS(55 - va_bits);
+-	if (ptdev->coherency_mode == PANTHOR_COHERENCY_ACE)
++	if (ptdev->coherent)
+ 		transcfg |= AS_TRANSCFG_PTW_SH_OS;
+ 
+ 	/* If the VM is re-activated, we clear the fault. */
+@@ -1202,7 +1209,18 @@
+ 	if (bo->exclusive_vm_root_gem &&
+ 	    bo->exclusive_vm_root_gem != panthor_vm_root_gem(vm))
+ 		return -EINVAL;
++
++	/*
++	 * Sky1 without an IOMMU: force uncached GPU mappings on imported
++	 * DMA-BUFs (such as linlon-dp scanout buffers) so writes bypass
++	 * GPU L2/SLC and are immediately visible to non-snooping masters,
++	 * while private GPU buffers keep full L2 write-back caching.
++	 */
++	if (panthor_is_sky1(vm->ptdev) &&
++	    !device_iommu_mapped(vm->ptdev->base.dev) &&
++	    drm_gem_is_imported(&bo->base.base))
++		flags |= DRM_PANTHOR_VM_BIND_OP_MAP_UNCACHED;
+ 
+ 	memset(op_ctx, 0, sizeof(*op_ctx));
+ 	op_ctx->flags = flags;
+ 	op_ctx->va.range = size;
+@@ -2003,8 +2020,7 @@
+ 	xa_unlock(&pfile->vms->xa);
+ }
+ 
+-static u64 mair_to_memattr(u64 mair, enum panthor_coherency_mode mode,
+-			   bool has_iommu)
++static u64 mair_to_memattr(u64 mair, bool coherent, bool force_nc)
+ {
+ 	u64 memattr = 0;
+ 	u32 i;
+@@ -2022,12 +2028,12 @@
+ 			out_attr = AS_MEMATTR_AARCH64_INNER_OUTER_NC |
+ 				   AS_MEMATTR_AARCH64_SH_MIDGARD_INNER |
+ 				   AS_MEMATTR_AARCH64_INNER_ALLOC_EXPL(false, false);
+-		} else if (mode != PANTHOR_COHERENCY_ACE && !has_iommu) {
+-			/* GPU not fully coherent and no IOMMU to override
+-			 * memory attributes at the bus level. Even with
+-			 * ACE-Lite, GPU L2 may not evict to SLC in time
+-			 * for non-snooping masters like the DPU.
+-			 * Force NC to guarantee DRAM visibility.
++		} else if (force_nc) {
++			/* Sky1 without an IOMMU to override the memory
++			 * attributes at the bus level: GPU L2 may not
++			 * evict to the SLC in time for non-snooping
++			 * masters like the DPU, so force NC to
++			 * guarantee DRAM visibility.
+ 			 */
+ 			out_attr = AS_MEMATTR_AARCH64_INNER_OUTER_NC |
+ 				   AS_MEMATTR_AARCH64_SH_MIDGARD_INNER |
+@@ -2042,7 +2048,7 @@
+ 			 * that SH_IS actually maps to the standard definition
+ 			 * of inner-shareable.
+ 			 */
+-			if (mode != PANTHOR_COHERENCY_ACE)
++			if (!coherent)
+ 				out_attr |= AS_MEMATTR_AARCH64_SH_MIDGARD_INNER;
+ 			else
+ 				out_attr |= AS_MEMATTR_AARCH64_SH_CPU_INNER;
+@@ -2472,7 +2488,7 @@
+ 		.pgsize_bitmap	= SZ_4K | SZ_2M,
+ 		.ias		= va_bits,
+ 		.oas		= pa_bits,
+-		.coherent_walk	= ptdev->coherency_mode == PANTHOR_COHERENCY_ACE,
++		.coherent_walk	= ptdev->coherent,
+ 		.tlb		= &mmu_tlb_ops,
+ 		.iommu_dev	= ptdev->base.dev,
+ 		.alloc		= alloc_pt,
+@@ -2495,8 +2511,10 @@
+ 		goto err_sched_fini;
+ 
+ 	mair = io_pgtable_ops_to_pgtable(vm->pgtbl_ops)->cfg.arm_lpae_s1_cfg.mair;
+-	vm->memattr = mair_to_memattr(mair, ptdev->coherency_mode,
+-				      device_iommu_mapped(ptdev->base.dev));
++	vm->memattr = mair_to_memattr(mair, ptdev->coherent,
++				      panthor_is_sky1(ptdev) &&
++				      panthor_sky1_force_nc &&
++				      !device_iommu_mapped(ptdev->base.dev));
+ 
+ 	mutex_lock(&ptdev->mmu->vm.lock);
+ 	list_add_tail(&vm->node, &ptdev->mmu->vm.list);
+--- a/drivers/gpu/drm/panthor/panthor_devfreq.c
++++ b/drivers/gpu/drm/panthor/panthor_devfreq.c
+@@ -15,6 +15,17 @@
+ #include "panthor_devfreq.h"
+ #include "panthor_device.h"
+ 
++/*
++ * SCMI rate limiting for GPU DVFS on Sky1.
++ * The SCP processes SCMI perf requests over a shared mailbox; spamming
++ * requests every 50ms can wedge the SCMI transport. Deduplicate and
++ * rate-limit frequency changes and back off on errors.
++ */
++#define PANTHOR_SCMI_RATE_LIMIT_US	100000
++#define PANTHOR_SCMI_MAX_ERRORS		3
++#define PANTHOR_SCMI_BACKOFF_BASE_US	500000
++#define PANTHOR_SCMI_BACKOFF_MAX_US	4000000
++
+ /**
+  * struct panthor_devfreq - Device frequency management
+  */
+@@ -59,6 +70,21 @@
+ 	 * and panthor_devfreq_record_{busy,idle}().
+ 	 */
+ 	spinlock_t lock;
++
++	/** @last_set_freq: Last frequency successfully sent via SCMI. */
++	unsigned long last_set_freq;
++
++	/** @last_set_time: ktime of last actual SCMI frequency change. */
++	ktime_t last_set_time;
++
++	/** @scmi_err_count: Consecutive SCMI error count for backoff. */
++	unsigned int scmi_err_count;
++
++	/** @backoff_until: ktime before which SCMI calls are suppressed. */
++	ktime_t backoff_until;
++
++	/** @safe_freq: Mid-range OPP used for error recovery. */
++	unsigned long safe_freq;
+ };
+ 
+ static void panthor_devfreq_update_utilization(struct panthor_devfreq *pdevfreq)
+@@ -95,6 +121,8 @@
+ 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
+ 	struct dev_pm_opp *opp;
+ 	unsigned long target_freq;
++	unsigned long irqflags;
++	ktime_t now;
+ 	int err;
+ 
+ 	opp = devfreq_recommended_opp(dev, freq, flags);
+@@ -107,7 +135,58 @@
+ 	if (!pdevfreq->opp_dev)
+ 		return dev_pm_opp_set_rate(dev, target_freq);
+ 
++	now = ktime_get();
++	spin_lock_irqsave(&pdevfreq->lock, irqflags);
++
++	if (ktime_before(now, pdevfreq->backoff_until) ||
++	    target_freq == pdevfreq->last_set_freq ||
++	    ktime_us_delta(now, pdevfreq->last_set_time) < PANTHOR_SCMI_RATE_LIMIT_US) {
++		if (pdevfreq->last_set_freq)
++			*freq = pdevfreq->last_set_freq;
++		spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++		return 0;
++	}
++
++	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++
+ 	err = panthor_devfreq_scmi_set_freq(pdevfreq, target_freq);
++
++	spin_lock_irqsave(&pdevfreq->lock, irqflags);
++	if (!err) {
++		pdevfreq->last_set_freq = target_freq;
++		pdevfreq->last_set_time = ktime_get();
++		pdevfreq->scmi_err_count = 0;
++		spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++		return 0;
++	}
++
++	pdevfreq->scmi_err_count++;
++	pdevfreq->backoff_until = ktime_add_us(
++		ktime_get(),
++		min_t(u64, PANTHOR_SCMI_BACKOFF_BASE_US <<
++			   min(pdevfreq->scmi_err_count - 1, 3U),
++		      PANTHOR_SCMI_BACKOFF_MAX_US));
++
++	if (pdevfreq->scmi_err_count >= PANTHOR_SCMI_MAX_ERRORS &&
++	    pdevfreq->safe_freq && pdevfreq->safe_freq != target_freq) {
++		unsigned long safe = pdevfreq->safe_freq;
++
++		spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++		drm_info(&ptdev->base, "GPU DVFS: boosting to safe freq %lu MHz\n",
++			 safe / 1000000);
++		if (!panthor_devfreq_scmi_set_freq(pdevfreq, safe)) {
++			spin_lock_irqsave(&pdevfreq->lock, irqflags);
++			pdevfreq->last_set_freq = safe;
++			pdevfreq->last_set_time = ktime_get();
++			pdevfreq->scmi_err_count = 0;
++			*freq = safe;
++			spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++			return 0;
++		}
++		return err;
++	}
++
++	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
+ 
+ 	return err;
+ }
+@@ -126,12 +205,13 @@
+ 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
+ 	unsigned long irqflags;
+ 
+-	status->current_frequency = panthor_devfreq_get_freq(ptdev);
+-
+ 	spin_lock_irqsave(&pdevfreq->lock, irqflags);
+ 
++	status->current_frequency = (pdevfreq->opp_dev && pdevfreq->last_set_freq) ?
++				    pdevfreq->last_set_freq : 0;
++
+ 	panthor_devfreq_update_utilization(pdevfreq);
+ 
+ 	status->total_time = ktime_to_ns(ktime_add(pdevfreq->busy_time,
+ 						   pdevfreq->idle_time));
+ 
+@@ -141,6 +222,9 @@
+ 
+ 	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
+ 
++	if (!status->current_frequency)
++		status->current_frequency = panthor_devfreq_get_freq(ptdev);
++
+ 	drm_dbg(&ptdev->base, "busy %lu total %lu %lu %% freq %lu MHz\n",
+ 		status->busy_time, status->total_time,
+ 		status->busy_time / (status->total_time / 100),
+@@ -196,7 +280,7 @@
+ 	struct device *dev = ptdev->base.dev;
+ 	struct device *opp_dev;
+ 	struct dev_pm_opp *opp;
+-	unsigned long freq;
++	unsigned long freq, min_freq = 0, max_freq = 0;
+ 	int count, i, ret;
+ 
+ 	/*
+@@ -240,6 +324,11 @@
+ 				 "Failed to add OPP %lu Hz: %d\n", freq, ret);
+ 			break;
+ 		}
++		if (i == 0)
++			min_freq = freq;
++		max_freq = freq;
++		if (i == count / 2)
++			pdevfreq->safe_freq = freq;
+ 	}
+ 
+ 	if (i == 0)
+@@ -247,8 +336,9 @@
+ 
+ 	pdevfreq->opp_dev = opp_dev;
+ 
+-	drm_dbg(&ptdev->base,
+-		"GPU DVFS: %d OPPs from SCMI perf domain\n", count);
++	drm_info(&ptdev->base,
++		 "GPU DVFS: %d OPPs from SCMI perf domain (%lu-%lu MHz)\n",
++		 i, min_freq / 1000000, max_freq / 1000000);
+ 
+ 	return count;
+ 
+@@ -397,6 +487,11 @@
+ 	if (pdevfreq->opp_dev) {
+ 		ret = dev_pm_genpd_set_performance_state(pdevfreq->opp_dev,
+ 							 cur_freq / 1000000);
++		if (!ret) {
++			pdevfreq->last_set_freq = cur_freq;
++			pdevfreq->last_set_time = ktime_get();
++		}
++		panthor_devfreq_profile.polling_ms = 100;
+ 	} else {
+ 		ret = dev_pm_opp_set_opp(dev, opp);
+ 	}

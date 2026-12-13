@@ -17,12 +17,14 @@ def write_region(image, source, sector):
         "conv=notrunc,sparse", "status=none")
 
 
-def create_gpt(image, layout, start, *, legacy_boot=False):
+def create_gpt(image, layout, start, *, legacy_boot=False, card_type=BASIC_DATA):
     lines = ["label: gpt", "unit: sectors"]
     for label, size in layout:
-        kind = BASIC_DATA if label == "COUCHMIX" or label.startswith("BOOT_") else "L"
-        if legacy_boot and label == "COUCHMIX":
-            kind += ', attrs="LegacyBIOSBootable"'
+        kind = BASIC_DATA if label.startswith("BOOT_") else "L"
+        if label == "COUCHMIX":
+            kind = card_type
+            if legacy_boot:
+                kind += ', attrs="LegacyBIOSBootable"'
         lines.append(f'start={start}, size={size // SECTOR}, name="{label}", type={kind}')
         start += size // SECTOR
     with image.open("wb") as disk:

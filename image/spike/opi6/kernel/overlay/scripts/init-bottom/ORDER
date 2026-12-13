@@ -1,0 +1,10 @@
+# Sourced by initramfs-tools in place of the stock init-bottom list.
+cmx_modules="$rootmnt/usr/lib/modules"
+if ! mount -t tmpfs -o mode=0755,nosuid,nodev,size=256m tmpfs "$cmx_modules" ||
+   ! cp -a "/usr/lib/modules/$(uname -r)" "$cmx_modules/" ||
+   ! test -s "$cmx_modules/$(uname -r)/modules.dep.bin"; then
+    echo 'STOP - failed to stage the temporary kernel modules.'
+    while :; do sleep 60; done
+fi
+/scripts/init-bottom/udev "$@"
+[ -e /conf/param.conf ] && . /conf/param.conf

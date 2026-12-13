@@ -653,6 +653,23 @@ def check_packages(img, repo, family):
         libmali = [p for p in have if p.startswith("libmali")]
         check("no proprietary Rockchip libmali blob (upstream Mesa panfrost/panvk used)", not libmali,
               ", ".join(libmali))
+    elif family == "cix-sky1":
+        check("G720 CSF firmware installed for Panthor",
+              img.run("test", "-s", "/usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin").returncode == 0)
+        check("ALSA configuration installed", "alsa-ucm-conf" in have)
+        check_sky1_radios(img, have)
+        check_root_files(img, repo, [
+            (f"/usr/share/alsa/ucm2/conf.d/cix_sky1/{name}", f"image/boards/opi6/ucm2/{name}", 0o644)
+            for name in ("cix_sky1.conf", "HiFi.conf")
+        ])
+        check_root_files(img, repo, [
+            ("/etc/wireplumber/wireplumber.conf.d/60-couchmix-opi6-hdmi.conf",
+             "image/boards/opi6/60-couchmix-opi6-hdmi.conf", 0o644),
+        ])
+        check("Mesa Panfrost and PanVK installed",
+              img.exists("/usr/lib/aarch64-linux-gnu/dri/panthor_dri.so")
+              and img.exists("/usr/lib/aarch64-linux-gnu/libvulkan_panfrost.so"))
+        check_sky1_kernel(img)
     elif family == "armbian-sm8550":
         for fw in ("qcom/a740_sqe.fw", "qcom/gmu_gen70200.bin", "qcom/vpu/vpu30_p4.mbn",
                    "qcom/sm8550/AYN-Odin2-tplg.bin", "ath12k/WCN7850/hw2.0/amss.bin",
@@ -684,6 +701,99 @@ def check_packages(img, repo, family):
         for module in ("nvmem-reboot-mode", "qcom_q6v5_pas", "qcom_battmgr", "panel-visionox-vtdr6130-o2p"):
             check(f"{module} resolves for installed kernel", len(abis) == 1
                   and img.run("modprobe", "--set-version", abis[0].name, "--show-depends", module).returncode == 0)
+
+
+def check_sky1_radios(img, have):
+    # Check representative PCIe and USB firmware in the finished root. On
+    # combo cards, Bluetooth uses its own USB transport and firmware files.
+    firmware = {
+        "firmware-iwlwifi": ("iwlwifi-ty-a0-gf-a0-89.ucode", "iwlwifi-ty-a0-gf-a0.pnvm",
+                             "intel/ibt-0041-0041.sfi", "intel/ibt-0041-0041.ddc"),
+        "firmware-realtek": ("rtw89/rtw8852b_fw-2.bin", "rtl_bt/rtl8852bu_fw.bin", "rtl_bt/rtl8761bu_fw.bin"),
+        "firmware-mediatek": ("mediatek/WIFI_RAM_CODE_MT7961_1.bin", "mediatek/WIFI_MT7961_patch_mcu_1_2_hdr.bin",
+                              "mediatek/BT_RAM_CODE_MT7961_1_2_hdr.bin", "mediatek/WIFI_RAM_CODE_MT7922_1.bin",
+                              "mediatek/WIFI_MT7922_patch_mcu_1_1_hdr.bin", "mediatek/BT_RAM_CODE_MT7922_1_1_hdr.bin"),
+        "firmware-atheros": ("ath10k/QCA6174/hw3.0/board-2.bin", "ath10k/QCA6174/hw3.0/firmware-6.bin",
+                            "htc_9271.fw", "qca/rampatch_usb_00000302.bin", "qca/nvm_usb_00000302.bin"),
+        "firmware-brcm80211": ("brcm/brcmfmac4356-pcie.bin", "brcm/brcmfmac43143.bin"),
+        "firmware-misc-nonfree": ("brcm/BCM-0a5c-6410.hcd",),
+    }
+    for package, files in firmware.items():
+        check(f"{package} and license installed", package in have
+              and img.run("test", "-s", f"/usr/share/doc/{package}/copyright").returncode == 0)
+        for name in files:
+            check(f"wireless firmware {name}", img.run("test", "-s", "/usr/lib/firmware/" + name).returncode == 0)
+
+
+def check_sky1_device_ids(img, abi):
+    # A module can be installed without matching a particular device. Test
+    # the same PCI and USB aliases udev would use for representative adapters.
+    def resolves(alias, driver):
+        result = img.run("modprobe", "--set-version", abi, "--resolve-alias", alias)
+        check(f"Sky1 {alias} matches {driver}",
+              result.returncode == 0 and driver in result.stdout.split(), result.stderr.strip())
+
+    for vendor, device, driver in (
+        ("8086", "2725", "iwlwifi"),       # AX210
+        ("10EC", "B852", "rtw89_8852be"),
+        ("14C3", "7961", "mt7921e"),
+        ("14C3", "0616", "mt7921e"),     # MT7922
+        ("168C", "003E", "ath10k_pci"),
+        ("14E4", "43EC", "brcmfmac"),
+    ):
+        resolves(f"pci:v0000{vendor}d0000{device}sv00000000sd00000000bc02sc80i00", driver)
+    for vendor, product, interface, driver in (
+        ("05E3", "0761", "ic08isc06ip50", "usb_storage"),  # Onboard microSD reader
+        ("8087", "0032", "icE0isc01ip01", "btusb"),        # AX210 Bluetooth
+        ("0BDA", "B852", "icFFiscFFipFF", "rtw89_8852bu"),
+        ("0E8D", "7961", "icFFiscFFipFF", "mt7921u"),
+        ("0CF3", "9271", "icFFiscFFipFF", "ath9k_htc"),
+        ("0A5C", "BD1E", "icFFiscFFipFF", "brcmfmac"),
+    ):
+        resolves(f"usb:v{vendor}p{product}d0000dc00dsc00dp00{interface}in00", driver)
+
+
+def check_sky1_kernel(img):
+    abis = list(Path(img.p("/usr/lib/modules")).iterdir())
+    check("one Sky1 kernel installed", len(abis) == 1)
+    if len(abis) != 1:
+        return
+    abi = abis[0].name
+    check_sky1_device_ids(img, abi)
+    config = img.read(f"/boot/config-{abi}", "").splitlines()
+    required = {"CONFIG_EFI_STUB=y", "CONFIG_ACPI=y", "CONFIG_USB_XHCI_HCD=y",
+                "CONFIG_USB_CDNSP_SKY1=y", "CONFIG_PHY_CIX_USBDP=y", "CONFIG_EXT4_FS=y"}
+    check("Sky1 UEFI, ACPI and root device support built in", required.issubset(config),
+          ", ".join(sorted(required.difference(config))))
+    for option in ("CFG80211_REQUIRE_SIGNED_REGDB", "CFG80211_USE_KERNEL_REGDB_KEYS",
+                   "BRCMFMAC_PCIE", "BRCMFMAC_USB", "BT_HCIBTUSB_BCM", "BT_HCIBTUSB_MTK", "BT_HCIBTUSB_RTL"):
+        check(f"Sky1 kernel enables {option}", f"CONFIG_{option}=y" in config)
+    for name in ("regulatory.db", "regulatory.db.p7s"):
+        path = f"/usr/lib/firmware/{name}"
+        check(f"Sky1 uses upstream {name}", img.run("test", "-s", path).returncode == 0
+              and img.run("test", path, "-ef", path + "-upstream").returncode == 0)
+    for module in ("panthor", "snd-soc-sky1-card", "snd-soc-hdmi-codec", "snd-soc-cdns-i2s-mc",
+                   "arm-dma350", "r8169", "sbsa_gwdt", "iwlwifi", "iwlmvm", "rtw89_8852be", "rtw89_8852bu",
+                   "mt7921e", "mt7921u", "ath10k_pci", "ath9k_htc", "brcmfmac", "brcmfmac-wcc", "brcmfmac-cyw",
+                   "btusb", "btintel", "btrtl", "btmtk", "btqca", "btbcm",
+                   "uhid", "hid-generic", "hid-playstation", "hid-sony", "hid-nintendo", "hid-microsoft", "xpad"):
+        check(f"{module} resolves for installed kernel",
+              img.run("modprobe", "--set-version", abi, "--show-depends", module).returncode == 0)
+    initrd = f"/boot/initrd.img-{abi}"
+    listing = subprocess.run(["lsinitramfs", img.p(initrd)], capture_output=True, text=True)
+    modules = {Path(path).name.partition(".ko")[0].replace("-", "_")
+               for path in listing.stdout.splitlines() if ".ko" in path}
+    early = {"sd_mod", "usb_storage", "uas", "nvme", "linlon_dp", "trilin_dpsub", "panthor"}
+    check("USB card reader, NVMe and CIX display drivers in initramfs",
+          listing.returncode == 0 and early <= modules, listing.stderr.strip() or ", ".join(sorted(early - modules)))
+    check("G720 firmware available for early GPU initialization",
+          "firmware/arm/mali/arch12.8/mali_csffw.bin" in listing.stdout)
+    slot = img.read("/boot/couchmix-slot.cfg", "")
+    check("slot A boots the Sky1 kernel via firmware ACPI",
+          img.run("test", "-s", f"/boot/vmlinuz-{abi}").returncode == 0
+          and slot.startswith(f"linux /boot/vmlinuz-{abi} ") and f"initrd {initrd}" in slot
+          and {"acpi=force", "clk_ignore_unused", "root=PARTUUID=$couchmix_root_uuid", "couchmix.slot=A"}.issubset(slot.split())
+          and "devicetree" not in slot and "efi=noruntime" not in slot)
 
 
 def check_game_network(img):
@@ -795,12 +905,19 @@ def check_unified(img, repo, board, records):
         marker = Path(img.card, "couchmix-boot.txt")
         check("recovery media identifies the board", marker.is_file()
               and marker.read_text().splitlines()[:2] == ["couchmix-boot 1", f"board={board}"])
-    if board == "odin2portal":
+    if board in ("odin2portal", "opi6"):
+        sources = "sm8550" if board == "odin2portal" else board
+        cursors = "/usr/share/icons/couchmix-blank/cursors"
+        check("labwc uses the transparent cursor theme",
+              "Inherits=couchmix-blank" in img.read("/usr/share/icons/default/index.theme", "").splitlines()
+              and all(img.link(f"{cursors}/{name}") == "blank" for name in ("default", "left_ptr", "grab")))
         check_root_files(img, repo, [
-            ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/boards/sm8550/grub.cfg.in", 0o644),
+            (f"{cursors}/blank", None, 0o644),
+            ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/boards/arm64-uefi/grub.cfg.in", 0o644),
             ("/usr/local/lib/couchmix-updater/BOOTAA64.EFI", None, 0o644),
-            ("/usr/share/doc/couchmix-bsp/sources", "image/boards/sm8550/sources", 0o644),
+            ("/usr/share/doc/couchmix-bsp/sources", f"image/boards/{sources}/sources", 0o644),
         ])
+    if board == "odin2portal":
         slot = img.read("/boot/couchmix-slot.cfg", "")
         check("slot A boots SM8550 kernel with PARTUUID, efi=noruntime and Portal DTB",
               "root=PARTUUID=$couchmix_root_uuid" in slot and "couchmix.slot=A" in slot

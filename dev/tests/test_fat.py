@@ -352,13 +352,16 @@ class RealVolumes(unittest.TestCase):
                 self.disk.unlink()
                 self.vol.unlink()
 
-    def test_sm8550_4k_esp_locate_patch_and_slots_cfg(self):
-        size = 32 * 1024 * 1024
+    def make_grub_disk(self, board):
+        size = (32 if board == "odin2portal" else 40) * 1024 * 1024
         with self.vol.open("wb") as f:
             f.truncate(size)
-        run("mkfs.fat", "-F", "16", "-S", "4096", "-s", "1", "-n", "COUCHMIX", self.vol)
+        if board == "odin2portal":
+            run("mkfs.fat", "-F", "16", "-S", "4096", "-s", "1", "-n", "COUCHMIX", self.vol)
+        else:
+            run("mkfs.fat", "-F", "32", "-S", "512", "-n", "COUCHMIX", self.vol)
         source = self.base / "data"
-        source.write_bytes(b"couchmix-boot 1\nboard=odin2portal\n")
+        source.write_bytes(f"couchmix-boot 1\nboard={board}\n".encode())
         run("mcopy", "-i", self.vol, source, "::" + card.MARKER)
         run("mmd", "-i", self.vol, "::/EFI", "::/EFI/couchmix")
         orig_slots = fat.grub_env_block(
@@ -395,10 +398,41 @@ class RealVolumes(unittest.TestCase):
 
         with self.disk.open("rb") as disk:
             part, parts = fat.locate_all(disk)
-        self.assertEqual(part, fat.Partition("odin2portal", start, esp_sectors, True))
+        self.assertEqual(part, fat.Partition(board, start, esp_sectors, True))
         self.assertEqual(set(parts), {"COUCHMIX", "ROOT_A", "ROOT_B", "DATA"})
         self.assertEqual(parts["ROOT_A"].size, 128 * 512)
+        return part, parts, orig_slots
 
+    def test_grub_esp_rejects_rockchip_marker(self):
+        with self.assertRaisesRegex(Fail, "invalid ARM64 GRUB board marker"):
+            self.make_grub_disk("opi5b")
+
+    def test_opi6_provision_and_repair_preserve_slots_cfg_and_data(self):
+        from kit import repair
+        part, parts, slots = self.make_grub_disk("opi6")
+        size = self.disk.stat().st_size
+        with self.disk.open("r+b") as disk:
+            fat.patch(disk, part, self.files)
+            with self.assertRaisesRegex(Fail, "repair board mismatch"):
+                fat.repair_layout(disk, size, "odin2portal")
+            disk.seek(parts["DATA"].offset)
+            disk.write(b"saves")
+            sizes = {name: parts[name].size for name in repair.labels("opi6")}
+            images = {name: name.encode().ljust(length, b"!") for name, length in sizes.items()}
+            repair.repair_stream(disk, size, "opi6", sizes, "2.3.4", io.BytesIO(b"".join(images.values())))
+            for name, expected in images.items():
+                disk.seek(parts[name].offset)
+                self.assertEqual(disk.read(len(expected)), expected)
+            disk.seek(parts["DATA"].offset)
+            self.assertEqual(disk.read(5), b"saves")
+            disk.seek(part.offset)
+            self.vol.write_bytes(disk.read(part.size))
+        self.assertEqual(run("mtype", "-i", self.vol, "::couchmix-repaired"), b"2.3.4\n")
+        self.assertEqual(run("mtype", "-i", self.vol, "::" + card.MARKER), b"couchmix-boot 1\nboard=opi6\n")
+        self.check_grub_esp(slots)
+
+    def test_sm8550_4k_esp_locate_patch_and_slots_cfg(self):
+        part, _, _ = self.make_grub_disk("odin2portal")
         updated_slots = fat.grub_env_block(
             root_a_uuid="d8acc1ad-6b7f-4575-8e48-8980927b3c6b",
             root_b_uuid="be583280-e4d9-44a0-9c1e-b4e2103330ab",
@@ -409,10 +443,12 @@ class RealVolumes(unittest.TestCase):
             fat.patch(vol, part, self.files, slice_only=True)
             fat.patch_subfile(vol, part, ("EFI", "couchmix", "slots.cfg"), updated_slots, slice_only=True)
             fat.reset_boot_selector(vol, part)
+        self.check_grub_esp(updated_slots)
 
+    def check_grub_esp(self, slots):
         if tool("fsck.fat"):
             run("fsck.fat", "-n", self.vol)
-        self.assertEqual(run("mtype", "-i", self.vol, "::/EFI/couchmix/slots.cfg"), updated_slots)
+        self.assertEqual(run("mtype", "-i", self.vol, "::/EFI/couchmix/slots.cfg"), slots)
         self.assertEqual(run("mtype", "-i", self.vol, "::/EFI/couchmix/grubenv"),
                          fat.grub_env_block(committed_slot="A", trial_slot=""))
         self.assertEqual(run("mtype", "-i", self.vol, "::/EFI/couchmix/backup.env"),

@@ -21,11 +21,16 @@ def command(args, timeout=5):
 
 
 def firmware_package(blob):
-    for prefix, package in (("i915/", "intel-graphics"), ("xe/", "intel-graphics"),
+    # Debian ships these USB Bluetooth patches separately from Broadcom Wi-Fi.
+    if blob in ("brcm/BCM-0a5c-6410.hcd", "brcm/BCM-0bb4-0306.hcd"):
+        return "firmware-misc-nonfree"
+    if blob.startswith("brcm/") and blob.endswith(".hcd"):
+        return "check the Bluetooth adapter vendor for this firmware"
+    for prefix, package in (("arm/mali/", "misc-nonfree"), ("i915/", "intel-graphics"), ("xe/", "intel-graphics"),
                             ("amdgpu/", "amd-graphics"), ("intel/sof", "sof-signed"),
-                            ("intel/ibt", "iwlwifi"), ("iwlwifi-", "iwlwifi"),
+                            ("intel/ibt", "iwlwifi"), ("intel/iwlwifi/", "iwlwifi"), ("iwlwifi-", "iwlwifi"),
                             ("mediatek/", "mediatek"), ("rtl", "realtek"), ("rtw", "realtek"),
-                            ("ath", "atheros"), ("qca/", "atheros"), ("qcom/", "qcom-soc"),
+                            ("ath", "atheros"), ("htc_", "atheros"), ("qca/", "atheros"), ("qcom/", "qcom-soc"),
                             ("brcm/", "brcm80211")):
         if blob.startswith(prefix):
             return "firmware-" + package

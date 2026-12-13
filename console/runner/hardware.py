@@ -104,10 +104,10 @@ def performance_tier(graphics, memory_max_mb, parts, cores, hardware_vk, arch="a
     if (version_key(graphics.get("gles", "0.0")) < version_key("3.0") or memory_max_mb < 1024
             or (parts and parts <= {0xd03, 0xd04, 0xd05})):  # A53, A35, A55
         return "light"
-    # A76, A77, A78, X1, X2, X3, X4. New or unidentified CPUs default to standard.
-    big_cpu = cores >= 6 and bool(parts & {0xd0b, 0xd0d, 0xd41, 0xd44, 0xd48, 0xd4e, 0xd82})
+    # A76, A77, A78, X1, X2, X3, A720, X4. New or unidentified CPUs default to standard.
+    big_cpu = cores >= 6 and bool(parts & {0xd0b, 0xd0d, 0xd41, 0xd44, 0xd48, 0xd4e, 0xd81, 0xd82})
     fast_gpu = any(name in hardware_vk.lower() for name in
-                   ("mali-g610", "adreno", "rdna", "radeon", "intel", "nvidia"))
+                   ("mali-g610", "mali-g720", "immortalis-g720", "adreno", "rdna", "radeon", "intel", "nvidia"))
     if arch == "amd64":
         big_cpu = False
         fast_gpu = cores >= 4 and any(name in hardware_vk.lower() for name in

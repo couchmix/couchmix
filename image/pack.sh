@@ -73,10 +73,10 @@ case "$BOARD" in
         table=gpt.json
         python3 "$repo/image/boards/rk3588/pack.py" "$BOARD" "$root" "$slots/rootfs.img" "$img"
         ;;
-    odin2portal)
+    odin2portal|opi6)
         img=$work/card.img
         table=gpt.json
-        python3 "$repo/image/boards/sm8550/pack.py" factory "$BOARD" "$root" "$slots/rootfs.img" "$img"
+        python3 "$repo/image/boards/arm64-uefi/pack.py" factory "$BOARD" "$root" "$slots/rootfs.img" "$img"
         ;;
     *) echo "No disk layout for board: $BOARD" >&2; exit 1 ;;
 esac

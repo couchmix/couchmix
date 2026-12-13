@@ -1,0 +1,8 @@
+Orange Pi 6 is for local testing only. Keep RELEASE=0 until hardware tests
+pass, corresponding source for the exact CIX kernel build is available,
+redistribution has been reviewed and the locked input has a verified mirror.
+
+bsp.lock pins the package in the CIX trixie ARM64 Packages index covered by
+the signed InRelease dated 15 June 2026. See sources for the key fingerprint
+and upstream projects. The image uses Debian's Mesa, GRUB and firmware
+packages. It contains no Orange Pi SPI firmware or CIX proprietary GPU stack.
