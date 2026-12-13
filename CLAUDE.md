@@ -1,4 +1,4 @@
-# Couchmix Launcher
+# Couchmix
 
 Couchmix runs native Linux games on Raspberry Pi 5, ROCK 5C, Orange Pi
 5B and x86_64 PCs. RoomGlass discovers public GitHub games and selects a

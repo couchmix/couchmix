@@ -1,5 +1,5 @@
 {% set discord_url = "https://discord.gg/couchmix" %}
-{% set github_url = "https://github.com/couchmix/couchmix-launcher" %}
+{% set github_url = "https://github.com/couchmix/couchmix" %}
 {% macro setup_difficulty(rating) -%}
 <span class="setup-difficulty setup-difficulty--{{ rating.level | lower }}">{{ rating.level }}</span>
 {% if rating.method is defined %}<span class="setup-method">({{ rating.method }})</span>{% endif %}

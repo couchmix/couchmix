@@ -70,7 +70,7 @@ class Installers(unittest.TestCase):
         curl = self.root / "curl"
         curl.write_text(
             '#!/bin/sh\nset -eu\n'
-            'test "$6" = "https://github.com/couchmix/couchmix-launcher/releases/latest/download/install.sh"\n'
+            'test "$6" = "https://github.com/couchmix/couchmix/releases/latest/download/install.sh"\n'
             'test "$7" = "-o"\n'
             'cp "$COUCHMIX_ARTIFACT_DIR/install.sh" "$8"\n'
             'exit "$DOWNLOAD_STATUS"\n'
@@ -99,7 +99,7 @@ class Installers(unittest.TestCase):
             'test "$3" = "=https"\n'
             'test "$4" = "--proto-redir"\n'
             'test "$5" = "=https"\n'
-            'test "$6" = "https://github.com/couchmix/couchmix-launcher/releases/download/v1.2.3/couchmix.pyz"\n'
+            'test "$6" = "https://github.com/couchmix/couchmix/releases/download/v1.2.3/couchmix.pyz"\n'
             'test "$7" = "-o"\ncp "$FIXTURE" "$8"\n'
         )
         curl.chmod(0o755)
@@ -352,11 +352,11 @@ class Installers(unittest.TestCase):
 $ErrorActionPreference = 'Stop'
 $userPathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
-    if ($Uri -eq 'https://github.com/couchmix/couchmix-launcher/releases/latest/download/install.ps1') {
+    if ($Uri -eq 'https://github.com/couchmix/couchmix/releases/latest/download/install.ps1') {
         $global:download = $OutFile
         Copy-Item -LiteralPath $env:SCRIPT_FIXTURE -Destination $OutFile
         if ($env:FAIL_INSTALLER) { throw 'Incomplete installer download' }
-    } elseif ($Uri -eq 'https://github.com/couchmix/couchmix-launcher/releases/download/v1.2.3/couchmix.pyz') {
+    } elseif ($Uri -eq 'https://github.com/couchmix/couchmix/releases/download/v1.2.3/couchmix.pyz') {
         Copy-Item $env:FIXTURE $OutFile
     } elseif ($Uri -eq 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip') {
         if ($env:CORRUPT) { [IO.File]::WriteAllText($OutFile, 'invalid archive') }
@@ -445,7 +445,7 @@ $ErrorActionPreference = 'Stop'
 $userPathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
 function Get-Command {}
 function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing) {
-    if ($Uri -eq 'https://github.com/couchmix/couchmix-launcher/releases/download/v1.2.3/couchmix.pyz') {
+    if ($Uri -eq 'https://github.com/couchmix/couchmix/releases/download/v1.2.3/couchmix.pyz') {
         Copy-Item $env:FIXTURE $OutFile
     } elseif ($Uri -eq 'https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-arm64.zip') {
         Copy-Item $env:ZIP_FIXTURE $OutFile

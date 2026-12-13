@@ -23,14 +23,14 @@ SOURCE = """\
         run: |
           cd "$(mktemp -d /tmp/couchmix-cli.XXXXXXXX)"
           git init -q
-          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/couchmix/couchmix-launcher.git '@SHA@'
+          GIT_TERMINAL_PROMPT=0 git -c credential.helper= fetch --depth=1 --no-tags https://github.com/couchmix/couchmix.git '@SHA@'
           test "$(git rev-parse FETCH_HEAD)" = '@SHA@'
           git checkout -q --detach FETCH_HEAD
           python3 -I -c 'import runpy, sys; sys.path.insert(0, "dev"); runpy.run_path("dev/build-zipapp.py", run_name="__main__")' -o /tmp/couchmix.pyz"""
 RELEASE = """\
       - name: Verify the pinned Couchmix CLI
         run: |
-          curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/couchmix/couchmix-launcher/releases/download/@VERSION@/couchmix.pyz -o /tmp/couchmix.pyz
+          curl -fsSL --proto '=https' --proto-redir '=https' https://github.com/couchmix/couchmix/releases/download/@VERSION@/couchmix.pyz -o /tmp/couchmix.pyz
           echo '@SHA@  /tmp/couchmix.pyz' | sha256sum --check --strict"""
 DOWNLOAD = """\
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333

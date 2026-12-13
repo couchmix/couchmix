@@ -127,7 +127,7 @@ jobs:
       contents: write
 
   publish:
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'couchmix/couchmix-launcher' && needs.windows-embedded.result == 'success' && needs.install-smoke.result == 'success' && needs.board-images.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'couchmix/couchmix' && needs.windows-embedded.result == 'success' && needs.install-smoke.result == 'success' && needs.board-images.result == 'success' }}
     needs: [install-smoke, windows-embedded, board-images]
     environment: release
     runs-on: ubuntu-24.04
@@ -154,7 +154,7 @@ jobs:
           RELEASE_KEY: ${{ secrets.COUCHMIX_UPDATE_SIGNING_KEY }}
           REF_PROTECTED: ${{ github.ref_protected }}
         run: |
-          test "$GITHUB_REPOSITORY" = couchmix/couchmix-launcher
+          test "$GITHUB_REPOSITORY" = couchmix/couchmix
           test "$COUCHMIX_RELEASE_REPOSITORY" = "$GITHUB_REPOSITORY"
           test "$REF_PROTECTED" = true && test -n "$RELEASE_KEY"
           python3 image/ota.py check-keys

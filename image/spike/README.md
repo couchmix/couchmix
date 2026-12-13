@@ -2,7 +2,7 @@
 
 Use the [full candidate procedure](#full-gated-candidate) to qualify an OTA release, including persistent data, health checks and repair. For bootloader bring-up alone, build a disposable spike card from a released Couchmix image. Both slots contain a bootable copy of that release so a trial and fallback can be tested in either direction. The shared FAT holds the provisioning marker and boot selector. These are lab images. The published v0.1.0 images have a single root. Flashing an A/B factory image replaces that installation and its data.
 
-The v0.1.0 ext4 filesystems occupy 2,681,020,416 bytes on Pi 5 and 2,900,217,856 bytes on ROCK 5C, including filesystem metadata. The [spike builder](build.py) uses 4 GiB root slots for both and selects 5 GiB slots when usage exceeds 2.8 GiB. The gated factory build fixes each root slot at 4 GiB. The first A/B candidate with the updater and zstd installed measured 2,681,110,528 bytes on Pi 5 and 2,900,496,384 bytes on ROCK 5C, leaving 1.50 GiB and 1.30 GiB of filesystem capacity respectively. Use a card of at least 16 GB. [Candidate build logs](https://github.com/couchmix/couchmix-launcher/actions/runs/48199140712)
+The v0.1.0 ext4 filesystems occupy 2,681,020,416 bytes on Pi 5 and 2,900,217,856 bytes on ROCK 5C, including filesystem metadata. The [spike builder](build.py) uses 4 GiB root slots for both and selects 5 GiB slots when usage exceeds 2.8 GiB. The gated factory build fixes each root slot at 4 GiB. The first A/B candidate with the updater and zstd installed measured 2,681,110,528 bytes on Pi 5 and 2,900,496,384 bytes on ROCK 5C, leaving 1.50 GiB and 1.30 GiB of filesystem capacity respectively. Use a card of at least 16 GB. [Candidate build logs](https://github.com/couchmix/couchmix/actions/runs/48199140712)
 
 ## Bootloader spike
 
@@ -14,7 +14,7 @@ From the repo root, select `board=pi5` or `board=rock5c`. These commands use the
 board=pi5
 work=$(mktemp -d)
 name="couchmix-launcher-$board-20261208-v0.1.0.img.xz"
-gh release download v0.1.0 -R couchmix/couchmix-launcher -D "$work" \
+gh release download v0.1.0 -R couchmix/couchmix -D "$work" \
   -p "$name" -p "$name.sha256"
 (cd "$work" && sha256sum -c "$name.sha256")
 xz -dk "$work/$name"

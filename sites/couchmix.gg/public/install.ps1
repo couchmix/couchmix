@@ -2,7 +2,7 @@
 # Run the installer published with the latest stable release.
 & {
     $ErrorActionPreference = 'Stop'
-    $url = 'https://github.com/couchmix/couchmix-launcher/releases/latest/download/install.ps1'
+    $url = 'https://github.com/couchmix/couchmix/releases/latest/download/install.ps1'
     $dir = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString('N'))
     $null = New-Item -ItemType Directory -Path $dir
     try {

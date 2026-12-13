@@ -14,7 +14,7 @@ sys.path.insert(0, str(DEV))
 from distribution import _gh, _release, _sha, _verified_assets
 from kit.flash_tools_pins import RELEASE, SHA256
 
-SOURCE_REPO = "couchmix/couchmix-launcher"
+SOURCE_REPO = "couchmix/couchmix"
 REPO = "couchmix/flash-tools"
 TARGETS = ("darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64", "windows-arm64", "windows-x64")
 
@@ -70,7 +70,7 @@ def publish(folder, sha, hashes):
     notes = (f"Native USB flashing tools and firmware for Couchmix.\n\n"
              f"Build commit: {sha}\n\nManifest SHA-256: {_sha(sums)}")
     # couchmix/flash-tools tags its own default branch; the source commit SHA
-    # lives in couchmix/couchmix-launcher and is recorded in the release notes.
+    # lives in couchmix/couchmix and is recorded in the release notes.
     release = _release(REPO, RELEASE)
     if release is None:
         _gh("release", "create", RELEASE, "-R", REPO, "--draft", "--title", RELEASE, "--notes", notes)

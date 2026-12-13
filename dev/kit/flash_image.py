@@ -46,7 +46,7 @@ def file_digest(path):
 
 def repository():
     resource = importlib.resources.files("kit").joinpath("repository.txt")
-    repo = resource.read_text(encoding="ascii").strip() if resource.is_file() else "couchmix/couchmix-launcher"
+    repo = resource.read_text(encoding="ascii").strip() if resource.is_file() else "couchmix/couchmix"
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo) or repo.split("/")[1] in (".", ".."):
         raise Fail("invalid image release repository")
     return repo

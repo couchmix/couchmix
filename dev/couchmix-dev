@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Develop games for Couchmix Launcher."""
+"""Develop games for Couchmix."""
 
 import argparse
 from pathlib import Path

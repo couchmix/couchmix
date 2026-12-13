@@ -4,7 +4,7 @@ description: Give a game a name, tell the console what to launch, and set the pl
 ---
 
 If you installed [v0.2.0](/docs/start/install/#check-your-kit-version), use the
-[v0.2.0 manifest format](https://github.com/couchmix/couchmix-launcher/blob/v0.2.0/docs/DEVELOPING.md#game-folder).
+[v0.2.0 manifest format](https://github.com/couchmix/couchmix/blob/v0.2.0/docs/DEVELOPING.md#game-folder).
 That version puts the fields at the top level of the file.
 
 Put one `couchmix.json` at the root of your repository. The development kit uses it to
@@ -136,7 +136,7 @@ You can set up to 32 variables. Start each name with a letter or underscore.
 Use up to 128 ASCII letters, digits or underscores in total. Each value must
 be a string of up to 4,096 UTF-8 bytes. Leave `HOME`, `PATH`,
 `LD_LIBRARY_PATH` and all `COUCHMIX_*` variables to the console. See the full list of
-[reserved names](https://github.com/couchmix/couchmix-launcher/blob/main/console/runner/manifest.py).
+[reserved names](https://github.com/couchmix/couchmix/blob/main/console/runner/manifest.py).
 Put extra shared libraries in [`lib/`](/docs/reference/runtime/#shared-libraries).
 
 ## Web packages

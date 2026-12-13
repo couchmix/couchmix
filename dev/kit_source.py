@@ -4,7 +4,7 @@ import re
 import shlex
 import zipfile
 
-DEFAULT_REPOSITORY = "couchmix/couchmix-launcher"
+DEFAULT_REPOSITORY = "couchmix/couchmix"
 INSTALLERS = ("install.sh", "install.ps1")
 
 

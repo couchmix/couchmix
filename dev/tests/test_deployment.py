@@ -124,7 +124,7 @@ class DirectoryDeployment(unittest.TestCase):
     def test_web_sync_uses_the_console_pin_and_reuses_the_laptop_cache_offline(self):
         payload, fetch = self.web_project()
         self.assertEqual(self.sync(), 2)
-        fetch.assert_called_once_with("https://github.com/couchmix/couchmix-launcher/releases/download/"
+        fetch.assert_called_once_with("https://github.com/couchmix/couchmix/releases/download/"
                                       "web-runtime-v72/" + self.server.runtime["asset"])
         self.assertEqual(self.server.commands, ["status", "web_runtime", "install_web_runtime", "dev_register"])
         path, data, mode = self.server.uploads[0]

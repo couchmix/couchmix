@@ -20,7 +20,7 @@ def bundle(pin, arch, tick=None):
             or type(size) is not int or not 0 < size <= 512 << 20):
         raise Fail("The console didn't provide a valid web runtime pin. Update Couchmix and retry.")
     dest = cache_root() / "runtimes" / "web" / digest / asset
-    url = f"https://github.com/couchmix/couchmix-launcher/releases/download/{tag}/{asset}"
+    url = f"https://github.com/couchmix/couchmix/releases/download/{tag}/{asset}"
     try:
         if dest.is_file() and not dest.is_symlink() and dest.stat().st_size == size:
             with dest.open("rb") as f:

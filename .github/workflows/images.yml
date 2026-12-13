@@ -109,7 +109,7 @@ jobs:
       matrix: ${{ fromJSON(needs.profiles.outputs.matrix) }}
     env:
       BOARD: ${{ matrix.board }}
-      COUCHMIX_AB_UPDATES: ${{ ((github.repository == 'couchmix/couchmix-launcher' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && vars.COUCHMIX_AB_UPDATES == '1') || inputs.ab_candidate || github.event_name == 'pull_request') && '1' || '0' }}
+      COUCHMIX_AB_UPDATES: ${{ ((github.repository == 'couchmix/couchmix' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && vars.COUCHMIX_AB_UPDATES == '1') || inputs.ab_candidate || github.event_name == 'pull_request') && '1' || '0' }}
 
     steps:
       - uses: actions/checkout@v4
@@ -173,7 +173,7 @@ jobs:
             echo "COUCHMIX_AB_SIGNERS=$RUNNER_TEMP/update-signers" >> "$GITHUB_ENV"
             echo "COUCHMIX_AB_VERSION=0.1.1-beta.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           else
-            test "$GITHUB_REPOSITORY" = couchmix/couchmix-launcher
+            test "$GITHUB_REPOSITORY" = couchmix/couchmix
             python3 image/ota.py check-keys
             if [[ "$GITHUB_REF_TYPE" == tag ]]; then
               test "$REF_PROTECTED" = true
@@ -299,7 +299,7 @@ jobs:
 
   publish:
     needs: build-and-verify
-    if: ${{ github.repository == 'couchmix/couchmix-launcher' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish && inputs.run_firstboot && !inputs.ab_candidate)) }}
+    if: ${{ github.repository == 'couchmix/couchmix' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.publish && inputs.run_firstboot && !inputs.ab_candidate)) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write

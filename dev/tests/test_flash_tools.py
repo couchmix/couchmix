@@ -142,7 +142,7 @@ class FlashToolTests(unittest.TestCase):
             "flash_tools_release", Path(__file__).resolve().parents[1] / "flash-tools/release.py")
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        self.assertEqual(mod.SOURCE_REPO, "couchmix/couchmix-launcher")
+        self.assertEqual(mod.SOURCE_REPO, "couchmix/couchmix")
         self.assertEqual(mod.REPO, "couchmix/flash-tools")
 
         hashes = {"tool-a": hashlib.sha256(b"payload-a").hexdigest()}

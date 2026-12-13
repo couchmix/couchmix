@@ -43,7 +43,7 @@ requests directly.
 ## Shared libraries
 
 The console includes these libraries from Debian trixie. The
-[runtime package list](https://github.com/couchmix/couchmix-launcher/blob/main/console/pi/steps/packages.sh)
+[runtime package list](https://github.com/couchmix/couchmix/blob/main/console/pi/steps/packages.sh)
 gives their exact package names.
 
 | Area | Available libraries |

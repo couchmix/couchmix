@@ -8,7 +8,7 @@ install_couchmix() {
     trap 'exit 1' HUP INT TERM
 
     curl -fsSL --proto '=https' --proto-redir '=https' \
-        https://github.com/couchmix/couchmix-launcher/releases/latest/download/install.sh \
+        https://github.com/couchmix/couchmix/releases/latest/download/install.sh \
         -o "$installer"
     sh "$installer" "$@"
 }

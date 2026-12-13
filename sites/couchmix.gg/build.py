@@ -56,7 +56,7 @@ AVAILABILITY_LABELS = {
     "backorder": "Backorder",
     "out_of_stock": "Out of stock",
 }
-DEFAULT_SITE_URL = "https://couchmix.github.io/couchmix-launcher/"
+DEFAULT_SITE_URL = "https://couchmix.github.io/couchmix/"
 DEVELOPER_URL = "https://developer.couchmix.gg/"
 
 

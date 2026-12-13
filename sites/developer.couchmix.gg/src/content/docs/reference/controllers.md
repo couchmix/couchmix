@@ -33,7 +33,7 @@ Open each controller as it appears. In SDL3, handle
 If a controller in use disconnects, the console pauses play. When a
 controller joins or reconnects, check its device ID before assigning
 it to a player. The starter’s
-[`join` and `leave` functions](https://github.com/couchmix/couchmix-launcher/blob/main/dev/kit/starter/src/main.c)
+[`join` and `leave` functions](https://github.com/couchmix/couchmix/blob/main/dev/kit/starter/src/main.c)
 show how to handle both events.
 
 To try a second player without another controller, run these commands one

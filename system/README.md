@@ -1,6 +1,6 @@
 # couchmix-system
 
-The device services for Couchmix Launcher:
+The device services for Couchmix:
 a user service like couchmix-input that keeps the display in a good mode and
 the sound on HDMI or DisplayPort at the player's volume, restarts and shuts the console
 down, and knows its versions and health. The launcher's Settings screen and

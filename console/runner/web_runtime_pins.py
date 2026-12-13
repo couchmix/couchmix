@@ -1,6 +1,6 @@
 """Web runtime selected by this OS slot. Bump only with a tested Couchmix release."""
 
-REPO = "couchmix/couchmix-launcher"
+REPO = "couchmix/couchmix"
 RELEASE = "web-runtime-v1"
 ELECTRON_VERSION = "44.5.1"
 OS_ABI = "trixie"

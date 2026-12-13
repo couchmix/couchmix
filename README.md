@@ -1,4 +1,4 @@
-# Couchmix Launcher
+# Couchmix
 
 [Couchmix](https://couchmix.gg/) turns a single-board computer (SBC),
 mini PC, or handheld into an open-source game console. Install games

@@ -67,7 +67,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/couchmix/sdk
-  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'couchmix/couchmix-launcher' }}
+  PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'couchmix/couchmix' }}
 
 jobs:
   build:
@@ -143,7 +143,7 @@ jobs:
   publish:
     name: Publish ghcr.io/couchmix/sdk:v1
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'couchmix/couchmix-launcher'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && github.repository == 'couchmix/couchmix'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

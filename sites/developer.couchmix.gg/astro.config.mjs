@@ -28,7 +28,7 @@ export default defineConfig({
         { tag: 'meta', attrs: { name: 'twitter:image', content: socialImage } },
       ],
       social: [
-        { icon: 'github', label: 'GitHub', href: 'https://github.com/couchmix/couchmix-launcher' },
+        { icon: 'github', label: 'GitHub', href: 'https://github.com/couchmix/couchmix' },
         { icon: 'discord', label: 'Discord', href: 'https://discord.gg/couchmix' },
       ],
       customCss: ['./src/styles/docs.css', './src/styles/code.css'],

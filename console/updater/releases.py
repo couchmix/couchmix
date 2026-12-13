@@ -11,7 +11,7 @@ from urllib.parse import quote
 from library.github import ReleaseError, compact_releases
 from .artifacts import MAX_MANIFEST, PUBLIC_TAG, manifest_name, semver_key, verify_manifest
 
-REPO = "couchmix/couchmix-launcher"
+REPO = "couchmix/couchmix"
 RESERVE = 1 << 30
 RELEASE_PAGE = 100
 

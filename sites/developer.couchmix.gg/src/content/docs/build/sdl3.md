@@ -28,7 +28,7 @@ goes higher, and the confetti stays in the air longer. Both use `GRAVITY` in
 `p->vz = 330;` in `hop()`.
 
 You can change these settings in
-[src/main.c](https://github.com/couchmix/couchmix-launcher/blob/main/dev/kit/starter/src/main.c).
+[src/main.c](https://github.com/couchmix/couchmix/blob/main/dev/kit/starter/src/main.c).
 
 | To change | Edit |
 | --- | --- |

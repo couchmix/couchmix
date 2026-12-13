@@ -66,7 +66,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'workflow_dispatch' && github.repository == 'couchmix/couchmix-launcher' && github.ref == 'refs/heads/main' && inputs.publish_run != ''
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'couchmix/couchmix' && github.ref == 'refs/heads/main' && inputs.publish_run != ''
     runs-on: ubuntu-24.04
     permissions:
       contents: write

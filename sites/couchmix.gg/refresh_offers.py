@@ -19,7 +19,7 @@ SOURCE = Path(__file__).resolve().parent
 CATALOG = SOURCE / "devices.toml"
 OFFERS = SOURCE / "offers.json"
 
-USER_AGENT = "Mozilla/5.0 (compatible; CouchmixCatalogBot/1.0; +https://github.com/couchmix/couchmix-launcher)"
+USER_AGENT = "Mozilla/5.0 (compatible; CouchmixCatalogBot/1.0; +https://github.com/couchmix/couchmix)"
 DEFAULT_FX_RATES = {
     "CAD": 1.43,
     "CNY": 6.68,

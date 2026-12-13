@@ -83,7 +83,7 @@ and check its name and capacity before confirming. Add `--wifi "Home Wi-Fi"`
 to supply a network name. The kit prompts for the password.
 
 For a console with two system slots, see the
-[repair instructions](https://github.com/couchmix/couchmix-launcher/blob/main/dev/README.md#repair-an-ab-console)
+[repair instructions](https://github.com/couchmix/couchmix/blob/main/dev/README.md#repair-an-ab-console)
 before using `--repair`.
 
 ### couchmix prepare-card
