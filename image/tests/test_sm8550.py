@@ -22,6 +22,11 @@ fw_spec = importlib.util.spec_from_file_location("odin2portal_extract_firmware",
 fw = importlib.util.module_from_spec(fw_spec)
 fw_spec.loader.exec_module(fw)
 
+TUNE_TOOL = REPO / "image/boards/odin2portal/tune-odin2portal.py"
+tune_spec = importlib.util.spec_from_file_location("odin2portal_tune", TUNE_TOOL)
+tune = importlib.util.module_from_spec(tune_spec)
+tune_spec.loader.exec_module(tune)
+
 
 class Sm8550Selector(unittest.TestCase):
     def setUp(self):
@@ -380,6 +385,126 @@ class OdinFirmwareExtractorTests(unittest.TestCase):
                 rc = fw.main(["--dest", str(dest), "--extract-only"])
             self.assertEqual(rc, 0)
             self.assertFalse(err_file.exists())
+
+
+class OdinPerformanceTuningTests(unittest.TestCase):
+    SAMPLE_INTERRUPTS = "\n".join([
+        "           CPU0       CPU1       CPU2       CPU3       CPU4       CPU5       CPU6       CPU7",
+        " 25:       7834          0          0          0          0          0          0          0    GICv3 261 Level     ipcc_0",
+        "181:     391204          0          0          0          0          0          0          0    GICv3 498 Level     988000.i2c",
+        "200:     301700          0          0          0          0          0          0          0    GICv3 494 Level     qcom_geni_serial_uart2",
+        "217:      84294          0          0          0          0          0          0          0    GICv3 332 Level     gpu-irq",
+        "250:         17          0          0          0          0          0          0          0    GICv3 528 Edge      soundwire",
+        "252:         18          0          0          0          0          0          0          0    GICv3 187 Edge      soundwire",
+        "IPI0:         1          2          3          4          5          6          7          8    Rescheduling interrupts",
+    ])
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.sys_root = self.root / "sys"
+        self.proc_root = self.root / "proc"
+
+    def _put(self, path: Path, content: str):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="ascii")
+
+    def _populate_gpu_sysfs(self, dri_card="1"):
+        self._put(self.sys_root / "class/devfreq/3d00000.gpu/polling_interval", "50\n")
+        self._put(self.sys_root / f"kernel/debug/dri/{dri_card}/devfreq/upthreshold", "50\n")
+        self._put(self.sys_root / f"kernel/debug/dri/{dri_card}/devfreq/downdifferential", "10\n")
+        self._put(self.sys_root / "devices/platform/soc@0/3d00000.gpu/power/autosuspend_delay_ms", "66\n")
+
+    def _populate_irqs(self, interrupts_text=None):
+        self._put(self.proc_root / "interrupts", self.SAMPLE_INTERRUPTS if interrupts_text is None else interrupts_text)
+        for irq in ("25", "181", "200", "217", "250", "252"):
+            self._put(self.proc_root / "irq" / irq / "smp_affinity_list", "0-7\n")
+
+    def test_tune_gpu_discovers_dri_card_dynamically_and_reports_missing_debugfs(self):
+        self._populate_gpu_sysfs(dri_card="1")
+        status, errors = tune.tune_gpu(self.sys_root)
+        self.assertEqual(errors, [])
+        self.assertEqual(status, {
+            "polling_interval": True, "autosuspend_delay_ms": True,
+            "upthreshold": True, "downdifferential": True,
+        })
+        self.assertEqual((self.sys_root / "class/devfreq/3d00000.gpu/polling_interval").read_text().strip(), "10")
+        self.assertEqual((self.sys_root / "kernel/debug/dri/1/devfreq/upthreshold").read_text().strip(), "25")
+        self.assertEqual((self.sys_root / "kernel/debug/dri/1/devfreq/downdifferential").read_text().strip(), "10")
+        self.assertEqual(
+            (self.sys_root / "devices/platform/soc@0/3d00000.gpu/power/autosuspend_delay_ms").read_text().strip(),
+            "250",
+        )
+
+        # Missing debugfs path must be reported visibly, never swallowed silently.
+        (self.sys_root / "kernel/debug/dri/1/devfreq/upthreshold").unlink()
+        status, errors = tune.tune_gpu(self.sys_root)
+        self.assertFalse(status["upthreshold"])
+        self.assertFalse(status["downdifferential"])
+        self.assertTrue(any("upthreshold" in e for e in errors), errors)
+
+    def test_tune_irqs_pins_hot_handlers_and_handles_late_soundwire_probe(self):
+        self._populate_irqs()
+        applied, errors = tune.tune_irqs(self.proc_root, require_late=True)
+        self.assertEqual(errors, [])
+        self.assertEqual(applied, {
+            "gpu-irq:217": "5",
+            "qcom_geni_serial_uart2:200": "2",
+            "ipcc_0:25": "2",
+            "soundwire:250": "2",
+            "soundwire:252": "2",
+            "988000.i2c:181": "2",
+        })
+        self.assertEqual((self.proc_root / "irq/217/smp_affinity_list").read_text().strip(), "5")
+        self.assertEqual((self.proc_root / "irq/250/smp_affinity_list").read_text().strip(), "2")
+
+        # Early boot before ADSP finishes probing SoundWire: allowed unless require_late=True.
+        no_sdw = "\n".join(ln for ln in self.SAMPLE_INTERRUPTS.splitlines() if "soundwire" not in ln)
+        self._populate_irqs(no_sdw)
+        applied, errors = tune.tune_irqs(self.proc_root, require_late=False)
+        self.assertEqual(errors, [])
+        self.assertIn("gpu-irq:217", applied)
+        _, late_errors = tune.tune_irqs(self.proc_root, require_late=True)
+        self.assertTrue(any("soundwire" in e for e in late_errors), late_errors)
+
+        # Missing required IRQ (gpu-irq) must fail.
+        no_gpu = "\n".join(ln for ln in self.SAMPLE_INTERRUPTS.splitlines() if "gpu-irq" not in ln)
+        self._populate_irqs(no_gpu)
+        _, gpu_errors = tune.tune_irqs(self.proc_root, require_late=False)
+        self.assertTrue(any("gpu-irq" in e for e in gpu_errors), gpu_errors)
+
+    def test_main_logs_actions_and_exits_nonzero_on_failure(self):
+        import contextlib
+        import io
+
+        self._populate_gpu_sysfs(dri_card="0")
+        self._populate_irqs()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = tune.main([], sys_root=self.sys_root, proc_root=self.proc_root)
+        self.assertEqual(rc, 0, err.getvalue())
+        self.assertIn("gpu applied", out.getvalue())
+        self.assertIn("gpu-irq:217->cpu5", out.getvalue())
+        self.assertEqual(err.getvalue(), "")
+
+        # Removing GPU sysfs triggers a non-zero exit with explicit stderr diagnostics.
+        (self.sys_root / "class/devfreq/3d00000.gpu/polling_interval").unlink()
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = tune.main([], sys_root=self.sys_root, proc_root=self.proc_root)
+        self.assertEqual(rc, 1)
+        self.assertIn("polling_interval", err.getvalue())
+
+    def test_bsp_rt_isolation_and_game_bus_preservation(self):
+        bsp = (REPO / "image/boards/odin2portal/bsp.sh").read_text()
+        non_comments = "\n".join(ln for ln in bsp.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertIn("DefaultLimitRTPRIO=0", non_comments)
+        self.assertIn("DefaultLimitNICE=0", non_comments)
+        self.assertNotIn("LimitMEMLOCK=infinity", non_comments)
+        self.assertNotIn("50-couchmix-game-bus.conf", non_comments)
+        self.assertNotIn("65-couchmix-odin2portal-ufs.rules", non_comments)
+        self.assertNotIn("60-couchmix-odin2portal.conf", non_comments)
 
 
 if __name__ == "__main__":

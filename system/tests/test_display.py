@@ -695,7 +695,7 @@ class HandheldDisplay(unittest.TestCase):
         o.add(m60)
         return o
 
-    def test_rotated_portrait_panel_picks_1080p60_and_reports_landscape_labels(self):
+    def test_rotated_portrait_panel_picks_1080p60_by_default_and_120hz_when_high_refresh_preferred(self):
         panel = self._panel("270")
         picked, rule = pick(panel)
         self.assertEqual((picked, rule), (Mode(1080, 1920, 60000), "1080p60"))
@@ -705,15 +705,39 @@ class HandheldDisplay(unittest.TestCase):
         self.assertEqual(picked.wire("270")["height"], 1080)
         self.assertEqual(picked.wire("270")["id"], "1080x1920@60000")
 
-    def test_unrotated_portrait_internal_panel_auto_rotates_to_90(self):
+        fast, fast_rule = pick(panel, prefer_high_refresh=True)
+        self.assertEqual((fast, fast_rule), (Mode(1080, 1920, 120000), "1080p"))
+        self.assertEqual(fast.wire("270")["label"], "1080p (1920x1080), 120 Hz")
+        self.assertEqual(fast.wire("270")["hz"], 120.0)
+        # Player override still wins over high-refresh auto selection.
+        self.assertEqual(pick(panel, Mode(1080, 1920, 60000), prefer_high_refresh=True),
+                         (Mode(1080, 1920, 60000), "yours"))
+
+    def test_unrotated_portrait_internal_panel_auto_rotates_to_90_at_120hz(self):
         randr = FakeRandr()
         randr.outs = [self._panel("normal")]
         d = Display(randr, FakeSettings(), lambda *a, **kw: None, lambda: 10.0,
                     scanout=FakeScanout(), internal_panel=True, dockable=True)
         d.refresh("start")
         self.assertEqual(randr.outs[0].transform, "90")
-        self.assertEqual(randr.outs[0].current, Mode(1080, 1920, 60000))
-        self.assertEqual(d.wire()["outputs"][0]["mode"]["label"], "1080p (1920x1080), 60 Hz")
+        self.assertEqual(randr.outs[0].current, Mode(1080, 1920, 120000))
+        out = d.wire()["outputs"][0]
+        self.assertEqual(out["mode"]["label"], "1080p (1920x1080), 120 Hz")
+        self.assertEqual(out["auto"]["id"], "1080x1920@120000")
+        self.assertEqual(out["rule"], "1080p")
+
+    def test_docked_external_120hz_tv_still_picks_1080p60(self):
+        randr = FakeRandr()
+        dsi = self._panel("90")
+        dp = Output("DP-1", make="LG", model="TV", enabled=True)
+        dp.add(Mode(1920, 1080, 120000), preferred=True, current=Mode(1920, 1080, 120000))
+        dp.add(Mode(1920, 1080, 60000))
+        randr.outs = [dsi, dp]
+        d = Display(randr, FakeSettings(), lambda *a, **kw: None, lambda: 10.0,
+                    scanout=FakeScanout(), internal_panel=True, dockable=True)
+        d.refresh("hotplug")
+        self.assertEqual(randr.outs[1].current, Mode(1920, 1080, 60000))
+        self.assertEqual(d.wire()["outputs"][0]["rule"], "1080p60")
 
     def test_docking_switches_between_internal_dsi_and_external_dp(self):
         randr = FakeRandr()

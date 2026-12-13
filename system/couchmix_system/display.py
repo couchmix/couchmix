@@ -7,7 +7,8 @@ output changes, gets:
 
   1. the player's choice for this display, if it still lists that mode
      (kept per display by its EDID name: make, model and serial);
-  2. else 1920x1080 at 60 Hz, or 59.94;
+  2. else 1920x1080 at 60 Hz, or 59.94 (or the highest refresh rate at
+     1920x1080 on a high-refresh internal handheld panel such as 120 Hz);
   3. else the largest mode at or below 1080p at 50 Hz or more. If any of
      those has the shape of the TV's preferred mode, only those count: the
      launcher is laid out for 16:9, and a 5:4 PC mode would be stretched
@@ -176,14 +177,20 @@ def same_shape(a, b):
     return abs(a.width * b.height - b.width * a.height) <= SHAPE_SLACK * b.width * a.height
 
 
-def pick(output, override=None, transform=None):
+def pick(output, override=None, transform=None, *, prefer_high_refresh=False):
     """(mode, why) for an output, by the rules above; (None, None) when no
     rule applies (a headless output with one custom mode, say). why is
-    "yours", "1080p60", "largest" or "preferred"."""
+    "yours", "1080p", "1080p60", "largest" or "preferred"."""
     modes = output.modes
     rot = output.transform if transform is None else transform
     if override is not None and override in modes:
         return override, "yours"
+    if prefer_high_refresh:
+        high = [m for m in modes if logical_size(m, rot) == (1920, 1080) and m.mhz >= 59500]
+        if high:
+            best = max(high, key=lambda m: (m.mhz, m == output.preferred))
+            rule = "1080p60" if abs(best.mhz - 60000) <= 500 else "1080p"
+            return best, rule
     hd = [m for m in modes if logical_size(m, rot) == (1920, 1080) and abs(m.mhz - 60000) <= 500]
     if hd:
         return min(hd, key=lambda m: abs(m.mhz - 60000)), "1080p60"
@@ -193,6 +200,8 @@ def pick(output, override=None, transform=None):
     if pref:
         fit = [m for m in fit if same_shape(m, pref)] or fit
     if fit:
+        if prefer_high_refresh:
+            return max(fit, key=lambda m: (m.width * m.height, m.mhz, m == pref)), "largest"
         return max(fit, key=lambda m: (m.width * m.height, -abs(m.mhz - 60000))), "largest"
     if pref:
         return pref, "preferred"
@@ -371,10 +380,14 @@ class Display:
             return self.internal_transform
         return o.transform
 
+    def _prefer_high_refresh(self, o):
+        return bool(self.internal_panel and is_internal_output(o.name))
+
     def want(self, o):
         if self.trial and self.trial["output"] == o.name and self.trial["mode"] in o.modes:
             return self.trial["mode"], "trial"
-        return pick(o, self.override(o), transform=self.desired_transform(o))
+        return pick(o, self.override(o), transform=self.desired_transform(o),
+                    prefer_high_refresh=self._prefer_high_refresh(o))
 
     def _sync_docking(self, outputs, why):
         if not self.dockable or not outputs:
@@ -611,7 +624,7 @@ class Display:
         for o in self.outputs:
             if not o.enabled:
                 continue
-            auto, rule = pick(o)
+            auto, rule = pick(o, prefer_high_refresh=self._prefer_high_refresh(o))
             mine = self.override(o)
             t = o.transform
             outs.append({"name": o.name, "display": o.display,

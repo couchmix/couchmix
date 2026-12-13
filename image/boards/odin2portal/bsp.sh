@@ -138,6 +138,112 @@ WantedBy=multi-user.target
 UNIT
 systemctl enable couchmix-odin2portal-backlight.service
 
+# Odin 2 Portal (SM8550) audio & GPU performance tuning:
+# - Grant SCHED_FIFO RT priority strictly to PipeWire / PipeWire-Pulse /
+#   WirePlumber: user@.service raises the manager ceiling so the three audio
+#   units can claim RT, while user.conf.d clamps DefaultLimitRTPRIO=0 so
+#   couchmix-supervisor, couchmix-launcher, and jailed game scopes never inherit
+#   RT priority or raised memlock limits.
+# - Layer 480-sample-aligned PipeWire / WirePlumber drop-ins in 60-* files
+#   (keeping the shared game-bus config untouched).
+# - Re-pin SoundWire IRQs once ADSP finishes attaching the ALSA sound card.
+# - Run couchmix-odin2portal-tune at boot for Adreno 740 devfreq and hot IRQs.
+install -d /etc/systemd/system/user@.service.d /etc/systemd/user.conf.d
+cat >/etc/systemd/system/user@.service.d/50-couchmix-odin2portal-rt.conf <<'UNIT'
+[Service]
+LimitRTPRIO=95
+LimitNICE=-19
+LimitMEMLOCK=64M
+UNIT
+cat >/etc/systemd/user.conf.d/50-couchmix-odin2portal-rt-default.conf <<'UNIT'
+[Manager]
+DefaultLimitRTPRIO=0
+DefaultLimitNICE=0
+DefaultLimitMEMLOCK=64M
+UNIT
+chmod 0644 \
+    /etc/systemd/system/user@.service.d/50-couchmix-odin2portal-rt.conf \
+    /etc/systemd/user.conf.d/50-couchmix-odin2portal-rt-default.conf
+for unit in pipewire pipewire-pulse wireplumber; do
+    install -d "/etc/systemd/user/${unit}.service.d"
+    cat >"/etc/systemd/user/${unit}.service.d/50-couchmix-odin2portal-rt.conf" <<'UNIT'
+[Service]
+LimitRTPRIO=95
+LimitNICE=-19
+LimitMEMLOCK=64M
+UNIT
+    chmod 0644 "/etc/systemd/user/${unit}.service.d/50-couchmix-odin2portal-rt.conf"
+done
+
+cat >/etc/udev/rules.d/65-couchmix-odin2portal-sound-irqs.rules <<'RULES'
+ACTION=="add", SUBSYSTEM=="sound", KERNEL=="controlC0", RUN+="/usr/local/libexec/couchmix-odin2portal-tune --irqs-only"
+RULES
+chmod 0644 /etc/udev/rules.d/65-couchmix-odin2portal-sound-irqs.rules
+
+install -d /etc/pipewire/pipewire.conf.d /etc/pipewire/pipewire-pulse.conf.d /etc/wireplumber/wireplumber.conf.d
+cat >/etc/pipewire/pipewire.conf.d/60-couchmix-odin2portal-audio.conf <<'CONF'
+# Odin 2 Portal AudioReach q6apm-dai hardware period is fixed at 480 samples
+# (10 ms @ 48 kHz). Disable power-of-two quantum rounding and run a 120-sample
+# (2.5 ms = 480 / 4) graph quantum so DMA periods stay phase-aligned with zero
+# jitter or underflows.
+context.properties = {
+    default.clock.rate          = 48000
+    default.clock.allowed-rates = [ 48000 ]
+    clock.power-of-two-quantum  = false
+    default.clock.quantum       = 120
+    default.clock.min-quantum   = 96
+    default.clock.max-quantum   = 1920
+}
+CONF
+cat >/etc/pipewire/pipewire-pulse.conf.d/60-couchmix-odin2portal-pulse.conf <<'CONF'
+pulse.properties = {
+    pulse.min.req     = 120/48000
+    pulse.default.req = 480/48000
+    pulse.min.quantum = 120/48000
+}
+CONF
+cat >/etc/wireplumber/wireplumber.conf.d/60-couchmix-odin2portal-alsa.conf <<'CONF'
+monitor.alsa.rules = [
+    {
+        matches = [
+            { node.name = "~alsa_output.platform-sound.*" }
+        ]
+        actions = {
+            update-props = {
+                api.alsa.period-size           = 480
+                api.alsa.period-num            = 3
+                api.alsa.headroom              = 120
+                audio.rate                     = 48000
+                session.suspend-timeout-seconds = 60
+            }
+        }
+    }
+]
+CONF
+chmod 0644 \
+    /etc/pipewire/pipewire.conf.d/60-couchmix-odin2portal-audio.conf \
+    /etc/pipewire/pipewire-pulse.conf.d/60-couchmix-odin2portal-pulse.conf \
+    /etc/wireplumber/wireplumber.conf.d/60-couchmix-odin2portal-alsa.conf
+
+install -D -o root -g root -m 0755 "$board_dir/tune-odin2portal.py" \
+    /usr/local/libexec/couchmix-odin2portal-tune
+cat >/etc/systemd/system/couchmix-odin2portal-tune.service <<'UNIT'
+[Unit]
+Description=Apply Odin 2 Portal SM8550 GPU and IRQ performance tuning
+ConditionVirtualization=!container
+After=local-fs.target sys-kernel-debug.mount couchmix-odin2portal-firmware.service
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/couchmix-odin2portal-tune
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+systemctl enable couchmix-odin2portal-tune.service
+
 # Bundle early-probed redistributable GPU/VPU/Wi-Fi/BT firmware into the
 # initramfs so msm_dpu and adreno never fail direct firmware load before rootfs
 # mounts. Device-signed AYN DSP/ZAP blobs live on /data and load later.

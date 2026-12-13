@@ -918,6 +918,9 @@ def check_unified(img, repo, board, records):
             ("/usr/share/doc/couchmix-bsp/sources", f"image/boards/{sources}/sources", 0o644),
         ])
     if board == "odin2portal":
+        check_root_files(img, repo, [
+            ("/usr/local/libexec/couchmix-odin2portal-tune", "image/boards/odin2portal/tune-odin2portal.py", 0o755),
+        ])
         slot = img.read("/boot/couchmix-slot.cfg", "")
         check("slot A boots SM8550 kernel with PARTUUID, efi=noruntime and Portal DTB",
               "root=PARTUUID=$couchmix_root_uuid" in slot and "couchmix.slot=A" in slot
@@ -931,6 +934,22 @@ def check_unified(img, repo, board, records):
               img.exists("/etc/udev/rules.d/65-couchmix-odin2portal-leds.rules"))
         check("Odin2 Portal configures s2idle for SM8550 DDR self-refresh sleep",
               "MemorySleepMode=s2idle" in img.read("/etc/systemd/sleep.conf.d/50-couchmix-odin2portal.conf", ""))
+        check("Odin2 Portal audio RT limits are isolated to PipeWire daemons",
+              "LimitRTPRIO=95" in img.read("/etc/systemd/system/user@.service.d/50-couchmix-odin2portal-rt.conf", "")
+              and "DefaultLimitRTPRIO=0" in img.read("/etc/systemd/user.conf.d/50-couchmix-odin2portal-rt-default.conf", "")
+              and "DefaultLimitNICE=0" in img.read("/etc/systemd/user.conf.d/50-couchmix-odin2portal-rt-default.conf", "")
+              and all("LimitRTPRIO=95" in img.read(f"/etc/systemd/user/{u}.service.d/50-couchmix-odin2portal-rt.conf", "")
+                      and "LimitMEMLOCK=infinity" not in img.read(f"/etc/systemd/user/{u}.service.d/50-couchmix-odin2portal-rt.conf", "")
+                      for u in ("pipewire", "pipewire-pulse", "wireplumber")))
+        check("Odin2 Portal performance tuning service and audio drop-ins installed",
+              bool(img.wanted("couchmix-odin2portal-tune.service"))
+              and img.exists("/etc/udev/rules.d/65-couchmix-odin2portal-sound-irqs.rules")
+              and "default.clock.quantum       = 120" in img.read(
+                  "/etc/pipewire/pipewire.conf.d/60-couchmix-odin2portal-audio.conf", "")
+              and "pulse.min.quantum = 120/48000" in img.read(
+                  "/etc/pipewire/pipewire-pulse.conf.d/60-couchmix-odin2portal-pulse.conf", "")
+              and "api.alsa.period-num            = 3" in img.read(
+                  "/etc/wireplumber/wireplumber.conf.d/60-couchmix-odin2portal-alsa.conf", ""))
     if board == "x86_64":
         check_root_files(img, repo, [
             ("/usr/local/libexec/couchmix-install-disk", "system/couchmix_system/installer.py", 0o755),
