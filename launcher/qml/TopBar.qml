@@ -61,8 +61,6 @@ Item {
         objectName: "wordmark"
         anchors.verticalCenter: parent.verticalCenter
         anchors.alignWhenCentered: false
-        // Both site logos have visible artwork centered at y=28.25 in a 60-unit viewBox.
-        anchors.verticalCenterOffset: height * 1.75 / 60
         width: 304 * bar.u
         height: width * 60 / 292
         source: Theme.light ? "../assets/brand/couchmix-emerald.png" : "../assets/brand/couchmix-lilac.png"

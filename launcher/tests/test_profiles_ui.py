@@ -143,9 +143,9 @@ class Profiles(Driver, unittest.TestCase):
                     left, top, right, bottom = map(round, self.box(self.item("wordmark")))
                     _, tab_top, _, tab_bottom = self.box(self.item("homeTab"))
                     paper = frame.pixelColor(0, 0).lightness()
-                    # Measure the artwork, excluding the asymmetric transparent padding.
+                    # Measure the sofa and the lowercase letters before the tall h and i.
                     gap = left + (right - left) // 4
-                    for start, end in ((left, gap), (gap, right)):
+                    for start, end in ((left, gap), (gap, (left + right) // 2)):
                         rows = [y for y in range(top, bottom) if any(
                             abs(frame.pixelColor(x, y).lightness() - paper) > 100 for x in range(start, end))]
                         self.assertTrue(rows)

@@ -152,8 +152,8 @@ a:focus-visible {
 }
 
 .topnav > a {
-  position: relative;
-  top: -0.04em;
+  text-box: trim-both cap alphabetic;
+  padding-block: 0.25em;
 }
 
 .topnav > a:not(.btn):not(.icon-link):hover {
@@ -187,14 +187,6 @@ a:focus-visible {
 
 .icon-link:hover {
   background: var(--surface);
-}
-
-.icon-link svg {
-  transform: translateY(0.5px);
-}
-
-.icon-link--github svg {
-  transform: translateY(1.5px);
 }
 
 .btn {
