@@ -38,12 +38,16 @@ const guides = [
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
+    <script is:inline>
+      // Start decoding the fonts bundled with home.css before laying out the headline.
+      document.fonts.load('1em Figtree');
+      document.fonts.load('1em "JetBrains Mono"');
+    </script>
     <a class="skip" href="#main">Skip to content</a>
     <header class="container">
       <SiteTitle><span class="division">Developers</span></SiteTitle>
       <nav aria-label="Main">
         <a href="/docs/">Docs</a>
-        <a class="reference" href="/docs/reference/cli/">CLI reference</a>
         <div class="social"><SocialIcons /></div>
       </nav>
     </header>
@@ -72,7 +76,7 @@ const guides = [
             </svg>
             Install the dev kit
           </h2>
-          <Install />
+          <Install compact />
           <a class="guide" href="/docs/start/install/">Installation guide <Icon name="right-arrow" /></a>
         </section>
 
@@ -84,7 +88,7 @@ const guides = [
               </svg>
               Start with AI
             </h2>
-            <button type="button" id="copy-prompt" hidden>
+            <button type="button" id="copy-prompt" disabled>
               <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
                 <rect x="8" y="8" width="13" height="13" rx="2.5" />
                 <path d="M15.5 5V4.5a2 2 0 0 0-2-2h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2H5" />
@@ -114,7 +118,7 @@ const guides = [
 
     <footer class="container">
       <a href="https://couchmix.gg/">couchmix.gg <Icon name="external" /></a>
-      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="/docs/">Docs</a>
       <a href="https://discord.gg/couchmix">Discord <Icon name="external" /></a>
       <a href="https://github.com/couchmix/couchmix-launcher">GitHub <Icon name="external" /></a>
     </footer>
@@ -124,7 +128,7 @@ const guides = [
       const label = button.querySelector('span')!;
       const prompt = document.getElementById('prompt')!;
       let reset: number;
-      button.hidden = false;
+      button.disabled = false;
       button.addEventListener('click', async () => {
         try {
           await navigator.clipboard.writeText(prompt.textContent.trim().replace(/\s+/g, ' '));

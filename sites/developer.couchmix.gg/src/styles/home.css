@@ -1,5 +1,18 @@
-@import '@fontsource-variable/figtree';
-@import '@fontsource-variable/jetbrains-mono';
+/* Bundle just the landing page's Latin faces with its stylesheet so the
+   first layout uses the same glyph widths as subsequent visits. */
+@font-face {
+  font-family: 'Figtree';
+  font-weight: 300 900;
+  font-display: block;
+  src: url('@fontsource-variable/figtree/files/figtree-latin-wght-normal.woff2?inline') format('woff2');
+}
+
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-weight: 100 800;
+  font-display: block;
+  src: url('@fontsource-variable/jetbrains-mono/files/jetbrains-mono-latin-wght-normal.woff2?inline') format('woff2');
+}
 
 :root {
   color-scheme: dark;
@@ -9,8 +22,9 @@
   --line: #30313f;
   --orange: #ff6b39;
   --lilac: #bdaaff;
-  --mono: 'JetBrains Mono Variable', monospace;
-  font-family: 'Figtree Variable', system-ui, sans-serif;
+  --sans: 'Figtree', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'Courier New', 'Liberation Mono', monospace;
+  font-family: var(--sans);
   color: var(--ink);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
@@ -18,7 +32,7 @@
 
 *, *::before, *::after { box-sizing: border-box; }
 body, h1, h2, p, ul { margin: 0; }
-body { color: var(--ink); background: var(--bg); line-height: 1.3; }
+body { font-family: inherit; color: var(--ink); background: var(--bg); line-height: 1.3; }
 main { overflow-x: clip; }
 a { color: inherit; text-decoration: none; }
 a, button { transition: background-color .16s, color .16s, border-color .16s; }
@@ -179,7 +193,7 @@ h2 {
 .tab [aria-selected='true'] { background: #333442; color: var(--ink); }
 .tab [role='tab']:hover { color: white; }
 .install [role='tabpanel'] { margin: 0; width: 100%; }
-.install .expressive-code { margin-top: 1rem; }
+.install .expressive-code { --ec-uiFontFml: var(--sans); }
 .install .expressive-code .frame {
   --ec-codeBg: #10111a;
   --ec-codeFontFml: var(--mono);
@@ -192,7 +206,7 @@ h2 {
   .install .expressive-code .frame { --ec-codeFontSize: .75rem; }
   .install .ec-line:nth-child(-n + 2) .code { padding-inline-end: 3.1rem; }
 }
-.guide, .heading, #copy-prompt:not([hidden]) {
+.guide, .heading, #copy-prompt {
   display: flex;
   align-items: center;
 }
@@ -218,6 +232,9 @@ h2 {
   min-width: 8.3rem;
 }
 #copy-prompt:hover { background: #383054; color: #fff; }
+@media (scripting: none) {
+  #copy-prompt { display: none; }
+}
 #prompt {
   margin-top: 1rem;
   line-height: 1.66;
@@ -295,7 +312,6 @@ footer a:first-child { margin-right: auto; }
   header { padding-block: 1.1rem; }
   .division, header nav > a { font-size: .9rem; }
   .division { margin-left: .6rem; padding-left: .6rem; }
-  .reference { display: none; }
   .social, header nav { gap: 1rem; }
   .social { font-size: 1.15rem; padding-left: 1rem; }
   .hero { padding-block: 1.75rem 2rem; gap: 1.25rem; }

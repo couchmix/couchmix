@@ -37,6 +37,8 @@ export default defineConfig({
         SocialIcons: './src/components/SocialIcons.astro',
       },
       expressiveCode: {
+        // Keep the first code block from pausing rendering halfway through the page.
+        emitExternalStylesheet: false,
         themes: ['github-dark'],
         customizeTheme(theme) {
           theme.settings.push(

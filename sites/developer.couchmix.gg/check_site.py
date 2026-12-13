@@ -16,11 +16,17 @@ class Page(HTMLParser):
         self.links = set()
         self.commands = set()
         self.canonical = None
+        self.in_body = False
+        self.body_stylesheets = set()
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
+        if tag == "body":
+            self.in_body = True
+        if self.in_body and tag == "link" and attrs.get("rel") == "stylesheet":
+            self.body_stylesheets.add(attrs["href"])
         if "id" in attrs:
             self.ids.add(attrs["id"])
         if attrs.get("rel") == "canonical":
@@ -42,6 +48,7 @@ def check():
     indexed = {node.text for node in sitemap.iterfind(".//{*}loc")}
     assert indexed == {ORIGIN + path for path in pages}, "Sitemap and site pages differ"
     home = pages["/"]
+    assert not home.body_stylesheets, f"Stylesheets interrupt landing page rendering: {home.body_stylesheets}"
     assert "/docs/" in pages and "/docs/" in home.links
     assert "curl -fsSL https://couchmix.gg/install.sh | sh" in home.commands, "Missing install command"
     assert {"prompt", "copy-prompt"} <= home.ids, "Missing copyable AI prompt"

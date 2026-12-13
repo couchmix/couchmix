@@ -3,7 +3,7 @@ import { Tabs, TabItem } from '@astrojs/starlight/components';
 <Tabs syncKey="platform">
   <TabItem label="macOS and Linux">
 
-Run this in a terminal on Linux or a Mac with Apple silicon. Open a new terminal when it finishes.
+{!props.compact && <p>Run this in a terminal on Linux or a Mac with Apple silicon. Open a new terminal when it finishes.</p>}
 
 ```sh
 curl -fsSL https://couchmix.gg/install.sh | sh
@@ -12,7 +12,7 @@ curl -fsSL https://couchmix.gg/install.sh | sh
   </TabItem>
   <TabItem label="Windows">
 
-In PowerShell, download the installer and run it.
+{!props.compact && <p>In PowerShell, download the installer and run it.</p>}
 
 ```powershell
 Invoke-WebRequest -UseBasicParsing https://couchmix.gg/install.ps1 -OutFile install.ps1
