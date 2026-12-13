@@ -57,6 +57,7 @@ on:
           - rock5c
           - opi5b
           - opi6
+          - odin2portal
           - x86_64
         default: all
         required: true

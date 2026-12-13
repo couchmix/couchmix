@@ -33,7 +33,7 @@ chmod -R go-w "$app" /etc/xdg/labwc
 cat > /etc/profile.d/couchmix-session.sh <<'EOF'
 # couchmix-labwc: start the console for the autologin tty.
 if [ "$(id -un)" = couchmix ] && [ -z "${WAYLAND_DISPLAY:-}" ] && [ "$(tty 2>/dev/null)" = /dev/tty1 ]; then
-    if nice -n -10 true 2>/dev/null; then
+    if [ "$(nice -n -10 nice 2>/dev/null)" = "-10" ]; then
         exec nice -n -10 labwc -C /etc/xdg/labwc > "$HOME/couchmix/results/labwc.log" 2>&1
     fi
     exec labwc -C /etc/xdg/labwc > "$HOME/couchmix/results/labwc.log" 2>&1

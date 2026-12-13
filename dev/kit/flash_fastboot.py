@@ -59,6 +59,7 @@ class FastbootTarget:
     partitions: dict  # partition name -> size in bytes
     battery_soc_ok: bool | None = None
     battery_mv: int | None = None
+    battery_voltage_raw: str | None = None
 
     @property
     def board(self):
@@ -197,6 +198,14 @@ def resolve_slot_layout(target, *, override_layout=None, allow_defaults=False):
         return checked
     stored = load_layout(target.serial)
     if stored:
+        if target.partitions:
+            expected_root_a = 19 if "userdata" in target.partitions else 18
+            if stored["root_a_part"] != expected_root_a or stored["root_b_part"] != expected_root_a + 1:
+                raise Fail(
+                    f"cached UFS layout for serial {target.serial} expects ROOT_A at partition "
+                    f"{stored['root_a_part']}, but live Fastboot layout expects {expected_root_a}; "
+                    "pass --console ID to read live GPT UUIDs or --repartition to recreate the layout"
+                )
         return stored
     if allow_defaults:
         return default_layout(target)
@@ -252,6 +261,39 @@ def _parse_int(value, *, default_hex=False):
     if re.fullmatch(r"[0-9a-f]+", text):
         return int(text, 16)
     return int(text)
+
+
+def _parse_battery_mv(value):
+    text = str(value).strip()
+    if not text:
+        return None
+    m = re.fullmatch(r"(0x[0-9a-f]+|\d+(?:\.\d+)?)\s*(uv|mv|v)?", text, re.IGNORECASE)
+    if not m:
+        return None
+    raw_num, unit = m.group(1), (m.group(2) or "").lower()
+    if raw_num.lower().startswith("0x"):
+        num = float(int(raw_num, 16))
+    else:
+        num = float(raw_num)
+    if unit == "uv":
+        return int(num // 1000)
+    if unit == "mv":
+        return int(round(num))
+    if unit == "v":
+        return int(round(num * 1000))
+    # Some bootloaders report microvolts (~4300000) instead of millivolts (~4300).
+    iv = int(round(num))
+    return iv // 1000 if iv > 20000 else iv
+
+
+def _userdata_matches(target, keep_android_gib):
+    userdata = target.partitions.get("userdata")
+    if keep_android_gib == 0:
+        return userdata is None
+    if userdata is None:
+        return False
+    # GPT alignment (1 MiB / 4 KiB sectors) can round slightly.
+    return abs(userdata - keep_android_gib * GIB) <= 16 * MIB
 
 
 def parse_getvar_all(output):
@@ -329,15 +371,12 @@ def probe(exe, device, work, *, board=None, serial=None):
     soc_raw = vars_map.get("battery-soc-ok", "").strip().lower()
     battery_soc_ok = True if soc_raw == "yes" else False if soc_raw == "no" else None
     battery_mv = None
-    if "battery-voltage" in vars_map:
-        try:
-            mv = _parse_int(vars_map["battery-voltage"])
-            # Some bootloaders report microvolts (~4300000) instead of millivolts (~4300).
-            battery_mv = mv // 1000 if mv > 20000 else mv
-        except ValueError:
-            battery_mv = None
+    battery_voltage_raw = vars_map.get("battery-voltage", "").strip() or None
+    if battery_voltage_raw is not None:
+        battery_mv = _parse_battery_mv(battery_voltage_raw)
     return FastbootTarget(serial, product, unlocked, bootloader, max_dl, partitions,
-                          battery_soc_ok=battery_soc_ok, battery_mv=battery_mv)
+                          battery_soc_ok=battery_soc_ok, battery_mv=battery_mv,
+                          battery_voltage_raw=battery_voltage_raw)
 
 
 _PERMANENT_PROBE_ERRORS = (
@@ -515,11 +554,19 @@ def check_abl_battery(target):
     """Refuse to flash bootloader partitions when battery state is unsafe."""
     if target.battery_soc_ok is False:
         raise Fail("device reports battery-soc-ok=no; charge the handheld before flashing OpenABL")
+    if target.battery_mv is None and target.battery_voltage_raw:
+        raise Fail(
+            f"unrecognized bootloader battery-voltage {target.battery_voltage_raw!r}; "
+            "charge the handheld before flashing OpenABL"
+        )
     if target.battery_mv is not None and target.battery_mv < MIN_ABL_BATTERY_MV:
         raise Fail(
             f"battery voltage is too low ({target.battery_mv} mV < {MIN_ABL_BATTERY_MV} mV); "
             "charge the handheld before flashing OpenABL"
         )
+    if target.battery_soc_ok is None and target.battery_mv is None:
+        say("WARNING: bootloader did not report battery state; ensure the handheld is charged before flashing OpenABL.",
+            stream=sys.stderr)
 
 
 def ensure_openabl(exe, target, device, work, *, board):
@@ -603,6 +650,14 @@ def ensure_partitions(exe, target, device, work, *, board, keep_android_gib, rep
     device, target = wait_for_fastboot(exe, work, board=board, serial=target.serial, timeout=90)
     if not target.has_couchmix_layout:
         raise Fail(f"repartitioning did not produce the expected Couchmix UFS partitions on {target.serial}")
+    if not _userdata_matches(target, keep_android_gib):
+        got = target.partitions.get("userdata")
+        got_desc = "absent" if got is None else f"{got / GIB:.2f} GiB"
+        want_desc = "absent (0 GiB)" if keep_android_gib == 0 else f"{keep_android_gib} GiB"
+        raise Fail(
+            f"repartitioning did not produce the requested Android userdata layout on {target.serial} "
+            f"(expected {want_desc}, found {got_desc}); aborting before flashing"
+        )
     layout = save_layout(target.serial, default_layout(target), board=board)
     return device, target, layout
 

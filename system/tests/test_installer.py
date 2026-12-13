@@ -130,6 +130,47 @@ class InstallerTests(unittest.TestCase):
             i.boot_entry("/dev/sdb", "new")
             self.assertIn("--create", run.call_args.args)
 
+    def test_install_succeeds_with_boot_menu_note_when_efibootmgr_fails(self):
+        disk = internal()
+        for err in (i.subprocess.CalledProcessError(1, ["efibootmgr"]), FileNotFoundError("efibootmgr")):
+            with self.subTest(err=type(err).__name__), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                card, esp, root = [work / n for n in ("usb", "esp", "root")]
+                for directory in (card, esp, root / "etc"):
+                    directory.mkdir(parents=True)
+                (card / "couchmix-boot.txt").write_text("couchmix-boot 1\nboard=x86_64\n")
+                (root / "etc/couchmix-release").write_text("SLOT=A\nVERSION=1.2.3\n")
+                for label in i.LABELS:
+                    (work / label).write_bytes(label.encode())
+                disk["path"] = "/dev/nvme0n1"
+                reports = []
+
+                @contextmanager
+                def pin(node):
+                    yield str(work / node.get("partlabel", "disk"))
+
+                def fake_run(*args, **kwargs):
+                    if args[0] == "dd":
+                        (work / "ROOT_B").write_bytes(b"zero")
+
+                with ExitStack() as stack:
+                    for name, value in dict(
+                        LOCK=work / "lock", CARD=card, selected=lambda *_: disk,
+                        pin_device=pin,
+                        mounted=lambda _dev, _path, fs: nullcontext(esp if fs == "vfat" else root),
+                        run=fake_run, write_slot=lambda _: None,
+                        boot_entry=Mock(side_effect=err),
+                        report=lambda pct, msg: reports.append((pct, msg)),
+                    ).items():
+                        stack.enter_context(patch.object(i, name, value))
+                    stack.enter_context(patch.object(i.subprocess, "run"))
+                    with patch("sys.stderr", new_callable=StringIO) as stderr:
+                        i.install(disk["path"], "identity", repair=True)
+                self.assertEqual((work / "ROOT_B").read_bytes(), b"zero")
+                self.assertEqual(reports[-1][0], 100)
+                self.assertIn("UEFI boot menu", reports[-1][1])
+                self.assertIn("fallback loader", stderr.getvalue())
+
     def test_repair_orders_slot_a_and_esp_before_clearing_standby(self):
         disk = internal()
         with tempfile.TemporaryDirectory() as tmp:

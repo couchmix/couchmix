@@ -5,16 +5,21 @@ import lzma
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 from cli_common import Fail, clean_text, say
 from . import card, fat, flash_fastboot, flash_host, flash_image, flash_tools
+from .artifacts import cache_root
 
 CHUNK = 1024 * 1024
+GIB = 1024 * 1024 * 1024
 PROGRESS_PREFLIGHT = 256 * CHUNK
 CONNECT_BOARD = {
     "pi5": "Pi 5: remove power, hold Power, and plug a USB-C data cable into the computer.",
@@ -63,6 +68,127 @@ $acl.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;$sid)")
                             env=dict(os.environ, COUCHMIX_FLASH_STAGE=str(path)))
     if result.returncode:
         raise Fail("Windows could not protect the temporary flash directory")
+
+
+def _read_xz_vli(buf, pos):
+    val = 0
+    shift = 0
+    while pos < len(buf) and shift < 63:
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return val, pos
+        shift += 7
+    raise ValueError("invalid xz vli")
+
+
+def xz_uncompressed_size(path):
+    """Read total uncompressed byte size from XZ stream footers, or None if invalid."""
+    try:
+        with Path(path).open("rb") as fh:
+            pos = fh.seek(0, os.SEEK_END)
+            if pos < 24 or pos % 4:
+                return None
+            total = 0
+            while pos > 0:
+                padded = 0
+                while pos >= 4 and padded < 1024:
+                    fh.seek(pos - 4)
+                    if fh.read(4) == b"\x00\x00\x00\x00":
+                        pos -= 4
+                        padded += 1
+                    else:
+                        break
+                if pos == 0:
+                    break
+                if pos < 24:
+                    return None
+                fh.seek(pos - 12)
+                footer = fh.read(12)
+                if footer[10:12] != b"YZ":
+                    return None
+                crc, back_words = struct.unpack("<II", footer[:8])
+                if (zlib.crc32(footer[4:10]) & 0xFFFFFFFF) != crc:
+                    return None
+                index_size = (back_words + 1) * 4
+                index_start = pos - 12 - index_size
+                if index_start < 12 or index_size > 16 * CHUNK:
+                    return None
+                fh.seek(index_start)
+                idx = fh.read(index_size)
+                if len(idx) != index_size or idx[0] != 0:
+                    return None
+                if (zlib.crc32(idx[:-4]) & 0xFFFFFFFF) != struct.unpack("<I", idx[-4:])[0]:
+                    return None
+                count, cursor = _read_xz_vli(idx, 1)
+                blocks_bytes = 0
+                for _ in range(count):
+                    unpadded, cursor = _read_xz_vli(idx, cursor)
+                    uncompressed, cursor = _read_xz_vli(idx, cursor)
+                    blocks_bytes += (unpadded + 3) & ~3
+                    total += uncompressed
+                if cursor > index_size - 4 or any(idx[cursor:-4]):
+                    return None
+                header_start = index_start - blocks_bytes - 12
+                if header_start < 0:
+                    return None
+                fh.seek(header_start)
+                if fh.read(6) != b"\xfd7zXZ\x00":
+                    return None
+                pos = header_start
+            return total
+    except (OSError, ValueError, struct.error):
+        return None
+
+
+def staging_bytes(path, *, raw_required, fastboot=False):
+    """Estimate required free bytes in the temporary flash staging directory."""
+    try:
+        raw_size = xz_uncompressed_size(path) if path.suffix == ".xz" else path.stat().st_size
+    except OSError:
+        return 0
+    if not raw_size:
+        return 0
+    headroom = 256 * CHUNK if raw_size >= 256 * CHUNK else 0
+    if fastboot:
+        sparse_budget = min(raw_size, 4 * GIB)
+        return (raw_size if raw_required else 0) + sparse_budget + headroom
+    if raw_required:
+        return raw_size + (320 * CHUNK if raw_size >= 256 * CHUNK else 0)
+    return headroom
+
+
+@contextmanager
+def flash_workspace(required=0):
+    candidates = []
+    if os.environ.get("TMPDIR"):
+        candidates.append(Path(os.environ["TMPDIR"]))
+    candidates.append(cache_root() / "flash")
+    default_tmp = Path(tempfile.gettempdir())
+    if default_tmp not in candidates:
+        candidates.append(default_tmp)
+    details = []
+    for directory in candidates:
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+            free = shutil.disk_usage(directory).free
+            if free >= required:
+                stage = tempfile.TemporaryDirectory(prefix="couchmix-flash-", dir=directory)
+                break
+            details.append(f"{directory} has {free / GIB:.2f} GiB")
+        except OSError as exc:
+            details.append(f"{directory}: {exc}")
+    else:
+        raise Fail(
+            f"Flashing needs {required / GIB:.2f} GiB of free staging space. "
+            f"Set TMPDIR to a drive with enough space. Checked {', '.join(details)}"
+        )
+    with stage as name:
+        path = Path(name)
+        if os.name == "nt":
+            private_windows_stage(path)
+        yield path
 
 
 @contextmanager
@@ -408,39 +534,37 @@ def _check_fastboot_flags(flags, *, is_fastboot, device=None):
 
 def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, prerelease,
                   flags, keep_android_gib, recovery=None, console=None):
-    with tempfile.TemporaryDirectory(prefix="couchmix-flash-") as tmp, ExitStack() as stack:
-        work = Path(tmp)
-        if os.name == "nt":
-            private_windows_stage(work)
-        console_serial = None
-        console_layout = None
-        target = None
-        tools = None
-        if console is not None:
-            console_board, console_serial, console_layout = flash_fastboot.read_console_layout(console)
-            if console_board:
-                require_board(board, console_board)
-                require_board(image_board, console_board)
-                board = board or console_board
-            if board not in flash_image.FASTBOOT_BOARDS:
-                raise Fail(f"{console} is running {board or 'an unsupported board'}, not a Fastboot handheld")
-            tools = flash_tools.resolve(board)
-        else:
-            tools = flash_tools.resolve(board or flash_image.FASTBOOT_BOARDS[0])
-            current = still_connected(recovery)
-            flash_fastboot.warn_linux_udev(current)
-            target = flash_fastboot.probe(tools.executable, current, work, board=board or image_board)
-            stored = flash_fastboot.load_layout(target.serial)
-            inferred = target.board or (stored.get("board") if stored else None)
-            board = board or image_board or inferred
-            if not board:
-                raise Fail(f"cannot determine board for fastboot product {target.product!r}; pass --board odin2portal")
-            if target.board:
-                require_board(board, target.board)
-            recovery = current
+    console_serial = None
+    console_layout = None
+    target = None
+    tools = None
+    if console is not None:
+        console_board, console_serial, console_layout = flash_fastboot.read_console_layout(console)
+        if console_board:
+            require_board(board, console_board)
+            require_board(image_board, console_board)
+            board = board or console_board
+        if board not in flash_image.FASTBOOT_BOARDS:
+            raise Fail(f"{console} is running {board or 'an unsupported board'}, not a Fastboot handheld")
+        tools = flash_tools.resolve(board)
+    else:
+        tools = flash_tools.resolve(board or flash_image.FASTBOOT_BOARDS[0])
+        current = still_connected(recovery)
+        flash_fastboot.warn_linux_udev(current)
+        target = flash_fastboot.probe(tools.executable, current, Path(tempfile.gettempdir()), board=board or image_board)
+        stored = flash_fastboot.load_layout(target.serial)
+        inferred = target.board or (stored.get("board") if stored else None)
+        board = board or image_board or inferred
+        if not board:
+            raise Fail(f"cannot determine board for fastboot product {target.product!r}; pass --board odin2portal")
+        if target.board:
+            require_board(board, target.board)
+        recovery = current
 
-        if path is None:
-            path = flash_image.resolve(None, board, prerelease=prerelease)
+    if path is None:
+        path = flash_image.resolve(None, board, prerelease=prerelease)
+    required = staging_bytes(path, raw_required=path.suffix == ".xz", fastboot=True)
+    with flash_workspace(required) as work, ExitStack() as stack:
         say(f"Checking {clean_text(path.name, 255)} …")
         try:
             source, total, part, _raw, check_source = stack.enter_context(
@@ -618,10 +742,8 @@ def run(args, command, pair_key, *, console_factory=None):
         path = flash_image.resolve(None, board, prerelease=prerelease)
     rock = recovery is not None and recovery.board == "rk3588"
     say(f"Checking {clean_text(path.name, 255)} …")
-    with tempfile.TemporaryDirectory(prefix="couchmix-flash-") as tmp, ExitStack() as stack:
-        work = Path(tmp)
-        if os.name == "nt":
-            private_windows_stage(work)
+    required = staging_bytes(path, raw_required=rock, fastboot=False)
+    with flash_workspace(required) as work, ExitStack() as stack:
         try:
             source, total, part, raw, check_source = stack.enter_context(opened_image(path, rock, work, args.image is None))
         except (EOFError, lzma.LZMAError) as error:

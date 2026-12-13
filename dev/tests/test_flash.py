@@ -32,7 +32,10 @@ class FlashCommand(unittest.TestCase):
         stack = self.stack = ExitStack()
         self.addCleanup(stack.close)
         self.home = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        stack.enter_context(mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(self.home / "config")}))
+        stack.enter_context(mock.patch.dict(os.environ, {
+            "XDG_CONFIG_HOME": str(self.home / "config"),
+            "XDG_CACHE_HOME": str(self.home / "cache"),
+        }))
         if hasattr(os, "geteuid"):
             stack.enter_context(mock.patch.object(os, "geteuid", return_value=1001))
         self.out = stack.enter_context(redirect_stdout(io.StringIO()))
@@ -463,6 +466,38 @@ class FlashCommand(unittest.TestCase):
         with self.assertRaisesRegex(Fail, "no removable USB drive found"):
             flash.choose_target(args, timeout=10)
         self.assertEqual(self.out.getvalue(), "")
+
+    def test_xz_uncompressed_size_and_workspace_staging_fallback(self):
+        single = self.home / "single.img.xz"
+        single.write_bytes(lzma.compress(b"A" * 4096))
+        self.assertEqual(flash.xz_uncompressed_size(single), 4096)
+        multi = self.home / "multi.img.xz"
+        multi.write_bytes(lzma.compress(b"A" * 2048) + b"\x00\x00\x00\x00" + lzma.compress(b"B" * 3072))
+        self.assertEqual(flash.xz_uncompressed_size(multi), 5120)
+        bad = self.home / "bad.img.xz"
+        bad.write_bytes(b"not-xz-data")
+        self.assertIsNone(flash.xz_uncompressed_size(bad))
+
+        tiny = self.home / "tiny-tmp"
+        tiny.mkdir()
+        cache_dir = self.home / "cache" / "couchmix" / "flash"
+
+        def fake_usage(path):
+            p = Path(path)
+            if p == tiny or p == Path(tempfile.gettempdir()):
+                return SimpleNamespace(free=1024)
+            return SimpleNamespace(free=16 * flash.GIB)
+
+        with mock.patch.dict(os.environ, {"TMPDIR": str(tiny)}), \
+             mock.patch.object(flash.shutil, "disk_usage", side_effect=fake_usage):
+            with flash.flash_workspace(9 * flash.GIB) as work:
+                self.assertEqual(work.parent, cache_dir)
+                self.assertTrue(work.is_dir())
+
+        with mock.patch.object(flash.shutil, "disk_usage", return_value=SimpleNamespace(free=1024)):
+            with self.assertRaisesRegex(Fail, "free staging space.*TMPDIR"):
+                with flash.flash_workspace(9 * flash.GIB):
+                    pass
 
 
 class ReleasedImages(unittest.TestCase):

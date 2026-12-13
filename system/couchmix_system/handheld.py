@@ -69,15 +69,23 @@ class Battery:
             names = sorted(os.listdir(self.sys_root))
         except OSError:
             return None
+        fallback = None
         for name in names:
             d = os.path.join(self.sys_root, name)
             if _read_text(os.path.join(d, "type")) != "Battery":
                 continue
             if _read_text(os.path.join(d, "present")) == "0":
                 continue
-            if os.path.isfile(os.path.join(d, "capacity")):
+            scope = (_read_text(os.path.join(d, "scope")) or "").lower()
+            if scope == "device":
+                continue
+            if not os.path.isfile(os.path.join(d, "capacity")):
+                continue
+            if scope == "system":
                 return d
-        return None
+            if fallback is None:
+                fallback = d
+        return fallback
 
     def refresh(self):
         if not self.enabled:

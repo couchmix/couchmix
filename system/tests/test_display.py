@@ -774,6 +774,41 @@ class HandheldDisplay(unittest.TestCase):
         self.assertFalse(randr.outs[1].enabled)
         self.assertEqual(d.first().name, "DSI-1")
 
+    def test_undock_retries_internal_panel_enable_quickly_after_transient_failure(self):
+        randr = FakeRandr()
+        dsi = self._panel("90")
+        dsi.enabled = False
+        randr.outs = [dsi]
+        now = [10.0]
+        attempts = [0]
+        real_set = randr.set_enabled
+
+        def flaky_enable(name, on):
+            if name == "DSI-1" and on:
+                attempts[0] += 1
+                if attempts[0] == 1:
+                    return False, "transient CRTC busy"
+            return real_set(name, on)
+
+        randr.set_enabled = flaky_enable
+        d = Display(randr, FakeSettings(), lambda *a, **kw: None, lambda: now[0],
+                    scanout=FakeScanout(), internal_panel=True, dockable=True)
+        # First hotplug attempt hits a transient failure.
+        d.refresh("hotplug")
+        self.assertFalse(randr.outs[0].enabled)
+        self.assertEqual(attempts[0], 1)
+        # An immediate settle check inside the 1 s window does not hammer wlr-randr.
+        now[0] += 0.5
+        d.refresh("settled")
+        self.assertFalse(randr.outs[0].enabled)
+        self.assertEqual(attempts[0], 1)
+        # The next hotplug follow-up (1.5 s later, well under RETRY_S=300) recovers the screen.
+        now[0] += 1.0
+        d.refresh("hotplug")
+        self.assertTrue(randr.outs[0].enabled)
+        self.assertEqual(d.first().name, "DSI-1")
+        self.assertEqual(attempts[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

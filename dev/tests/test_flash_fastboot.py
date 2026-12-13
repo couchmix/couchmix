@@ -103,6 +103,13 @@ class FastbootUnitTests(unittest.TestCase):
 
         target = fb.FastbootTarget("496cb7ec", "Odin2Portal", True, "OpenABL-1.3", 1, {"userdata": 1})
         self.assertEqual(fb.resolve_slot_layout(target), custom)
+        # Cached root_a_part=19 must be rejected if userdata was removed (live ROOT_A is now 18).
+        no_userdata = fb.FastbootTarget("496cb7ec", "Odin2Portal", True, "OpenABL-1.3", 1, {
+            "COUCHMIX": fb.MIN_ESP_SIZE, "ROOT_A": fb.ROOT_SLOT_SIZE,
+            "ROOT_B": fb.ROOT_SLOT_SIZE, "DATA": fb.MIN_DATA_SIZE,
+        })
+        with self.assertRaisesRegex(Fail, "expects ROOT_A at partition 19.*expects 18"):
+            fb.resolve_slot_layout(no_userdata)
         other = fb.FastbootTarget("99999999", "Odin2Portal", True, "OpenABL-1.3", 1, {})
         with self.assertRaisesRegex(Fail, "no cached UFS slot UUIDs"):
             fb.resolve_slot_layout(other)
@@ -200,6 +207,27 @@ class FastbootUnitTests(unittest.TestCase):
                                    battery_soc_ok=True, battery_mv=3500)
         with self.assertRaisesRegex(Fail, "voltage is too low"):
             fb.check_abl_battery(low_mv)
+        for raw, expected_mv in [("3500mV", 3500), ("4301 mV", 4301), ("3500000uV", 3500),
+                                 ("3.5V", 3500), ("4.25 V", 4250), ("0x0dac", 3500)]:
+            with mock.patch.object(fb, "run_fastboot", side_effect=[
+                "496cb7ec\tfastboot\n",
+                STOCK_GETVAR + f"(bootloader) battery-voltage:{raw}\n(bootloader) battery-soc-ok:yes\n",
+            ]):
+                probed = fb.probe(Path("/bin/fastboot"), dev, self.root, board="odin2portal")
+                self.assertEqual(probed.battery_mv, expected_mv)
+                if expected_mv < fb.MIN_ABL_BATTERY_MV:
+                    with self.assertRaisesRegex(Fail, "voltage is too low"):
+                        fb.check_abl_battery(probed)
+                else:
+                    fb.check_abl_battery(probed)
+        with mock.patch.object(fb, "run_fastboot", side_effect=[
+            "496cb7ec\tfastboot\n",
+            STOCK_GETVAR + "(bootloader) battery-voltage:unknown-mv\n",
+        ]):
+            bad_v = fb.probe(Path("/bin/fastboot"), dev, self.root, board="odin2portal")
+            self.assertIsNone(bad_v.battery_mv)
+            with self.assertRaisesRegex(Fail, "unrecognized bootloader battery-voltage"):
+                fb.check_abl_battery(bad_v)
 
         # Cached bootstrap without a .sha256 sidecar or pinned digest must be refused.
         cache_tools = self.root / "cache" / "flash-tools"
@@ -246,6 +274,17 @@ class FastbootUnitTests(unittest.TestCase):
         patched_cmdline = Path(calls[0][3]).read_bytes()[64:576].split(b"\x00", 1)[0].decode("ascii")
         self.assertIn("couchmix.android_gib=24", patched_cmdline)
         self.assertIn(f"couchmix.root_a_uuid={fb.DEFAULT_ROOT_A_UUID}", patched_cmdline)
+
+        # A failed --repartition that returns to Fastboot with an unchanged/wrong userdata
+        # size (or userdata still present for --keep-android 0) must fail closed.
+        for req_gib in (0, 48):
+            with mock.patch.object(fb, "run_fastboot", side_effect=fake_fb), \
+                 mock.patch.object(fb, "wait_for_fastboot", return_value=(dev, partitioned)):
+                with self.assertRaisesRegex(Fail, "requested Android userdata layout"):
+                    fb.ensure_partitions(
+                        Path("fastboot"), partitioned, dev, self.root,
+                        board="odin2portal", keep_android_gib=req_gib, repartition=True, bootstrap_path=boot,
+                    )
 
     def test_flash_board_and_repair_slots(self):
         dev = flash_host.Recovery("fastboot", "usb1", True)
@@ -453,7 +492,7 @@ class FastbootCliTests(unittest.TestCase):
             with mock.patch.object(fb, "run_fastboot"), mock.patch.object(fb, "flash_board") as flashed:
                 for flags, expected in [((), "icna3512"), (("--panel", "vtdr6130"), "vtdr6130")]:
                     self.assertEqual(self.run_cli("--console", "1995", "--image", img, "--repartition",
-                                                  "--bootstrap", boot, *flags, "--yes"), 0)
+                                                  "--keep-android", "0", "--bootstrap", boot, *flags, "--yes"), 0)
                     self.assertEqual(flashed.call_args.kwargs["panel"], expected)
                     self.assertEqual(fb.load_layout(target.serial)["panel"], expected)
 

@@ -49,6 +49,7 @@ from .scanout import Scanout
 AUTO = "auto"
 TRIAL_S = 15  # a chosen mode goes back by itself unless kept within this
 RETRY_S = 300  # a mode that wouldn't apply is asked for again after this, not on every poll
+INTERNAL_ENABLE_RETRY_S = 1  # retry re-enabling a dark internal panel quickly on undock/fallback
 SCANOUT_SETTLE_S = 0.1  # let a transient post-modeset frame settle before recovery
 SHAPE_SLACK = 0.02  # aspect ratios this close count as the same shape
 # Common names for sizes, for the Settings screen.
@@ -397,6 +398,7 @@ class Display:
         if not internal:
             return outputs
         toggled = False
+        external_active = False
         if external:
             external_active = any(o.enabled for o in external)
             for o in external:
@@ -406,31 +408,28 @@ class Display:
                     toggled = True
                     if ok:
                         external_active = True
+                        self.failed.pop((o.fingerprint(), ("enabled", True)), None)
                     else:
                         self.failed[(o.fingerprint(), ("enabled", True))] = self.clock()
-            if external_active:
-                for o in internal:
-                    if o.enabled and not self.failed_lately(o, ("enabled", False)):
-                        ok, err = self.randr.set_enabled(o.name, False)
-                        self.log("dock_output", output=o.name, enabled=False, why=why, ok=ok, error=err)
-                        toggled = True
-                        if not ok:
-                            self.failed[(o.fingerprint(), ("enabled", False))] = self.clock()
-            else:
-                for o in internal:
-                    if not o.enabled and not self.failed_lately(o, ("enabled", True)):
-                        ok, err = self.randr.set_enabled(o.name, True)
-                        self.log("dock_output", output=o.name, enabled=True, why=why, ok=ok, error=err)
-                        toggled = True
-                        if not ok:
-                            self.failed[(o.fingerprint(), ("enabled", True))] = self.clock()
+        if external_active:
+            for o in internal:
+                if o.enabled and not self.failed_lately(o, ("enabled", False)):
+                    ok, err = self.randr.set_enabled(o.name, False)
+                    self.log("dock_output", output=o.name, enabled=False, why=why, ok=ok, error=err)
+                    toggled = True
+                    if ok:
+                        self.failed.pop((o.fingerprint(), ("enabled", False)), None)
+                    else:
+                        self.failed[(o.fingerprint(), ("enabled", False))] = self.clock()
         else:
             for o in internal:
-                if not o.enabled and not self.failed_lately(o, ("enabled", True)):
+                if not o.enabled and not self.failed_lately(o, ("enabled", True), INTERNAL_ENABLE_RETRY_S):
                     ok, err = self.randr.set_enabled(o.name, True)
                     self.log("dock_output", output=o.name, enabled=True, why=why, ok=ok, error=err)
                     toggled = True
-                    if not ok:
+                    if ok:
+                        self.failed.pop((o.fingerprint(), ("enabled", True)), None)
+                    else:
                         self.failed[(o.fingerprint(), ("enabled", True))] = self.clock()
         if toggled:
             again = self.randr.outputs()
@@ -547,11 +546,11 @@ class Display:
             return observed
         return None
 
-    def failed_lately(self, o, what):
+    def failed_lately(self, o, what, retry_s=RETRY_S):
         """A mode (or ("scale", n)) that wouldn't apply on this output
-        within RETRY_S."""
+        within retry_s (default RETRY_S)."""
         failed = self.failed.get((o.fingerprint(), what))
-        return failed is not None and self.clock() < failed + RETRY_S
+        return failed is not None and self.clock() < failed + retry_s
 
     def drop_invented(self, outputs):
         """Take the kernel's made-up mode out of each output's list: the TV

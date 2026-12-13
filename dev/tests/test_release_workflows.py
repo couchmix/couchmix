@@ -155,6 +155,9 @@ class WorkflowShapes(unittest.TestCase):
         self.assertTrue(on["schedule"])
         self.assertIn("workflow_call", on)
         self.assertIn("workflow_dispatch", on)
+        dispatch_boards = set(on["workflow_dispatch"]["inputs"]["board"]["options"])
+        for conf in (ROOT / "image/boards").glob("*/board.conf"):
+            self.assertIn(conf.parent.name, dispatch_boards)
         publish = workflow["jobs"]["publish"]
         self.assertIn("github.event_name == 'schedule'", publish["if"])
         self.assertIn("github.event_name == 'workflow_dispatch'", publish["if"])

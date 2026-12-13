@@ -395,12 +395,19 @@ def install(target, identity, repair=False):
                     else:
                         copy_preseeds(esp)
                     run("sync", "-f", esp)
-            boot_entry(device, uuids[0])
+            boot_note = ""
+            try:
+                boot_entry(device, uuids[0])
+            except (OSError, subprocess.CalledProcessError) as exc:
+                # The ESP carries the signed \EFI\BOOT\BOOTX64.EFI fallback, so
+                # restricted firmware that rejects NVRAM writes still boots.
+                print(f"Firmware boot entry unavailable, using the signed fallback loader: {exc}", file=sys.stderr)
+                boot_note = " If prompted, select the internal drive in the UEFI boot menu."
             # B may be the only bootable committed root until A, the signed
             # boot files and the new selector have all reached stable storage.
             report(90, "Clearing the standby OS slot")
             run("dd", "if=/dev/zero", "of=" + devices[2], "bs=16M", "count=256", "conv=fsync", "status=none")
-        report(100, "Shut down your console, unplug the USB drive, then turn it back on.")
+        report(100, "Shut down your console, unplug the USB drive, then turn it back on." + boot_note)
 
 
 class Installer:

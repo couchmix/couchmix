@@ -103,6 +103,58 @@ class BatteryTests(unittest.TestCase):
             bat.refresh()
             self.assertFalse(bat.should_shutdown)
 
+    def test_ignores_device_scoped_controller_batteries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # Gamepad supplies sort before qcom-battmgr-bat and must never be
+            # read as the handheld's system battery or trigger critical poweroff.
+            for pad in ("hid-98:7a:14:00:00:02-battery", "ps-controller-battery-a0:ab:51:00:00:01"):
+                _write(os.path.join(tmp, pad, "type"), "Battery\n")
+                _write(os.path.join(tmp, pad, "present"), "1\n")
+                _write(os.path.join(tmp, pad, "scope"), "Device\n")
+                _write(os.path.join(tmp, pad, "capacity"), "5\n")
+                _write(os.path.join(tmp, pad, "status"), "Discharging\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "type"), "Battery\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "present"), "1\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "scope"), "System\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "capacity"), "82\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "status"), "Charging\n")
+
+            bat = handheld.Battery(enabled=True, sys_root=tmp)
+            bat.refresh()
+            bat.refresh()
+            self.assertEqual(bat.wire(), {"percent": 82, "status": "charging", "charging": True, "low": False})
+            self.assertFalse(bat.should_shutdown)
+
+    def test_device_scoped_battery_alone_reports_no_system_battery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write(os.path.join(tmp, "ps-controller-battery-a0:ab:51:00:00:01", "type"), "Battery\n")
+            _write(os.path.join(tmp, "ps-controller-battery-a0:ab:51:00:00:01", "present"), "1\n")
+            _write(os.path.join(tmp, "ps-controller-battery-a0:ab:51:00:00:01", "scope"), "Device\n")
+            _write(os.path.join(tmp, "ps-controller-battery-a0:ab:51:00:00:01", "capacity"), "5\n")
+            _write(os.path.join(tmp, "ps-controller-battery-a0:ab:51:00:00:01", "status"), "Discharging\n")
+
+            bat = handheld.Battery(enabled=True, sys_root=tmp)
+            bat.refresh()
+            bat.refresh()
+            self.assertIsNone(bat.wire())
+            self.assertFalse(bat.should_shutdown)
+
+    def test_prefers_system_scoped_battery_over_unscoped_supply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _write(os.path.join(tmp, "aaa-unscoped-bat", "type"), "Battery\n")
+            _write(os.path.join(tmp, "aaa-unscoped-bat", "present"), "1\n")
+            _write(os.path.join(tmp, "aaa-unscoped-bat", "capacity"), "10\n")
+            _write(os.path.join(tmp, "aaa-unscoped-bat", "status"), "Discharging\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "type"), "Battery\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "present"), "1\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "scope"), "System\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "capacity"), "67\n")
+            _write(os.path.join(tmp, "qcom-battmgr-bat", "status"), "Discharging\n")
+
+            bat = handheld.Battery(enabled=True, sys_root=tmp)
+            bat.refresh()
+            self.assertEqual(bat.wire(), {"percent": 67, "status": "discharging", "charging": False, "low": False})
+
 
 class BacklightTests(unittest.TestCase):
     def test_scaling_persistence_and_restore(self):
