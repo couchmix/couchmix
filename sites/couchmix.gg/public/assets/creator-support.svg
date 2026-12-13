@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="356" height="144" viewBox="0 0 356 144"
      fill="none" stroke="#14151A" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-  <title>Creator support from the TV to your phone</title>
+  <title>TV with a QR code and a phone confirming a $5 payment to a creator</title>
   <defs>
     <g id="finder">
       <path fill-rule="evenodd" d="M0 0h5v5H0ZM1 1v3h3V1Z"/>
@@ -30,7 +30,7 @@
     <path d="m244 61 4 10-11 2"/>
   </g>
 
-  <!-- Phone with a pixel heart. -->
+  <!-- Phone showing a sample $5 payment confirmation. -->
   <g transform="translate(291 72) rotate(9)">
     <rect x="-34" y="-57" width="66" height="120" rx="13" fill="#A4AEBD"/>
     <rect x="-32" y="-60" width="66" height="120" rx="13" fill="#343A47"/>
@@ -38,12 +38,18 @@
     <path d="M-6-49H8" stroke-width="4"/>
     <path d="M-8 49h18" stroke-width="2"/>
     <path d="M-33-33v9m0 5v9m68-16v14" stroke-width="2.5"/>
-    <g transform="translate(-21 -17) scale(4)" stroke="none">
+    <g transform="translate(-15.5 -41) scale(3)" stroke="none">
       <path fill="#14151A" d="M1 0h3v1h1v1h1V1h1V0h3v1h1v4h-1v1H9v1H8v1H7v1H6v1H5V9H4V8H3V7H2V6H1V5H0V1h1Z"/>
       <path fill="#FF5596" d="M1 1h3v1h1v1h1V2h1V1h3v4H9v1H8v1H7v1H6v1H5V8H4V7H3V6H2V5H1Z"/>
       <path fill="#D82868" d="M9 3h1v2H9v1H8v1H7v1H6v1H5V8H4V7h2V6h1V5h1V4h1Z"/>
       <path fill="#fff" d="M2 2h2v1H3v1H2Z"/>
     </g>
+    <g transform="translate(-15.5 -5) scale(3)" fill="#14151A" stroke="none">
+      <path d="M2 0h1v7H2ZM1 1h4v1H1ZM0 2h1v1H0Zm1 1h3v1H1Zm3 1h1v1H4ZM0 5h4v1H0Z"/>
+      <path d="M6 0h5v1H7v1h3v1H6Zm4 3h1v3h-1ZM6 5h1v1H6Zm1 1h3v1H7Z"/>
+    </g>
+    <rect x="-20" y="23" width="42" height="19" rx="7" fill="#B8ED72" stroke-width="2"/>
+    <path d="m-5 32.5 4 4 8-8" stroke-width="2.5"/>
   </g>
   <use href="#spark" x="337" y="35"/>
   <use href="#spark" transform="translate(247 106) scale(.8)"/>
