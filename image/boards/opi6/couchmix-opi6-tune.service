@@ -1,0 +1,12 @@
+[Unit]
+Description=Orange Pi 6 memory tuning (64 KiB mTHP and LZ4 ZRAM)
+After=local-fs.target
+Before=getty@tty1.service multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/couchmix-opi6-tune
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

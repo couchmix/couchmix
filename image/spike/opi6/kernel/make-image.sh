@@ -87,6 +87,17 @@ PY
 grub-script-check grub.cfg
 mkdir overlay
 cp -a "$here/overlay/." overlay/
+board="$here/../../../boards/opi6"
+mkdir -p overlay/opi6-configs
+install -m 644 -t overlay/opi6-configs \
+    "$board/60-couchmix-opi6-perf.conf" \
+    "$board/65-couchmix-opi6-storage.rules" \
+    "$board/50-couchmix-rt.conf" \
+    "$board/50-couchmix-user-limits.conf"
+install -m 755 "$board/couchmix-opi6-tune.sh" overlay/opi6-configs/couchmix-opi6-tune.sh
+sed 's|ExecStart=/usr/local/libexec/couchmix-opi6-tune|ExecStart=/bin/sh /run/cmx-opi6-tune|' \
+    "$board/couchmix-opi6-tune.service" > overlay/opi6-configs/couchmix-opi6-tune.service
+chmod 0644 overlay/opi6-configs/couchmix-opi6-tune.service
 mkdir -p overlay/usr/lib/modules
 cp -a "$modules" overlay/usr/lib/modules/
 (

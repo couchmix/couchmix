@@ -130,18 +130,18 @@
  int sky1_hw_power_on(struct panthor_device *ptdev);
  int sky1_resets_init(struct panthor_device *ptdev);
  
-@@ -25,6 +26,11 @@
+@@ -24,6 +25,11 @@
+ {
  	return 0;
  }
- 
++
 +static inline int sky1_gpu_reassert_power(struct panthor_device *ptdev)
 +{
 +	return 0;
 +}
-+
+ 
  static inline int sky1_hw_power_on(struct panthor_device *ptdev)
  {
- 	return 0;
 --- a/drivers/gpu/drm/panthor/panthor_sky1.c
 +++ b/drivers/gpu/drm/panthor/panthor_sky1.c
 @@ -49,23 +49,32 @@
@@ -183,7 +183,7 @@
  		}
  		udelay(10);
  	}
-@@ -102,27 +108,44 @@
+@@ -102,27 +111,44 @@
  
  	if (res.a0) {
  		dev_err(dev, "SCMI SMC returned error: 0x%lx\n", res.a0);
@@ -258,37 +258,38 @@
  	if (ptdev->coherency_mode == PANTHOR_COHERENCY_NONE)
  		return 0;
  
-@@ -190,6 +203,7 @@
+@@ -190,6 +203,8 @@
  	panthor_sched_pre_reset(ptdev);
  	panthor_fw_pre_reset(ptdev, true);
  	panthor_mmu_pre_reset(ptdev);
 +	sky1_gpu_reassert_power(ptdev);
++	sky1_hw_power_on(ptdev);
  	panthor_hw_soft_reset(ptdev);
  	panthor_hw_l2_power_on(ptdev);
  	panthor_mmu_post_reset(ptdev);
-@@ -231,6 +245,10 @@
- 	ret = drmm_mutex_init(&ptdev->base, &ptdev->pm.mmio_lock);
+@@ -232,6 +247,10 @@
  	if (ret)
  		return ret;
-+
+ 
 +	ret = drmm_mutex_init(&ptdev->base, &ptdev->sky1_scmi_lock);
 +	if (ret)
 +		return ret;
- 
++
  #ifdef CONFIG_DEBUG_FS
  	drmm_mutex_init(&ptdev->base, &ptdev->gems.lock);
-@@ -374,8 +390,8 @@
+ 	INIT_LIST_HEAD(&ptdev->gems.node);
+@@ -374,8 +393,8 @@
  
  	panthor_gem_init(ptdev);
  
 -	/* ~3 frames */
 -	pm_runtime_set_autosuspend_delay(ptdev->base.dev, 50);
-+	/* ~3 frames (500ms on Sky1 to avoid churning SMC/MCU resume between frames) */
-+	pm_runtime_set_autosuspend_delay(ptdev->base.dev, panthor_is_sky1(ptdev) ? 500 : 50);
++	/* ~3 frames (5s on Sky1 so menus/pauses never churn power-gated MCU resume) */
++	pm_runtime_set_autosuspend_delay(ptdev->base.dev, panthor_is_sky1(ptdev) ? 5000 : 50);
  	pm_runtime_use_autosuspend(ptdev->base.dev);
  
  	ret = drm_dev_register(&ptdev->base, 0);
-@@ -578,6 +594,10 @@
+@@ -578,6 +597,10 @@
  
  	atomic_set(&ptdev->pm.state, PANTHOR_DEVICE_PM_STATE_RESUMING);
  
@@ -299,6 +300,44 @@
  	ret = clk_prepare_enable(ptdev->clks.core);
  	if (ret)
  		goto err_set_suspended;
+@@ -590,14 +613,26 @@
+ 	if (ret)
+ 		goto err_disable_stacks_clk;
+ 
++	/*
++	 * On Sky1, runtime suspend can power-gate the GPU genpd domain, wiping
++	 * RCSU Q-channel clock-gating and MCU state. Re-run the Sky1 IP reset /
++	 * RCSU power-on sequence after clocks are up and force a clean slow
++	 * reset so resume never waits 1s on a stale fast-reset or wedges MCU.
++	 */
++	if (panthor_device_is_initialized(ptdev) && panthor_is_sky1(ptdev)) {
++		ret = sky1_hw_power_on(ptdev);
++		if (ret)
++			goto err_disable_coregroup_clk;
++	}
++
+ 	panthor_devfreq_resume(ptdev);
+ 
+ 	if (panthor_device_is_initialized(ptdev) &&
+ 	    drm_dev_enter(&ptdev->base, &cookie)) {
+ 		/* If there was a reset pending at the time we suspended the
+-		 * device, we force a slow reset.
++		 * device, or on Sky1 where genpd cuts GPU power, force a slow reset.
+ 		 */
+-		if (atomic_read(&ptdev->reset.pending)) {
++		if (atomic_read(&ptdev->reset.pending) || panthor_is_sky1(ptdev)) {
+ 			ptdev->reset.fast = false;
+ 			atomic_set(&ptdev->reset.pending, 0);
+ 		}
+@@ -632,6 +667,8 @@
+ 
+ err_suspend_devfreq:
+ 	panthor_devfreq_suspend(ptdev);
++
++err_disable_coregroup_clk:
+ 	clk_disable_unprepare(ptdev->clks.coregroup);
+ 
+ err_disable_stacks_clk:
 --- a/drivers/gpu/drm/panthor/panthor_gem.c
 +++ b/drivers/gpu/drm/panthor/panthor_gem.c
 @@ -99,7 +99,7 @@
@@ -330,6 +369,24 @@
  		u32 features = gpu_read(ptdev, GPU_COHERENCY_FEATURES);
  
  		if (features & GPU_COHERENCY_SHAREABLE_CACHE)
+@@ -376,6 +378,8 @@
+ 	}
+ 
+ 	ptdev->gpu->pending_reqs = 0;
++	if (panthor_is_sky1(ptdev))
++		gpu_write(ptdev, GPU_INT_MASK, ptdev->gpu->irq.mask);
+ 	return 0;
+ }
+ 
+@@ -407,6 +411,8 @@
+ void panthor_gpu_resume(struct panthor_device *ptdev)
+ {
+ 	panthor_gpu_irq_resume(&ptdev->gpu->irq, GPU_INTERRUPTS_MASK);
++	if (panthor_is_sky1(ptdev) && !ptdev->reset.fast)
++		panthor_hw_soft_reset(ptdev);
+ 	panthor_hw_l2_power_on(ptdev);
+ }
+ 
 --- a/drivers/gpu/drm/panthor/panthor_mmu.c
 +++ b/drivers/gpu/drm/panthor/panthor_mmu.c
 @@ -21,6 +21,7 @@
@@ -362,11 +419,10 @@
  		transcfg |= AS_TRANSCFG_PTW_SH_OS;
  
  	/* If the VM is re-activated, we clear the fault. */
-@@ -1202,7 +1209,18 @@
- 	if (bo->exclusive_vm_root_gem &&
+@@ -1204,6 +1211,17 @@
  	    bo->exclusive_vm_root_gem != panthor_vm_root_gem(vm))
  		return -EINVAL;
-+
+ 
 +	/*
 +	 * Sky1 without an IOMMU: force uncached GPU mappings on imported
 +	 * DMA-BUFs (such as linlon-dp scanout buffers) so writes bypass
@@ -377,11 +433,11 @@
 +	    !device_iommu_mapped(vm->ptdev->base.dev) &&
 +	    drm_gem_is_imported(&bo->base.base))
 +		flags |= DRM_PANTHOR_VM_BIND_OP_MAP_UNCACHED;
- 
++
  	memset(op_ctx, 0, sizeof(*op_ctx));
  	op_ctx->flags = flags;
  	op_ctx->va.range = size;
-@@ -2003,8 +2020,7 @@
+@@ -2003,8 +2021,7 @@
  	xa_unlock(&pfile->vms->xa);
  }
  
@@ -391,7 +447,7 @@
  {
  	u64 memattr = 0;
  	u32 i;
-@@ -2022,12 +2028,12 @@
+@@ -2022,12 +2039,12 @@
  			out_attr = AS_MEMATTR_AARCH64_INNER_OUTER_NC |
  				   AS_MEMATTR_AARCH64_SH_MIDGARD_INNER |
  				   AS_MEMATTR_AARCH64_INNER_ALLOC_EXPL(false, false);
@@ -410,7 +466,7 @@
  			 */
  			out_attr = AS_MEMATTR_AARCH64_INNER_OUTER_NC |
  				   AS_MEMATTR_AARCH64_SH_MIDGARD_INNER |
-@@ -2042,7 +2048,7 @@
+@@ -2042,7 +2059,7 @@
  			 * that SH_IS actually maps to the standard definition
  			 * of inner-shareable.
  			 */
@@ -419,7 +475,7 @@
  				out_attr |= AS_MEMATTR_AARCH64_SH_MIDGARD_INNER;
  			else
  				out_attr |= AS_MEMATTR_AARCH64_SH_CPU_INNER;
-@@ -2472,7 +2488,7 @@
+@@ -2472,7 +2489,7 @@
  		.pgsize_bitmap	= SZ_4K | SZ_2M,
  		.ias		= va_bits,
  		.oas		= pa_bits,
@@ -428,7 +484,7 @@
  		.tlb		= &mmu_tlb_ops,
  		.iommu_dev	= ptdev->base.dev,
  		.alloc		= alloc_pt,
-@@ -2495,8 +2511,10 @@
+@@ -2495,8 +2512,10 @@
  		goto err_sched_fini;
  
  	mair = io_pgtable_ops_to_pgtable(vm->pgtbl_ops)->cfg.arm_lpae_s1_cfg.mair;
@@ -443,17 +499,19 @@
  	list_add_tail(&vm->node, &ptdev->mmu->vm.list);
 --- a/drivers/gpu/drm/panthor/panthor_devfreq.c
 +++ b/drivers/gpu/drm/panthor/panthor_devfreq.c
-@@ -15,6 +15,17 @@
+@@ -15,6 +15,19 @@
  #include "panthor_devfreq.h"
  #include "panthor_device.h"
  
 +/*
-+ * SCMI rate limiting for GPU DVFS on Sky1.
-+ * The SCP processes SCMI perf requests over a shared mailbox; spamming
-+ * requests every 50ms can wedge the SCMI transport. Deduplicate and
-+ * rate-limit frequency changes and back off on errors.
++ * Asymmetric SCMI rate limiting for GPU DVFS on Sky1.
++ * The SCP processes SCMI perf requests over a shared mailbox. Since steady-state
++ * polls are deduplicated in software, ramp UP rapidly (25ms) to avoid dropped
++ * frames on load spikes while holding frequency before stepping DOWN (250ms)
++ * to eliminate clock-bounce stutter and cut mailbox traffic.
 + */
-+#define PANTHOR_SCMI_RATE_LIMIT_US	100000
++#define PANTHOR_SCMI_UP_LIMIT_US	25000
++#define PANTHOR_SCMI_DOWN_LIMIT_US	250000
 +#define PANTHOR_SCMI_MAX_ERRORS		3
 +#define PANTHOR_SCMI_BACKOFF_BASE_US	500000
 +#define PANTHOR_SCMI_BACKOFF_MAX_US	4000000
@@ -461,7 +519,7 @@
  /**
   * struct panthor_devfreq - Device frequency management
   */
-@@ -59,6 +70,21 @@
+@@ -59,6 +72,21 @@
  	 * and panthor_devfreq_record_{busy,idle}().
  	 */
  	spinlock_t lock;
@@ -483,7 +541,7 @@
  };
  
  static void panthor_devfreq_update_utilization(struct panthor_devfreq *pdevfreq)
-@@ -95,6 +121,8 @@
+@@ -95,6 +123,8 @@
  	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
  	struct dev_pm_opp *opp;
  	unsigned long target_freq;
@@ -492,7 +550,7 @@
  	int err;
  
  	opp = devfreq_recommended_opp(dev, freq, flags);
-@@ -107,7 +135,58 @@
+@@ -107,8 +137,62 @@
  	if (!pdevfreq->opp_dev)
  		return dev_pm_opp_set_rate(dev, target_freq);
  
@@ -501,7 +559,10 @@
 +
 +	if (ktime_before(now, pdevfreq->backoff_until) ||
 +	    target_freq == pdevfreq->last_set_freq ||
-+	    ktime_us_delta(now, pdevfreq->last_set_time) < PANTHOR_SCMI_RATE_LIMIT_US) {
++	    (pdevfreq->last_set_freq &&
++	     ktime_us_delta(now, pdevfreq->last_set_time) <
++	     (target_freq > pdevfreq->last_set_freq ?
++	      PANTHOR_SCMI_UP_LIMIT_US : PANTHOR_SCMI_DOWN_LIMIT_US))) {
 +		if (pdevfreq->last_set_freq)
 +			*freq = pdevfreq->last_set_freq;
 +		spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
@@ -511,7 +572,7 @@
 +	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
 +
  	err = panthor_devfreq_scmi_set_freq(pdevfreq, target_freq);
-+
+ 
 +	spin_lock_irqsave(&pdevfreq->lock, irqflags);
 +	if (!err) {
 +		pdevfreq->last_set_freq = target_freq;
@@ -548,10 +609,11 @@
 +	}
 +
 +	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
- 
++
  	return err;
  }
-@@ -126,12 +205,13 @@
+ 
+@@ -126,10 +210,11 @@
  	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
  	unsigned long irqflags;
  
@@ -565,9 +627,7 @@
  	panthor_devfreq_update_utilization(pdevfreq);
  
  	status->total_time = ktime_to_ns(ktime_add(pdevfreq->busy_time,
- 						   pdevfreq->idle_time));
- 
-@@ -141,6 +222,9 @@
+@@ -141,6 +226,9 @@
  
  	spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
  
@@ -577,7 +637,7 @@
  	drm_dbg(&ptdev->base, "busy %lu total %lu %lu %% freq %lu MHz\n",
  		status->busy_time, status->total_time,
  		status->busy_time / (status->total_time / 100),
-@@ -196,7 +280,7 @@
+@@ -196,7 +284,7 @@
  	struct device *dev = ptdev->base.dev;
  	struct device *opp_dev;
  	struct dev_pm_opp *opp;
@@ -586,7 +646,7 @@
  	int count, i, ret;
  
  	/*
-@@ -240,6 +324,11 @@
+@@ -240,6 +328,11 @@
  				 "Failed to add OPP %lu Hz: %d\n", freq, ret);
  			break;
  		}
@@ -598,7 +658,7 @@
  	}
  
  	if (i == 0)
-@@ -247,8 +336,9 @@
+@@ -247,8 +340,9 @@
  
  	pdevfreq->opp_dev = opp_dev;
  
@@ -610,7 +670,7 @@
  
  	return count;
  
-@@ -397,6 +487,11 @@
+@@ -397,6 +491,11 @@
  	if (pdevfreq->opp_dev) {
  		ret = dev_pm_genpd_set_performance_state(pdevfreq->opp_dev,
  							 cur_freq / 1000000);
@@ -618,7 +678,44 @@
 +			pdevfreq->last_set_freq = cur_freq;
 +			pdevfreq->last_set_time = ktime_get();
 +		}
-+		panthor_devfreq_profile.polling_ms = 100;
++		panthor_devfreq_profile.polling_ms = 25;
  	} else {
  		ret = dev_pm_opp_set_opp(dev, opp);
  	}
+@@ -420,8 +519,13 @@
+ 	 * Setup default thresholds for the simple_ondemand governor.
+ 	 * The values are chosen based on experiments.
+ 	 */
+-	pdevfreq->gov_data.upthreshold = 45;
+-	pdevfreq->gov_data.downdifferential = 5;
++	if (pdevfreq->opp_dev) {
++		pdevfreq->gov_data.upthreshold = 30;
++		pdevfreq->gov_data.downdifferential = 10;
++	} else {
++		pdevfreq->gov_data.upthreshold = 45;
++		pdevfreq->gov_data.downdifferential = 5;
++	}
+ 
+ 	pdevfreq->devfreq = devm_devfreq_add_device(dev, &panthor_devfreq_profile,
+ 						    DEVFREQ_GOV_SIMPLE_ONDEMAND,
+@@ -455,11 +559,20 @@
+ void panthor_devfreq_suspend(struct panthor_device *ptdev)
+ {
+ 	struct panthor_devfreq *pdevfreq = ptdev->devfreq;
++	unsigned long irqflags;
+ 
+ 	if (!pdevfreq->devfreq)
+ 		return;
+ 
+ 	drm_WARN_ON(&ptdev->base, devfreq_suspend_device(pdevfreq->devfreq));
++
++	/* Force an SCMI OPP resync after runtime resume in case genpd reset the PLL. */
++	if (pdevfreq->opp_dev) {
++		spin_lock_irqsave(&pdevfreq->lock, irqflags);
++		pdevfreq->last_set_freq = 0;
++		pdevfreq->last_set_time = 0;
++		spin_unlock_irqrestore(&pdevfreq->lock, irqflags);
++	}
+ }
+ 
+ void panthor_devfreq_record_busy(struct panthor_device *ptdev)

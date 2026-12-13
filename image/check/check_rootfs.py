@@ -676,7 +676,26 @@ def check_packages(img, repo, family):
         check_root_files(img, repo, [
             ("/etc/wireplumber/wireplumber.conf.d/60-couchmix-opi6-hdmi.conf",
              "image/boards/opi6/60-couchmix-opi6-hdmi.conf", 0o644),
+            ("/etc/sysctl.d/60-couchmix-opi6-perf.conf",
+             "image/boards/opi6/60-couchmix-opi6-perf.conf", 0o644),
+            ("/etc/udev/rules.d/65-couchmix-opi6-storage.rules",
+             "image/boards/opi6/65-couchmix-opi6-storage.rules", 0o644),
+            ("/etc/systemd/system/user@.service.d/50-couchmix-rt.conf",
+             "image/boards/opi6/50-couchmix-rt.conf", 0o644),
+            ("/etc/systemd/user.conf.d/50-couchmix-user-limits.conf",
+             "image/boards/opi6/50-couchmix-user-limits.conf", 0o644),
+            ("/etc/systemd/user/pipewire.service.d/50-couchmix-rt.conf",
+             "image/boards/opi6/50-couchmix-rt.conf", 0o644),
+            ("/etc/systemd/user/pipewire-pulse.service.d/50-couchmix-rt.conf",
+             "image/boards/opi6/50-couchmix-rt.conf", 0o644),
+            ("/usr/local/libexec/couchmix-opi6-tune",
+             "image/boards/opi6/couchmix-opi6-tune.sh", 0o755),
+            ("/etc/systemd/system/couchmix-opi6-tune.service",
+             "image/boards/opi6/couchmix-opi6-tune.service", 0o644),
         ])
+        check("Orange Pi 6 performance tuning service enabled",
+              img.link("/etc/systemd/system/multi-user.target.wants/couchmix-opi6-tune.service")
+              == "../couchmix-opi6-tune.service")
         check("Mesa Panfrost and PanVK installed",
               img.exists("/usr/lib/aarch64-linux-gnu/dri/panthor_dri.so")
               and img.exists("/usr/lib/aarch64-linux-gnu/libvulkan_panfrost.so"))

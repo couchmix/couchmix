@@ -41,6 +41,97 @@ class OrangePi6(unittest.TestCase):
         self.assertIn("api.alsa.period-size = 256", rule)
         self.assertIn("api.alsa.headroom = 512", rule)
 
+    def test_performance_tuning_configs_and_script(self):
+        board = REPO / "image/boards/opi6"
+        perf = (board / "60-couchmix-opi6-perf.conf").read_text()
+        self.assertIn("kernel.sched_energy_aware = 0", perf)
+        self.assertIn("kernel.sched_autogroup_enabled = 0", perf)
+        self.assertIn("vm.dirty_bytes = 67108864", perf)
+        self.assertNotIn("tcp_congestion_control", perf)
+        self.assertNotIn("default_qdisc", perf)
+
+        rt = (board / "50-couchmix-rt.conf").read_text()
+        self.assertIn("LimitRTPRIO=95", rt)
+        self.assertIn("LimitNICE=-19", rt)
+        self.assertIn("LimitMEMLOCK=67108864", rt)
+        self.assertNotIn("infinity", rt)
+
+        user_limits = (board / "50-couchmix-user-limits.conf").read_text()
+        self.assertIn("DefaultLimitRTPRIO=0:0", user_limits)
+        self.assertIn("DefaultLimitNICE=0:0", user_limits)
+        self.assertIn("DefaultLimitMEMLOCK=8388608:8388608", user_limits)
+
+        storage = (board / "65-couchmix-opi6-storage.rules").read_text()
+        self.assertIn('SUBSYSTEMS=="usb"', storage)
+        self.assertIn('ATTR{queue/rotational}="0"', storage)
+        self.assertIn('ATTR{queue/scheduler}="none"', storage)
+
+        tune = board / "couchmix-opi6-tune.sh"
+        subprocess.run(["/bin/sh", "-n", str(tune)], check=True)
+        tune_text = tune.read_text()
+        self.assertIn("hugepages-64kB/enabled", tune_text)
+        self.assertIn("zram0", tune_text)
+        self.assertNotIn("power_allocator", tune_text)
+        self.assertNotIn("smp_affinity_list", tune_text)
+        self.assertNotIn("sched_energy_aware", tune_text)
+
+        svc = (board / "couchmix-opi6-tune.service").read_text()
+        self.assertIn("ExecStart=/usr/local/libexec/couchmix-opi6-tune", svc)
+        self.assertIn("WantedBy=multi-user.target", svc)
+
+        order = REPO / "image/spike/opi6/kernel/overlay/scripts/init-premount/ORDER"
+        subprocess.run(["/bin/sh", "-n", str(order)], check=True)
+        order_text = order.read_text()
+        self.assertIn("/run/systemd/user.conf.d/", order_text)
+        self.assertIn("/run/systemd/user/pipewire.service.d/", order_text)
+
+        # Exercise couchmix-opi6-tune.sh against a mocked sysfs/proc tree.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            thp = root / "sys/kernel/mm/transparent_hugepage"
+            for rel in (
+                "enabled", "defrag", "shmem_enabled",
+                "hugepages-64kB/enabled", "hugepages-128kB/enabled",
+                "hugepages-256kB/enabled", "hugepages-512kB/enabled",
+                "hugepages-2048kB/enabled",
+            ):
+                p = thp / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text("madvise\n")
+            zram = root / "sys/block/zram0"
+            zram.mkdir(parents=True)
+            (zram / "comp_algorithm").write_text("lzo [lz4]\n")
+            (zram / "disksize").write_text("0\n")
+            proc = root / "proc"
+            proc.mkdir()
+            (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n")
+            (proc / "meminfo").write_text("MemTotal:       16384000 kB\n")
+            calls = root / "calls.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            for tool in ("mkswap", "swapon"):
+                t = bin_dir / tool
+                t.write_text(f"#!/bin/sh\necho {tool} \"$*\" >> \"{calls}\"\n")
+                t.chmod(0o755)
+            env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "SYSFS_ROOT": str(root / "sys"),
+                "PROC_ROOT": str(proc),
+            }
+            subprocess.run(["/bin/sh", str(tune)], env=env, check=True)
+            self.assertEqual((thp / "enabled").read_text().strip(), "always")
+            self.assertEqual((thp / "defrag").read_text().strip(), "defer+madvise")
+            self.assertEqual((thp / "shmem_enabled").read_text().strip(), "within_size")
+            self.assertEqual((thp / "hugepages-64kB/enabled").read_text().strip(), "always")
+            self.assertEqual((thp / "hugepages-512kB/enabled").read_text().strip(), "madvise")
+            self.assertEqual((thp / "hugepages-2048kB/enabled").read_text().strip(), "inherit")
+            self.assertEqual((zram / "comp_algorithm").read_text().strip(), "lz4")
+            self.assertEqual((zram / "disksize").read_text().strip(), str(4 * 1024 * 1024 * 1024))
+            self.assertEqual(calls.read_text().splitlines(), [
+                "mkswap -q /dev/zram0",
+                "swapon -p 100 /dev/zram0",
+            ])
+
     def test_session_uses_the_card_with_the_tv_and_panthor_when_present(self):
         # Each Linlon controller has a separate DRM device. Reproduce the
         # five controllers observed on BIOS 0.8, then vary probe order,

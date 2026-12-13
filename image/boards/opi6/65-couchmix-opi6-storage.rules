@@ -1,0 +1,9 @@
+# Orange Pi 6 boots from flash storage (internal USB microSD reader or NVMe).
+# Clear the rotational flag on USB-bridged flash disks and disable RNG entropy
+# overhead and spinning-disk scheduling heuristics. Runs at 65- after udev's
+# 60-persistent-storage.rules.
+ACTION=="add|change", KERNEL=="sd[a-z]", SUBSYSTEM=="block", SUBSYSTEMS=="usb", \
+    ATTR{queue/rotational}="0", ATTR{queue/add_random}="0", \
+    ATTR{queue/scheduler}="none", ATTR{queue/read_ahead_kb}="512"
+ACTION=="add|change", KERNEL=="nvme[0-9]n[0-9]", SUBSYSTEM=="block", \
+    ATTR{queue/add_random}="0", ATTR{queue/read_ahead_kb}="512"

@@ -35,6 +35,19 @@ install -D -m 644 -t /usr/share/alsa/ucm2/conf.d/cix_sky1 "$CM_REPO/image/boards
 install -D -m 644 -t /etc/wireplumber/wireplumber.conf.d \
     "$CM_REPO/image/boards/opi6/60-couchmix-opi6-hdmi.conf"
 
+# Console performance tuning: disable EAS on wall power, 64 KiB contpte mTHP,
+# LZ4 ZRAM swap, flash storage queues, and PipeWire-only RT limits.
+install -D -m 644 -t /etc/sysctl.d "$CM_REPO/image/boards/opi6/60-couchmix-opi6-perf.conf"
+install -D -m 644 -t /etc/udev/rules.d "$CM_REPO/image/boards/opi6/65-couchmix-opi6-storage.rules"
+install -D -m 644 -t /etc/systemd/system/user@.service.d "$CM_REPO/image/boards/opi6/50-couchmix-rt.conf"
+install -D -m 644 -t /etc/systemd/user.conf.d "$CM_REPO/image/boards/opi6/50-couchmix-user-limits.conf"
+install -D -m 644 -t /etc/systemd/user/pipewire.service.d "$CM_REPO/image/boards/opi6/50-couchmix-rt.conf"
+install -D -m 644 -t /etc/systemd/user/pipewire-pulse.service.d "$CM_REPO/image/boards/opi6/50-couchmix-rt.conf"
+install -D -m 755 "$CM_REPO/image/boards/opi6/couchmix-opi6-tune.sh" /usr/local/libexec/couchmix-opi6-tune
+install -D -m 644 -t /etc/systemd/system "$CM_REPO/image/boards/opi6/couchmix-opi6-tune.service"
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf ../couchmix-opi6-tune.service /etc/systemd/system/multi-user.target.wants/couchmix-opi6-tune.service
+
 # Install the verified package before adding the vendor index. Only that
 # exact kernel may resolve from CIX. Mesa and firmware come from Debian.
 install -D -m 644 "$CM_REPO/image/keys/cix.gpg" /usr/share/keyrings/couchmix-cix.gpg

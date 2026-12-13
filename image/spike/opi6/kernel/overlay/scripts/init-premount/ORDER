@@ -1,12 +1,31 @@
 # Sourced by initramfs-tools in place of the stock init-premount list.
 # This image hands /run to systemd. All overrides expire at shutdown.
-mkdir -p /run/systemd/system/getty@tty1.service.d /run/systemd/user/couchmix-launcher.service.d
+mkdir -p /run/systemd/system/getty@tty1.service.d \
+    /run/systemd/user/couchmix-launcher.service.d
 cp /opi6-profile /run/cmx-display-profile
 chmod 0644 /run/cmx-display-profile
 cat >/run/systemd/system/getty@tty1.service.d/cmx-raster.conf <<'GETTY_EOF'
 [Service]
 BindReadOnlyPaths=/run/cmx-display-profile:/etc/profile.d/couchmix-session.sh
 GETTY_EOF
+if [ -d /opi6-configs ]; then
+    mkdir -p /run/sysctl.d /run/udev/rules.d \
+        /run/systemd/system/user@.service.d \
+        /run/systemd/system/multi-user.target.wants \
+        /run/systemd/user.conf.d \
+        /run/systemd/user/pipewire.service.d \
+        /run/systemd/user/pipewire-pulse.service.d
+    cp /opi6-configs/60-couchmix-opi6-perf.conf /run/sysctl.d/
+    cp /opi6-configs/65-couchmix-opi6-storage.rules /run/udev/rules.d/
+    cp /opi6-configs/50-couchmix-rt.conf /run/systemd/system/user@.service.d/
+    cp /opi6-configs/50-couchmix-rt.conf /run/systemd/user/pipewire.service.d/
+    cp /opi6-configs/50-couchmix-rt.conf /run/systemd/user/pipewire-pulse.service.d/
+    cp /opi6-configs/50-couchmix-user-limits.conf /run/systemd/user.conf.d/
+    cp /opi6-configs/couchmix-opi6-tune.sh /run/cmx-opi6-tune
+    chmod 0755 /run/cmx-opi6-tune
+    cp /opi6-configs/couchmix-opi6-tune.service /run/systemd/system/
+    ln -sf ../couchmix-opi6-tune.service /run/systemd/system/multi-user.target.wants/couchmix-opi6-tune.service
+fi
 
 cmx_dev=
 for _ in $(seq 1 35); do

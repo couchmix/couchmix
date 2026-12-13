@@ -23,7 +23,7 @@ BOARD_PANELS = {
     "odin2portal": ("vtdr6130", "icna3512"),
 }
 BOARD_KARGS = {
-    "opi6": "acpi=force clk_ignore_unused console=tty1",
+    "opi6": "acpi=force clk_ignore_unused rt_group_sched=0 console=tty1",
     "odin2portal": (
         "clk_ignore_unused pd_ignore_unused arm64.nopauth efi=noruntime "
         "console=tty1 cgroup_enable=memory"
