@@ -20,6 +20,36 @@ on the same network, pass `--bind` with the computer’s LAN address.
 The preview rebuilds when templates, catalog data, or static files change.
 Preview mode also serves the design studies in `concepts/`.
 
+## Phone linking
+
+Serve `/link/itch/` directly on HTTPS, including the trailing slash. Keep
+this standalone page free of analytics, service workers and external assets.
+The provider callback may contain a one-time code. Never log query strings.
+The site build and supervisor share [the public OAuth registration](../../console/supervisor/itch_config.py).
+Put only the registered public client ID there. The empty value keeps linking
+unavailable. Deploy the site and image together when changing the ID.
+
+Use Linux with Node 24, Python 3.11+, OpenSSL, `libnss3-tools`, `iproute2`
+and user/network/mount namespaces. After building the website, provision the
+pinned test dependencies once from the repository root.
+
+```sh
+cd sites/couchmix.gg/pairing-tests
+npm ci --ignore-scripts
+./node_modules/.bin/playwright install --with-deps chromium webkit
+```
+
+Run `./run.sh` in that directory, the same command as CI. It creates a
+disposable browser home, trusted CA and isolated network with no external
+route. It serves the built callback with a synthetic public client ID and
+simulates itch.io consent, token and profile responses. It decodes the TV
+QR with an independent decoder and exercises the real HTTP receiver,
+PKCE exchange and local profile credentials. Every case runs in Chromium
+and WebKit. Keep raw browser errors, tracing, screenshots and URLs out of
+logs and artifacts. Before rollout, separately check the deployed callback,
+actual phone scanners, browser and app transitions, local-network prompts,
+login and live purchases.
+
 ## Editing pages
 
 - Edit the head, navigation and footer in `templates/base.html.j2`.

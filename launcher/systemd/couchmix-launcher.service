@@ -11,6 +11,8 @@ StartLimitBurst=5
 OnFailure=couchmix-reboot@%n.service
 
 [Service]
+# A local core file could contain the short-lived pairing QR.
+LimitCORE=0
 # Pads come from couchmix-input, which also sends Home to the supervisor;
 # games and the library from the supervisor; pairing from couchmix-bt.
 # Every socket reconnects on its own, so start order doesn't matter.

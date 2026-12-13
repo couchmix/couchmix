@@ -31,7 +31,18 @@ jobs:
         with:
           node-version: 24
           cache: npm
-          cache-dependency-path: sites/developer.couchmix.gg/package-lock.json
+          cache-dependency-path: |
+            sites/developer.couchmix.gg/package-lock.json
+            sites/couchmix.gg/pairing-tests/package-lock.json
+      - name: Test phone linking in isolated Chromium and WebKit
+        working-directory: sites/couchmix.gg/pairing-tests
+        timeout-minutes: 12
+        run: |
+          npm ci --ignore-scripts
+          sudo apt-get update
+          ./node_modules/.bin/playwright install --with-deps chromium webkit
+          sudo apt-get install -y --no-install-recommends libnss3-tools iproute2
+          ./run.sh
       - name: Check developer docs
         working-directory: sites/developer.couchmix.gg
         run: |

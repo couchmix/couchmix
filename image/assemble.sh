@@ -11,7 +11,10 @@ for group in input video render audio netdev; do groupadd -f "$group"; done
 echo couchmix >/etc/hostname
 printf '127.0.0.1 localhost\n127.0.1.1 couchmix\n::1 localhost ip6-localhost\n' >/etc/hosts
 home=/home/couchmix
-mkdir -p "$home/couchmix"/{dev,github,results,saves,data} /boot/couchmix-card /data
+mkdir -p "$home/couchmix"/{dev,github,itch,results,saves,data} /boot/couchmix-card /data
+# Existing DATA volumes bypass factory seeding. The supervisor also creates
+# these paths on upgrade, with the same private mode for profile credentials.
+install -d -m 0700 "$home/couchmix/.itch-credentials"
 for name in console launcher system; do ln -s "/opt/couchmix/$name" "$home/couchmix-$name"; done
 ln -s /opt/couchmix/lib "$home/couchmix/lib"
 steps=$CM_REPO/console/pi/steps

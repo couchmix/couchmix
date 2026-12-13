@@ -721,9 +721,9 @@ class Supervisor:
                 if not development or c not in development.watches:
                     self.send_line(c, line, droppable)
 
-    def reply(self, conn, msg):
+    def reply(self, conn, msg, *, droppable=False):
         with self.lock:
-            self.send_line(conn, (json.dumps(msg) + "\n").encode())
+            self.send_line(conn, (json.dumps(msg) + "\n").encode(), droppable=droppable)
 
     def drop_client(self, c):
         """Stop sending to a client. The serve loop owns the socket: shutting
@@ -731,6 +731,8 @@ class Supervisor:
         closes it, so no closed fd is left in the selector to be reused."""
         if c in self.clients:
             self.clients.remove(c)
+            if getattr(getattr(self, "library", None), "itch", None):
+                self.library.itch.cancel(c)
             if getattr(self, "development", None):
                 self.development.disconnect(c)
             if getattr(self, "parental", None):
@@ -919,6 +921,8 @@ class Supervisor:
                     publication.close()
                 if directory is not None:
                     os.close(directory)
+            if getattr(self.library, "itch", None):
+                self.library.itch.cancel(keep_download=True)
             self.game = g
             g.data_path = str(data_dir)
             g.internet = internet
@@ -2391,6 +2395,8 @@ class Supervisor:
                 return {"ok": False, "error": "the game has ended"}
             if getattr(self, "parental", None) and not self.parental.can_resume(game):
                 return DENIED
+            if getattr(getattr(self, "library", None), "itch", None):
+                self.library.itch.cancel(keep_download=True)
             if game.kill_reason:
                 # On its way out (a Quit saving, or a kill): in front again
                 # it would show its last moments and drop back to the menu,

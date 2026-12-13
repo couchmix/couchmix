@@ -1,11 +1,15 @@
 """Home shelves, Library filters and Search navigation for the launcher."""
 from collections import OrderedDict
 
-from . import library_ui as lib, osk
+from . import itch_ui, library_ui as lib, osk
 from .console import PAD_LABELS, Console, dicts
 
 TABS = ("home", "library", "search", "avatar", "gear")
 SEARCH_PLACEHOLDER = "Search catalog or enter owner/repo"
+
+
+def catalog_loading(query):
+    return "Searching catalog…" if query else "Loading catalog…"
 
 
 class LauncherMenus(Console):
@@ -23,6 +27,7 @@ class LauncherMenus(Console):
         self.discover = []
         self.discover_status = ""
         self.search_pending = set()
+        self.search_cursors = {}
         self.search_invalidated = set()
         self.cover_pending = set()
         self.cover_cache = OrderedDict()
@@ -39,41 +44,63 @@ class LauncherMenus(Console):
         self.search_query = self.search_status = self.discover_status = ""
         self.search_results, self.discover = [], []
         self.search_pending.clear()
+        self.search_cursors.clear()
         self.search_invalidated.clear()
         self.cover_cache.clear()
         self.cover_pending.clear()
         self.shelf_positions.clear()
 
     def refresh_discovery(self):
-        self.request_search("")
+        if "" in self.search_pending:
+            self.search_invalidated.add("")
+        else:
+            self.request_search("")
 
-    def request_search(self, query):
+    def request_search(self, query, cursor=None):
         if self.restricted or query in self.search_pending:
             return
-        if self.sup.send(cmd="github_search", query=query):
+        args = {"providers": True} if self.itch_enabled else {}
+        if cursor:
+            args["cursor"] = cursor
+        if self.sup.send(cmd="github_search", query=query, **args):
             self.search_pending.add(query)
+            if cursor:
+                self.search_cursors[query] = cursor
         elif query:
             self.search_status = "The console is offline."
         else:
             self.discover_status = "The console is offline."
 
-    def on_sup_up(self):
-        super().on_sup_up()
-        self.request_search("")
-        if self.screen == "search" and self.search_query:
-            self.request_search(self.search_query)
+    def on_library(self, msg):
+        # Wait for local capability discovery. A legacy cold GitHub request
+        # would otherwise keep cached itch.io results waiting on that network.
+        first = not self.has_library
+        previous = self.itch_enabled
+        super().on_library(msg)
+        if self.has_library and (first or previous != self.itch_enabled):
+            self.refresh_discovery()
+            if self.screen == "search" and self.search_query:
+                self.request_search(self.search_query)
 
     def on_sup_down(self):
         super().on_sup_down()
         self.search_pending.clear()
+        self.search_cursors.clear()
         self.search_invalidated.clear()
         self.cover_pending.clear()
         self.discover_status = self.search_status = "The console is offline."
 
-    def catalog_changed(self, generation):
-        if self.restricted or type(generation) is not int or generation < self.catalog_generation:
+    def catalog_changed(self, generation, provider="github"):
+        if self.restricted or type(generation) is not int or provider not in ("github", "itch"):
             return
-        self.catalog_generation = generation
+        if provider == "itch":
+            if not self.itch_enabled or generation < self.itch_generation:
+                return
+            self.itch_generation = generation
+        elif generation < self.catalog_generation:
+            return
+        else:
+            self.catalog_generation = generation
         queries = [""]
         if self.search_query and "/" not in self.search_query and (
                 self.screen == "search" or self.screen == "game" and self.page_from == "search"):
@@ -84,8 +111,23 @@ class LauncherMenus(Console):
                 self.search_invalidated.add(query)
             else:
                 self.request_search(query)
-        if self.screen == "game" and self.page and self.page.startswith("github:"):
-            self.clear_support()
+        if self.screen == "game" and self.page and self.page.startswith(provider + ":"):
+            if provider == "github":
+                self.clear_support()
+            elif self.page_identity and "generation" in self.page_identity:
+                if (self.page_identity["generation"] == generation
+                        and self.page in self.pending.get("game", ())):
+                    # A worker may have already requested the new page.
+                    return
+                self.page_identity = {**self.page_identity, "generation": generation}
+                # The supervisor revalidates the operation before notifying us
+                # and sends a scoped error on withdrawal or expiry. Requesting
+                # a new page here would invalidate a surviving operation.
+                if self.itch_flow and self.itch_flow["id"] == self.page:
+                    return
+                self.page_rec["itch_actions"] = []
+            else:
+                return
             self.send_game_cmd("game", self.page)
 
     def retire_listing(self, gid):
@@ -99,11 +141,20 @@ class LauncherMenus(Console):
                 self.search_field = True
         if self.page == gid and self.page_identity:
             self.close_game()
-        self.say("This listing changed. Enter owner/repo in Search to look it up again.")
+        address = "itch:creator/project" if gid and gid.startswith("itch:") else "owner/repo"
+        self.say(f"This listing changed. Enter {address} in Search to look it up again.")
 
     def on_sup(self, msg):
         if msg.get("event") == "catalog_changed":
-            return self.catalog_changed(msg.get("catalog_generation"))
+            return self.catalog_changed(msg.get("catalog_generation"), msg.get("provider", "github"))
+        if msg.get("error") == "catalog_refresh" and (
+                msg.get("reply_to") in ("game", "check_update") or msg.get("event") == "itch_detail"):
+            if (type(msg.get("request_id")) is int and msg["request_id"] == self.page_request
+                    and self.page == msg.get("id") and (self.page or "").startswith("itch:")):
+                if msg.get("reply_to"):
+                    self.replied(msg["reply_to"], self.page)
+                self.catalog_changed(msg.get("itch_generation"), "itch")
+            return
         if (msg.get("error") == "catalog_mismatch"
                 and msg.get("reply_to") in ("game", "check_update", "download", "update")):
             if msg.get("request_id") in (None, self.page_request):
@@ -130,11 +181,21 @@ class LauncherMenus(Console):
             if not isinstance(query, str) or query not in self.search_pending:
                 return
             self.search_pending.remove(query)
+            previous = self.search_cursors.pop(query, None)
+            if self.restricted or self.lock_pending:
+                return
             if query in self.search_invalidated:
                 self.search_invalidated.remove(query)
                 if query in ("", self.search_query):
                     self.request_search(query)
                 return
+            pair = msg.get("generations")
+            if "/" not in query and isinstance(pair, dict):
+                gh, itch = pair.get("github"), pair.get("itch")
+                if (type(gh) is not int or type(itch) is not int
+                        or gh < self.catalog_generation or itch < self.itch_generation):
+                    return
+                self.catalog_generation, self.itch_generation = gh, itch
             generation = msg.get("catalog_generation")
             if "/" not in query and type(generation) is int:
                 if generation < self.catalog_generation:
@@ -143,21 +204,36 @@ class LauncherMenus(Console):
             rows = []
             for result in dicts(msg.get("games")):
                 gid = result.get("id")
-                if isinstance(gid, str) and gid.startswith("github:"):
+                if isinstance(gid, str) and (gid.startswith("github:") or
+                                             self.itch_enabled and gid.startswith("itch:")):
                     # Whether a search result is installed comes from the live library.
                     rows.append({**result, "state": "not_installed", "tag": None})
+            if previous and not msg.get("restarted") and query in ("", self.search_query):
+                rows = (self.discover if query == "" else self.search_results) + rows
             direct = "/" in query
-            status = "" if rows else ("No games found at that GitHub address." if direct else
+            itch_query = query.lower().startswith("itch:")
+            status = "" if rows else ("No games found at that itch.io address." if itch_query else
+                                      "No games found at that GitHub address." if direct else
                                       "No matching catalog games." if query else "No games in the catalog yet.")
-            if not msg.get("ok"):
+            if msg.get("ok") and not direct and msg.get("loading") is True:
+                status = catalog_loading(query)
+            elif not msg.get("ok"):
                 fallback = "GitHub lookup failed. Try again." if direct else "Catalog unavailable. Try again."
-                status = self.safe_text(msg.get("detail") or fallback, 200)
+                if itch_query:
+                    status = (itch_ui.error_message(msg) if msg.get("error") in itch_ui.ERRORS
+                              else "Check the address. Use itch:creator/project for a public Couchmix build.")
+                else:
+                    status = self.safe_text(msg.get("detail") or fallback, 200)
             if not query:
                 self.discover, self.discover_status = rows, status
             if query == self.search_query:
                 self.search_results, self.search_status = rows, status
                 if not rows:
                     self.search_field = True
+            cursor = msg.get("cursor")
+            if (self.itch_enabled and msg.get("ok") and rows and query in ("", self.search_query)
+                    and isinstance(cursor, str) and 0 < len(cursor) <= 128 and cursor != previous):
+                self.request_search(query, cursor)
             return
         super().on_sup(msg)
         if self.screen == "shelves" and self.shelf >= len(self.collections()):
@@ -207,6 +283,11 @@ class LauncherMenus(Console):
 
     def submit_search(self):
         query = self.search_keys.value()
+        if query.lower().startswith("itch:") and not self.itch_enabled:
+            self.search_status = "Update the console to look up itch.io games."
+            self.search_results = []
+            self.search_field, self.editing_search = True, False
+            return
         if self.repo_search and (query.count("/") not in (1, 2) or not all(query.split("/")) or " " in query):
             self.search_status = "Enter owner/repo or owner/repo/slug."
             self.search_results = []
@@ -245,6 +326,20 @@ class LauncherMenus(Console):
             return self.listed(self.search_results)
         rows = self.collections()
         return rows[min(shelf, len(rows) - 1)][1]
+
+    def listing_label(self, entries, index):
+        if not self.itch_enabled or self.restricted or not entries or not 0 <= index < len(entries):
+            return ""
+        key, rec = entries[index]
+        if not rec or key[0] != "game":
+            return ""
+        if key[1].startswith("itch:"):
+            source, creator = "itch.io", rec.get("creator") or ""
+        elif key[1].startswith("github:"):
+            source, creator = "GitHub", key[1][7:].split("/")[0]
+        else:
+            return ""
+        return self.safe_text(f"{source} · {creator}" if creator else source, 100)
 
     def cards(self, entries, covers_visible=False):
         cards = []
@@ -306,7 +401,8 @@ class LauncherMenus(Console):
                 if title == "Discover":
                     status = "Loading catalog…" if "" in self.search_pending else self.discover_status
                 cards = self.cards(entries[first:first + 6], self.first_shelf <= i <= self.first_shelf + 2)
-                rows.append(dict(title=title, cards=cards, index=selected - first, status=status))
+                listing = self.listing_label(entries, selected) if title == "Discover" and current == i else ""
+                rows.append(dict(title=title, cards=cards, index=selected - first, status=status, listing=listing))
                 if i == current and cards:
                     hint = self.shelf_hint(title, entries[selected], cards[selected - first])
             return {"browse": dict(rows=rows, current=current, first=self.first_shelf, hint=hint)}
@@ -317,14 +413,22 @@ class LauncherMenus(Console):
         first = self.item_index // 6 * 6
         direct = "/" in self.search_query
         title = "GitHub results" if direct else "Catalog results" if self.search_query else "Discover"
-        loading = "Looking up GitHub repository…" if direct else "Searching catalog…"
-        status = loading if self.search_query in self.search_pending else self.search_status
+        loading = "Looking up GitHub repository…" if direct else catalog_loading(self.search_query)
+        if self.search_query.lower().startswith("itch:"):
+            title, loading = "itch.io results", "Looking up itch.io project…"
+        elif entries and self.search_status == loading:
+            title = loading
+        listing = self.listing_label(entries, self.item_index)
+        if listing:
+            title += "   ·   " + listing
+        status = loading if self.search_query in self.search_pending and not entries else self.search_status
         kb = self.search_keys
         key = kb.focused()
         cards = self.cards(entries[first:first + 6], not self.editing_search)
         return {"browse": dict(title=title, cards=cards, index=self.item_index - first,
                                count=len(entries), query=kb.text, before=kb.before(), status=status,
-                               placeholder="Enter owner/repo or owner/repo/slug" if self.repo_search else SEARCH_PLACEHOLDER,
+                               placeholder=("Search catalog, owner/repo or itch:creator/project" if self.itch_enabled else
+                                            "Enter owner/repo or owner/repo/slug" if self.repo_search else SEARCH_PLACEHOLDER),
                                field=self.search_field, editing=self.editing_search,
                                keyRow=key.row if key else osk.FIELD, keyCol=key.col if key else -1, shift=kb.shift)}
 

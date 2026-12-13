@@ -7,8 +7,10 @@ If you installed [v0.2.0](/docs/start/install/#check-your-kit-version), use the
 [v0.2.0 manifest format](https://github.com/couchmix/couchmix-launcher/blob/v0.2.0/docs/DEVELOPING.md#game-folder).
 That version puts the fields at the top level of the file.
 
-Put one `couchmix.json` at the root of your repository. The console reads it to
-list your games and the development kit uses it to choose which files to send.
+Put one `couchmix.json` at the root of your repository. The development kit uses it to
+choose which files to send. On GitHub the public manifest also lists your
+games. On [itch.io](/docs/publish/itch/) the repository can stay private.
+Each build includes just the selected game entry with the folder path removed.
 Run `couchmix init` in an existing game folder to create a first draft.
 
 If your Linux executable is `bin/star-hop`, this is a complete manifest.

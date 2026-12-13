@@ -10,8 +10,8 @@ Sockets are any objects with send(**msg) -> bool and an `up` attribute.
 timer(seconds, fn) runs fn later; every timer callback checks it still
 applies, so nothing ever needs cancelling.
 
-Home, Library and Search open the game page for public GitHub releases
-and games pushed from a laptop. Options on a running game's tile can
+Home, Library and Search open the game page for GitHub, itch.io and games
+pushed from a laptop. Options on a running game's tile can
 close it. The profile and Settings tabs cover the rest of the console.
 
 Home during a game suspends it (the supervisor pauses it) and shows home,
@@ -76,6 +76,7 @@ import tempfile
 import time
 
 from . import qr
+from .itch_ui import ItchScreens, destination, error_message
 from . import covers
 from . import library_ui as lib
 from . import devmode
@@ -496,7 +497,7 @@ def write_boot_mark(path, text):
         os.close(fd)
 
 
-class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen, timezone.TimeZoneScreens, InstallationScreens):
+class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen, timezone.TimeZoneScreens, InstallationScreens):
     NO_SYSTEM = NO_SYSTEM
     safe_text = staticmethod(safe)
 
@@ -699,6 +700,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.boot_path = boot_path
         self.boot_checked = False
         self.places = {}  # profile -> home's place, for the profiles not in use
+        self.init_itch()
         self.init_parental()
         self.init_installation()
         self.init_netsetup()
@@ -732,6 +734,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     def set_screen(self, name):
         if name != self.screen:
             self.picker = None
+            self.cancel_itch()
+            self.itch_notice = ""
             if self.screen == "game":
                 self.page_identity = None
                 self.clear_support()
@@ -861,6 +865,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.log("home_press", source=source, state=self.state, setup=self.setup["step"])
             return  # the first-time setup ends on home, by its own steps
         if action == "home":  # from the keyboard or the power button
+            self.cancel_itch()
             self.log("home_press", source=source, state=self.state)
             if self.state in GAME_FRONT:
                 self.sup.send(cmd="home")
@@ -919,6 +924,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             return ("keep", self.trial_seq)
         if self.confirm and self.at_screens():
             return ("confirm", self.confirm)
+        if self.itch_flow and self.at_screens():
+            return ("itch", self.itch_flow)
         if self.support_open and self.at_screens():
             return ("support", self.page)
         return None
@@ -938,6 +945,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if not same:
             self.dlg = key
             risky = key[0] in ("power", "devpair") or (key[0] == "confirm" and key[1].get("cmd") in DESTRUCTIVE)
+            if key[0] == "itch":
+                risky = key[1]["state"] not in ("checkout", "recovery")
             self.dlg_focus = "no" if risky else "yes"
             if key[0] == "devpair":
                 self.devpair_since = self.clock()  # no A taken for a moment (devmode.py)
@@ -949,6 +958,14 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         focus = self.dialog_focus()
         key = self.dlg
         if focus is None:
+            return
+        if key[0] == "itch":
+            if action in ("left", "right") and self.itch_flow.get("button"):
+                self.dlg_focus = "yes" if action == "left" else "no"
+            elif action == "back":
+                self.answer_itch(False)
+            elif action == "confirm" and self.itch_flow["state"] != "waiting":
+                self.answer_itch(focus == "yes")
             return
         if key[0] == "support":
             if action in ("confirm", "back"):
@@ -1087,6 +1104,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
                     self.confirm = None
                     self.opts = None
                     self.support_open = False
+                    self.cancel_itch()
                 elif self.state == "paused" and self.resume_locked and not self.quitting():
                     self.resume(f"pad{slot}")  # show why Home couldn't resume
                 elif not msg.get("sent") and self.state == "idle":
@@ -1365,6 +1383,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.confirm = None
         self.opts = None
         self.support_open = False
+        self.cancel_itch()
         # Clear at once: the game is in front again before the next frame.
         self.resume_pending = True
         if not self.sup.send(cmd="resume", t=self.clock()):
@@ -1420,6 +1439,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.log("confirm_open", cmd="switch", id=play[1])
 
     def download(self, gid, tag=None):
+        if gid.startswith("itch:"):
+            return
         self.log("download_press", id=gid, state=(self.game_rec(gid) or {}).get("state"), tag=tag)
         if self.send_game_cmd("download", gid, **({"tag": tag} if tag else {})):
             self.downloads.pop(gid, None)  # the last attempt's result is stale now
@@ -1432,6 +1453,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.say(NOT_ANSWERING)
 
     def update_game(self, gid, tag=None):
+        if gid.startswith("itch:"):
+            return
         self.log("update_press", id=gid, tag=tag)
         if self.send_game_cmd("update", gid, **({"tag": tag} if tag else {})):
             self.downloads.pop(gid, None)
@@ -1477,7 +1500,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             return []
         rec = self.game_rec(key[1]) or {}
         choices = [("Game info", "info")]
-        if self.unlocked and key[1].startswith("github:") and rec.get("state") == "installed" and not rec.get("approved"):
+        if self.unlocked and key[1].startswith(("github:", "itch:")) and rec.get("state") == "installed" and not rec.get("approved"):
             choices.append(("Allow for everyone", "allow"))
         if key == self.paused_key():
             return [] if self.quitting() else [("Close game", "close")] + choices
@@ -1622,13 +1645,18 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     def refresh_details(self):
         self.sup.send(cmd="storage")
-        if self.page:
+        if self.page and not self.itch_flow:
             self.send_game_cmd("game", self.page)
+        if (not self.itch_flow and self.sleep == "awake"
+                and (self.itch_notice or self.screen == "settings" and self.section() == "itch")):
+            self.ask_itch_account()
 
     def send_game_cmd(self, cmd, gid, **args):
         if cmd == "game":
             # A reply can arrive after leaving and reopening the very same game.
             self.page_request += 1
+            args["request_id"] = self.page_request
+        if gid.startswith("itch:") and cmd == "check_update":
             args["request_id"] = self.page_request
         if gid == self.page and self.page_identity and cmd in ("game", "check_update", "download", "update"):
             args["catalog_identity"] = self.page_identity
@@ -1652,6 +1680,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     # ── Game info ──
     def open_game(self, gid, *, catalog_identity=None):
+        self.cancel_itch()
         self.clear_support()
         rec = self.game_rec(gid) or {"id": gid}
         self.page_from = self.screen
@@ -1722,6 +1751,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if ("game", self.page) == self.paused_key() and not self.resume_locked:
             return [] if self.quitting() else [("Resume", "resume")] + extra
         acts = lib.actions(rec, self.downloads.get(self.page), support=bool(self.page_support))
+        if not self.itch_pilot and self.page and self.page.startswith("itch:"):
+            acts = [act for act in acts if not act[1].startswith("itch_") and act[1] != "check_update"]
         if self.restricted:
             acts = [act for act in acts if act[1] == "play"]
         elif self.controls and rec.get("shared_dev"):
@@ -1761,7 +1792,9 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     def game_action(self, cmd):
         gid = self.page
-        if cmd == "content":
+        if cmd.startswith("itch_"):
+            self.start_itch(cmd[5:])
+        elif cmd == "content":
             self.open_review("info", game=self.page_rec)
         elif cmd == "support":
             self.check_support()
@@ -1991,6 +2024,12 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         (its recent games come in their order with the library). Ours (the
         menu, Who's playing, a new profile): home, from the start of the
         row unless that profile was somewhere."""
+        self.clear_itch()
+        if self.page and self.page.startswith("itch:"):
+            self.page_request += 1
+            self.to_home()
+        if self.screen == "settings" and self.section() == "itch":
+            self.ask_itch_account()
         new = self.profile
         if old in {p["id"] for p in self.profiles}:
             self.places[old] = {"focus": self.row_key, "index": self.row_idx}
@@ -2928,6 +2967,9 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.unlocked = False
             self.clear_private()
         self.catalog_generation = 0
+        self.itch_generation = 0
+        self.itch_enabled = self.itch_pilot = False
+        self.clear_itch()
         self.clear_support()
         self.page_request += 1  # invalidate any reply queued by the old connection
         self.switch = None
@@ -2976,6 +3018,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.opts = None
             self.pmenu = None
             self.support_open = False
+            self.cancel_itch()
+            self.itch_notice = ""
         elif old in GAME_FRONT:
             self.check_support()
         if state == "launching":
@@ -3056,7 +3100,11 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
                     self.parent_pending[rt].pop(0)
                 return
         self.parent_policy(msg.get("parental"), msg.get("reason") if ev == "parental" else None)
-        if isinstance(rt, str) and rt.startswith("parental_") and rt != "parental_play_once":
+        if ev == "itch" or isinstance(rt, str) and rt.startswith("itch_"):
+            self.on_itch(msg)
+        elif ev == "itch_detail":
+            self.on_itch_detail(msg)
+        elif isinstance(rt, str) and rt.startswith("parental_") and rt != "parental_play_once":
             self.parent_reply(msg)
         elif ev == "system_update" or isinstance(rt, str) and rt.startswith("update_"):
             self.update_message(msg)
@@ -3166,6 +3214,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     def on_library(self, msg):
         if not msg.get("ok"):
             return
+        self.itch_capabilities(msg)
         first = not self.has_library
         self.has_library = True
         if msg.get("default_channel") in lib.CHANNELS:
@@ -3209,6 +3258,13 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if request_id is not None and (type(request_id) is not int or request_id != self.page_request):
             return
         asked = self.replied("game", gid)
+        if asked and asked.startswith("itch:"):
+            if self.page != asked or self.screen != "game" or request_id is None:
+                return
+            if msg.get("ok") and isinstance(rec, dict) and rec.get("id") == asked:
+                self.sync_download(rec)
+                self.page_rec = rec
+                return
         generation = msg.get("catalog_generation")
         if type(generation) is int and generation < self.catalog_generation:
             return
@@ -3282,6 +3338,14 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         or Game info."""
         cmd = msg["reply_to"]
         gid = self.replied(cmd, string(msg.get("id")))
+        if gid and gid.startswith("itch:") and cmd == "check_update":
+            if msg.get("request_id") != self.page_request or gid != self.page or self.restricted:
+                return
+            if msg.get("ok") and isinstance(msg.get("game"), dict) and msg["game"].get("id") == gid:
+                self.page_rec = msg["game"]
+            else:
+                self.say(error_message(msg))
+            return
         if not msg.get("ok"):
             if gid and msg.get("error") == "no_such_game":
                 self.forget_game(gid)
@@ -3337,6 +3401,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             return
         if gid == self.page:
             self.clear_support()
+            if gid.startswith("itch:") and st == "installed":
+                self.page_sel, self.page_idx = "play", 0
         err = msg["error"] or {}
         self.log("download_seen", id=gid, state=st, got=msg.get("got"), total=msg.get("total"),
                  error=err.get("kind"))
@@ -3450,6 +3516,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         step = {"step": self.step_text()} if self.setup else {}
         if self.controls:
             step.update(restricted=self.restricted, unlocked=self.unlocked)
+        if self.itch_notice and not self.restricted:
+            step["itchNotice"] = self.itch_notice
         if self.browsing_tabs:
             step["tabFocus"] = self.bar
         if self.tz.get("zone"):
@@ -3530,6 +3598,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             return {"tone": "bad", "status": "It kept failing, so it was blocked. Play anyway tries again.",
                     "icon": "bad", "detail": "", "progress": -2.0}
         tone, sentence, detail, frac = lib.status(rec, dl)
+        if not self.restricted and self.page.startswith("itch:") and rec.get("itch_note") and frac is None:
+            detail = rec["itch_note"]
         icon = {"busy": "busy", "bad": "bad"}.get(tone, "")
         return {"tone": tone, "status": safe(sentence, 300), "icon": icon, "detail": safe(detail or "", 300),
                 "progress": -2.0 if frac is None else float(frac)}
@@ -3559,12 +3629,27 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
                  ("Size", lib.size_text(rec, dl)), ("Players", lib.players_text(rec)),
                  ("Played", lib.playtime_text(rec)), ("Last played", lib.last_played_text(rec)),
                  ("Save data", lib.save_fact(rec))]
+        if self.page.startswith("itch:"):
+            project = rec.get("project")
+            url = destination(project)
+            prefix = "itch.io · Unlisted project" if rec.get("direct") else "itch.io"
+            subtitle = f"{prefix} · {url[8:]}" if url else prefix
+            if installed:
+                edition = "Demo" if rec.get("edition") == "demo" else "Full game"
+                facts.insert(0, ("Installed edition", edition))
+                facts.insert(1, ("Platform", rec.get("target")))
+            elif rec.get("price") and "buy" in rec.get("itch_actions", []):
+                facts.insert(0, ("itch.io price", rec["price"]))
+            if rec.get("direct") and not self.restricted:
+                facts.insert(0, ("Project", "Unlisted · Check the creator before continuing."))
         if self.restricted:
             if not rec.get("shared_dev"):
                 repo = subtitle = ""
             facts = [f for f in facts if f[0] not in ("Latest release", "Pre-release available", "Release channel")]
         online = rec.get("child_internet") if self.restricted else rec.get("internet")
-        if isinstance(online, bool):
+        if self.page.startswith("itch:") and not installed and isinstance(online, bool):
+            facts.append(("Requests internet", "Yes" if online else "No"))
+        elif isinstance(online, bool):
             facts.append(("Internet", "Allowed" if online else "Blocked"))
         if rec.get("data_bytes"):
             facts.append(("Downloads", lib.fmt_size(rec["data_bytes"])))
@@ -3672,6 +3757,8 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             title, body, yes = lib.CONFIRM[self.confirm["cmd"]]
             return {"kind": "confirm", "title": safe(title.format(name=self.confirm["name"]), 300),
                     "body": body, "yes": yes, "no": "Cancel"}
+        if self.itch_flow and self.at_screens():
+            return self.itch_dialog()
         if self.support_open and self.at_screens():
             return {"kind": "support", "title": safe(lib.display_name(self.page_rec), 256),
                     "host": self.page_support["host"], "qr": self.page_support["qr"]}
@@ -3803,6 +3890,10 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.idle_since = now
             self.idle_power_sent = False
         dim, off = self.sleep_times()
+        if self.itch_flow:
+            # The next input comes from the phone. Keep the QR legible until
+            # its own timeout or the configured display-off time.
+            dim = None
         idle_action, idle_after = self.idle_power_setting()
         if off is None and idle_after is None:
             return
@@ -3850,6 +3941,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if old == "awake":
             self.inp.send(cmd="screen", asleep=True)  # Home mustn't resume a suspended game
         if level == "off":
+            self.clear_itch(keep_download=not self.controls)
             self.lock_parental("screen_off")
         if level == "off" and self.screen == "padtest" and self.test:
             # couchmix-input silences the motors while it's dark; the test
@@ -3897,6 +3989,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.open_whos("wake")
         self.join_screen_seen()
         if old != "awake":
+            self.refresh_itch()
             self.scan_now()  # a list of networks up: none were asked for in the dark
             if source != "pairing":
                 self.liven_pairing(source)
@@ -4074,6 +4167,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     def on_resume(self):
         """The console woke from real suspend: clear Going to sleep, reset the
         idle timer, and wake the UI without popping up the Power menu."""
+        self.clear_itch()
         self.lock_parental("sleep")
         if self.powering == "suspend":
             self.powering = None
@@ -4087,6 +4181,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
             self.wake("resume", None)
         else:
             self.check_support()
+            self.refresh_itch()
 
     def check_battery(self):
         """A toast once when handheld battery drops to low (<=15% discharging),
@@ -4316,6 +4411,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if self.powering or self.install_busy() or self.state not in ("idle", "paused") or self.look() not in SCREENS:
             return
         if not self.power_menu:
+            self.cancel_itch(retry=True)
             items = self.power_menu_items()
             self.power_menu, self.power_sel = True, len(items) - 1
         self.log("power_menu", why=why, state=self.state)
@@ -4363,6 +4459,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         after POWER_GIVE_UP_S, the screen comes back."""
         if self.powering == action:
             return
+        self.clear_itch()
         self.powering, self.power_seen = action, False
         self.power_menu, self.power_ask = False, None
         self.power_n += 1
@@ -4459,8 +4556,13 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
     # Time zone, About, Power), the focused one's settings at the right. A
     # or right goes in among them, B or left comes back out, and B from
     # the sections goes back to the gear.
+    def sections(self):
+        if self.itch_enabled and not self.restricted:
+            return SECTIONS + [("itch", "itch.io")]
+        return SECTIONS
+
     def open_settings(self, section="display"):
-        self.set_sel = [s for s, _ in SECTIONS].index(section)
+        self.set_sel = [s for s, _ in self.sections()].index(section)
         self.pane = False
         self.pane_key, self.pane_idx = None, 0
         self.rows_first = 0
@@ -4468,16 +4570,20 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         self.system.send(cmd="info")
         if self.has_library:
             self.sup.send(cmd="storage")  # what's free is on Storage's row
-        if section in ("controllers", "updates"):
+        if section in ("controllers", "updates", "itch"):
             self.section_shown()
 
     def section(self):
-        return SECTIONS[self.set_sel][0]
+        sections = self.sections()
+        self.set_sel = min(self.set_sel, len(sections) - 1)
+        return sections[self.set_sel][0]
 
     def section_shown(self):
         """A section came into view: ask again for what it shows."""
         what = self.section()
-        if what == "updates":
+        if what == "itch":
+            self.ask_itch_account()
+        elif what == "updates":
             self.sup.send(cmd="update_status")
         elif what == "about":
             self.system.send(cmd="info")  # uptime and temperature, as they are now
@@ -4506,7 +4612,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if action == "up" and i == 0:
             return self.focus_tab("gear")
         if action in ("up", "down"):
-            j = max(0, min(len(SECTIONS) - 1, i + (1 if action == "down" else -1)))
+            j = max(0, min(len(self.sections()) - 1, i + (1 if action == "down" else -1)))
             if j != i:
                 self.set_sel = j
                 self.pane_key, self.pane_idx, self.rows_first = None, 0, 0
@@ -4547,7 +4653,11 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
 
     def setting_do(self, act):
         what = act[0]
-        if what == "parent":
+        if what == "itch_account":
+            self.ask_itch_account()
+        elif what in ("itch_connect", "itch_disconnect"):
+            self.start_itch(what[5:])
+        elif what == "parent":
             self.parent_action(act[1])
         elif what in ("update_apply", "update_rollback"):
             target = self.update_target(what)
@@ -4895,7 +5005,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         return {"label": label, "rows": list(rows), "note": safe(note, 400), "tone": tone, "window": window}
 
     def setting_groups(self):
-        return {"parent": self.parental_groups, "display": self.display_groups, "sound": self.sound_groups,
+        return {"itch": self.itch_settings, "parent": self.parental_groups, "display": self.display_groups, "sound": self.sound_groups,
                 "controllers": self.controller_groups, "network": self.network_groups,
                 "storage": self.storage_groups, "timezone": self.tz_groups,
                 "updates": self.update_groups, "about": self.about_groups, "power": self.power_groups}[self.section()]()
@@ -5165,7 +5275,7 @@ class Console(Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScree
         if self.system_update.get("state") == "ready":
             detail["updates"] = "Ready to install"
         return {"focus": self.set_sel, "pane": pane, "groups": groups,
-                "sections": [{"label": label, "detail": detail.get(s, "")} for s, label in SECTIONS]}
+                "sections": [{"label": label, "detail": detail.get(s, "")} for s, label in self.sections()]}
 
     @staticmethod
     def throttle_text(t):

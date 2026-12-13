@@ -29,7 +29,7 @@ from bsp import mirror_url
 
 
 USER = "couchmix"
-UID = 1000
+UID = GID = 1000
 HOME = f"/home/{USER}"
 # couchmix-lsto's security.capability: VFS_CAP_REVISION_2, effective,
 # permitted cap_net_raw (console/pi/steps/devices.sh).
@@ -320,6 +320,9 @@ def check_session(img, repo):
         check(f"system-installed user unit {u}", img.link(f"/usr/lib/systemd/user/{u}") == f"{units}/{u}")
     with open(os.path.join(repo, "launcher/systemd/couchmix-launcher.service")) as f:
         check("the Qt launcher's unit", img.read(f"{units}/couchmix-launcher.service", "") == f.read().replace("%h/couchmix-launcher", img.code("launcher")))
+    with open(os.path.join(repo, "console/pi/systemd/couchmix-supervisor.service")) as f:
+        check("the library supervisor's unit", img.read(f"{units}/couchmix-supervisor.service", "") ==
+              f.read().replace("%h/couchmix-console", img.code("console")))
     for f in ("rc.xml", "autostart", "environment"):
         with open(os.path.join(repo, "console/pi/labwc", f)) as fh:
             check(f"labwc {f}", img.read(f"/etc/xdg/labwc/{f}", "") == fh.read())
@@ -339,6 +342,7 @@ def check_session(img, repo):
           and "reboot-dry-run" in reboot)
     for u in ("couchmix-launcher.service", "couchmix-supervisor.service"):
         text = img.read(f"{units}/{u}", "")
+        check(f"{u}: local core files disabled", "LimitCORE=0" in text.splitlines())
         check(f"{u}: the reboot when restarting stops working", "OnFailure=couchmix-reboot@%n.service" in text
               and "RestartMode=direct" in text and "StartLimitBurst=" in text)
     marker = img.p(f"{HOME}/couchmix/first-setup")
@@ -350,6 +354,34 @@ def check_session(img, repo):
           and os.stat(marker).st_uid == UID)
     zone = img.link("/etc/localtime") or ""
     check("factory time zone", "/zoneinfo/" in zone, zone)
+
+
+def check_itch(img, repo):
+    home = Path(img.p(f"{HOME}/couchmix"))
+    vault = home / ".itch-credentials"
+    check("empty owner-only itch credential directory",
+          not vault.is_symlink() and vault.is_dir() and not any(vault.iterdir()) and
+          stat.S_IMODE(vault.stat().st_mode) == 0o700 and vault.stat().st_uid == UID and vault.stat().st_gid == GID)
+    check("no account database or paired profiles in factory state",
+          not os.path.lexists(home / "meta/library.sqlite3"))
+    config = "console/supervisor/itch_config.py"
+    check("itch public registration matches the website build input",
+          img.read(f"/opt/couchmix/{config}", "") == Path(repo, config).read_text())
+    check("itch account and purchase dialog installed", img.exists(f"{img.code('launcher')}/qml/ItchDialog.qml"))
+    r = img.run("python3", "-I", "-B", "-c",
+                f"import sys; sys.path[:0] = ['{img.code('console')}', '{img.code('launcher')}']; "
+                "import hashlib, hmac, secrets, base64, selectors, zipfile, shutil, re; "
+                "from library import itch_catalog, itch_directory, itch_player, itch_store, itch_package; "
+                "from supervisor import itch_service, itch_config, itch_pairing, itch_credentials; "
+                "from couchmix_launcher import itch_ui; "
+                "assert shutil.which('ip'); "
+                "assert itch_config.REDIRECT_URI == 'https://couchmix.gg/link/itch/'; "
+                "assert itch_config.SCOPES == 'profile:me profile:owned game:view:uploads'; "
+                "assert isinstance(itch_config.CLIENT_ID, str) and re.fullmatch('[!-~]{0,256}', itch_config.CLIENT_ID); "
+                "assert type(itch_config.BUY_INSTALL) is bool; "
+                "assert not itch_config.BUY_INSTALL or itch_config.CLIENT_ID")
+    check("itch discovery, pairing and installer load without network or extra runtimes",
+          r.returncode == 0, r.stderr.strip()[-300:])
 
 
 def check_code(img):
@@ -372,9 +404,10 @@ def check_code(img):
                     caches.append(os.path.relpath(full, img.root))
     check("everything in the home is the user's", not not_users, ", ".join(not_users[:10]))
     check("no caches in the home", not caches, ", ".join(caches[:10]))
-    for source in ("dev", "github"):
+    for source in ("dev", "github", "itch"):
         directory = img.p(f"{HOME}/couchmix/{source}")
-        check(f"empty {source} game directory", os.path.isdir(directory) and not os.listdir(directory))
+        check(f"empty {source} game directory", not os.path.islink(directory) and os.path.isdir(directory)
+              and not os.listdir(directory))
     check("development diagnostics excluded", not img.exists(f"{img.code('console')}/carts"))
     r = img.run("python3", "-B", "-c",
                 "import sqlite3, ssl, tarfile, zipfile, zlib; "
@@ -955,6 +988,7 @@ def main():
     print("-- user"); check_user(img)
     print("-- units"); check_units(img)
     print("-- session"); check_session(img, a.repo)
+    print("-- itch.io"); check_itch(img, a.repo)
     print("-- code"); check_code(img); check_git_files(img, a.git_files)
     print("-- system"); check_system(img, a.repo, family)
     print("-- packages"); check_packages(img, a.repo, family)

@@ -255,6 +255,8 @@ class Parental:
         old_controls = self.controls
         was_developing = self.development
         self.controls = policy.get("enabled") is True
+        if reason in ("screen_off", "sleep"):
+            self.clear_itch(keep_download=reason == "screen_off" and not self.controls)
         self.unlocked = self.controls and policy.get("unlocked") is True
         self.development = policy.get("development") is True
         if was_developing and not self.development:
@@ -304,6 +306,7 @@ class Parental:
         self.quiet.clear()
         self.clear_discovery()
         self.clear_support()
+        self.clear_itch()
         self.page_request += 1  # discard any adult preview still on its way
         self.place_pending = self.all_key = self.row_key = None
         self.switch = None
@@ -407,7 +410,7 @@ class Parental:
             rows = [g for g in games if g.get("id", "").startswith("dev:")]
         else:
             rows = [g for g in games if r["mode"] == "info" or
-                    (g.get("id", "").startswith("github:") and bool(g.get("approved")) == shared)]
+                    (g.get("id", "").startswith(("github:", "itch:")) and bool(g.get("approved")) == shared)]
         r.update(rows=rows, index=0, page=0)
         if project := r.pop("focus_project", None):
             r["index"] = next((i for i, g in enumerate(rows) if g["id"] == project), 0)
@@ -637,6 +640,9 @@ class Parental:
                 permission = "Internet on" if online else "Internet off"
                 flag = "✓  " if gid in r["selected"] else ""
                 tag = self.safe_text(g.get("tag") or g.get("release_tag") or "No version", 50)
+                if gid.startswith("itch:"):
+                    edition = {"demo": "Demo", "full": "Full game"}.get(g.get("edition"))
+                    tag = " · ".join(filter(None, ("itch.io", edition, g.get("target"), tag)))
                 if mode == "projects":
                     tag = self.safe_text(gid, 100)
                 items.append(dict(name=flag + self.safe_text(lib.display_name(g), 120),

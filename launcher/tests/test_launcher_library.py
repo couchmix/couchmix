@@ -172,11 +172,7 @@ class NativeLibrary(Base, unittest.TestCase):
             self.assertFalse(self.item("repoQr").isVisible())
             self.assertEqual(self.item("supportHost").property("text"), host)
             self.assertEqual(self.backend.views["dialog"]["qr"], qr.encode(url))
-            try:
-                import zxingcpp
-            except ImportError:
-                return  # Optional independent scan of the actual Qt frame.
-            self.assertEqual([code.text for code in zxingcpp.read_barcodes(self.draw())], [url])
+            self.assert_qr(url)
 
         actions = [("Install", "download"), ("Support developer", "support"), ("Content information", "content")]
         self.assertEqual(c.page_actions(), actions)

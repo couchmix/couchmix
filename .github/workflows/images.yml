@@ -5,6 +5,8 @@ on:
     paths:
       - 'image/**'
       - 'console/pi/**'
+      - 'console/supervisor/itch_config.py'
+      - 'launcher/systemd/**'
       - 'launcher/packages.txt'
       - 'console/updater/**'
       - 'system/updater/**'

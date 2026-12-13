@@ -53,19 +53,25 @@ class Clock:
             return now, signal is not None and signal != self.invalidated
 
 
-class Directory:
-    def __init__(self, client):
+class CachedDirectory:
+    """Each provider has its own database, locks, retry schedule and watermark."""
+
+    def __init__(self, client, database, document, snapshot, *, clock=None):
         self.client = client
+        self.database = database
+        self.document = document
+        self.snapshot = snapshot
         self.lock = threading.Lock()
         self.fetch_lock = threading.Lock()
-        self.state = Snapshot(0, {})
+        self.state = self.snapshot(0, {})
         self.fetched_at = None
+        self.initial_load = True
         self.pending = False
         self.last_trust = False
         self.retry_at = 0
-        self.clock = Clock()
+        self.clock = clock or Clock()
         self.changed = None
-        with closing(sqlite3.connect(client.database, timeout=12)) as db:
+        with closing(sqlite3.connect(self.database, timeout=12)) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS catalog (
                     slot INTEGER PRIMARY KEY CHECK(slot=1), fetched REAL NOT NULL, body BLOB NOT NULL);
@@ -76,35 +82,40 @@ class Directory:
                 try:
                     # A board without an RTC may reboot before its last download.
                     # Preserve browsing, then use fresh clock samples for support.
-                    stamp, repos = catalog.read_snapshot(cached[1], cached[0])
+                    stamp, rows = self.document.read_snapshot(cached[1], cached[0])
                 except ValueError:
                     return
                 self.fetched_at = cached[0]
                 self.clock.sample(startup_floor=self.fetched_at)
-                self.state = Snapshot(stamp, repos, frozenset(r[0] for r in db.execute("SELECT game FROM retired")))
+                self.state = self.snapshot(stamp, rows, frozenset(r[0] for r in db.execute("SELECT game FROM retired")))
+                self.initial_load = False
+
+    def refresh_background(self):
+        """Finish cold searches even if the first fetch fails or awaits time sync."""
+        try:
+            self.refresh()
+        finally:
+            if self.initial_load:
+                self.initial_load = False
+                if not self.state.generation:
+                    self.notify()
 
     def notify(self):
         if self.changed:
             self.changed(self.state.generation)
 
-    def retire_missing(self, repo, remaining=()):
-        """A confirmed ownership or membership change overrides offline evidence."""
-        with self.lock:
-            row = self.state.repos.get(repo)
-            if not row:
-                return
-            missing = {github_id(repo, slug) for slug in row["games"] if slug not in remaining}
-            missing -= self.state.retired
-            if not missing:
-                return
-            try:
-                with closing(sqlite3.connect(self.client.database, timeout=12)) as db, db:
-                    db.executemany("INSERT OR IGNORE INTO retired VALUES (?)", [(gid,) for gid in missing])
-            except sqlite3.Error:
-                # The in-memory removal still applies and direct lookup remains usable.
-                logging.exception("Cannot persist catalog withdrawal for %s", repo)
-            self.state = replace(self.state, retired=self.state.retired | missing)
-        self.notify()
+    def _retire_locked(self, missing):
+        missing -= self.state.retired
+        if not missing:
+            return
+        try:
+            with closing(sqlite3.connect(self.database, timeout=12)) as db, db:
+                db.executemany("INSERT OR IGNORE INTO retired VALUES (?)", [(gid,) for gid in missing])
+        except sqlite3.Error:
+            # The in-memory removal still applies and direct lookup remains usable.
+            logging.exception("Cannot persist catalog withdrawal for %s", self.document.URL)
+        self.state = replace(self.state, retired=self.state.retired | missing)
+        return True
 
     def refresh(self, *, force=False):
         """One bounded download. Cold readers can wait, warm readers use self.state."""
@@ -123,19 +134,19 @@ class Directory:
                     if 0 <= age < 3600 or (age < 0 and not trusted):
                         return
             self.retry_at = elapsed + 60
-            with self.client.request(catalog.URL) as response:
+            with self.client.request(self.document.URL) as response:
                 raw = response.read(catalog.MAX_BYTES + 1)
             now, trusted = self.clock.sample()
-            stamp, repos = catalog.read_snapshot(raw, now if trusted else 2**63 - 1)
+            stamp, rows = self.document.read_snapshot(raw, now if trusted else 2**63 - 1)
             if stamp > now:
                 # A pre-sync cold boot can browse. Never advance the durable
                 # watermark or grant support until the timestamp can be checked.
                 if not self.state.generation:
                     with self.lock:
-                        self.state = Snapshot(0, repos, self.state.retired)
+                        self.state = self.snapshot(0, rows, self.state.retired)
                         self.pending = True
                 return
-            with self.lock, closing(sqlite3.connect(self.client.database, timeout=12)) as db, db:
+            with self.lock, closing(sqlite3.connect(self.database, timeout=12)) as db, db:
                 if stamp < self.state.generation:
                     raise ValueError("Outdated catalog generation.")
                 changed = stamp > self.state.generation
@@ -148,7 +159,7 @@ class Directory:
                 db.execute("INSERT OR REPLACE INTO catalog VALUES (1,?,?)", (now, raw))
                 db.commit()
                 if changed:
-                    self.state = Snapshot(stamp, repos)
+                    self.state = self.snapshot(stamp, rows)
                     self.pending = False
                 self.fetched_at = now
                 self.retry_at = 0
@@ -159,6 +170,22 @@ class Directory:
         generation = self.state.generation
         now, trusted = self.clock.sample()
         return generation, trusted and 0 < generation <= now < generation + catalog.SUPPORT_TTL
+
+
+class Directory(CachedDirectory):
+    def __init__(self, client):
+        super().__init__(client, client.database, catalog, Snapshot)
+
+    def retire_missing(self, repo, remaining=()):
+        """A confirmed ownership or membership change overrides offline evidence."""
+        with self.lock:
+            row = self.state.repos.get(repo)
+            if not row:
+                return
+            missing = {github_id(repo, slug) for slug in row["games"] if slug not in remaining}
+            if not self._retire_locked(missing):
+                return
+        self.notify()
 
     def support(self, gid, observed, installed):
         """Only the page reply receives this short-lived sidecar."""

@@ -1,4 +1,4 @@
-"""Installed game identities and metadata shared by both delivery paths."""
+"""Installed game identities and metadata shared by the delivery paths."""
 
 import os
 import re
@@ -42,6 +42,8 @@ def parts(gid):
             return source, f"{repo}/{game}"
         if source == "dev" and SLUG.fullmatch(slug):
             return source, slug.lower()
+        if source == "itch" and re.fullmatch("[1-9][0-9]{0,18}", slug) and int(slug) < 2**63:
+            return source, slug
     raise ValueError("Invalid game ID.")
 
 
@@ -85,13 +87,20 @@ class Record:
     repo_id: int | None = None
     owner_id: int | None = None
     content_rating: dict | None = None
+    itch_release: dict | None = None
 
 
-def directory_record(gid, path, title=None, pinned=True, *, tag=None, asset_id=None, prerelease=False, target=None):
+def directory_record(gid, path, title=None, pinned=True, *, tag=None, asset_id=None, prerelease=False,
+                     target=None, expected_slug=None):
     source, slug = parts(gid)
     if path.is_symlink() or not path.is_dir():
         raise ValueError("The game directory is missing.")
     expected = slug.rsplit("/", 1)[-1]
+    if source == "itch":
+        if (not isinstance(expected_slug, str) or not SLUG.fullmatch(expected_slug)
+                or expected_slug != expected_slug.lower()):
+            raise ValueError("Missing the release manifest slug.")
+        expected = expected_slug
     try:
         game = manifest.load_tree(path, title=title or expected, arch=target)
     except manifest.Refused as exc:
@@ -116,4 +125,5 @@ def directory_record(gid, path, title=None, pinned=True, *, tag=None, asset_id=N
         asset_id,
         bool(prerelease),
         content_rating=game.content_rating,
+        itch_release={"hardware": game.hardware} if source == "itch" else None,
     )

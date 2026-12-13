@@ -188,7 +188,9 @@ Item {
                     visible: y + feed.y + height > 0 && y + feed.y < viewport.height
                     Label {
                         y: 2 * browse.u
-                        text: shelfRow.row.title || ""
+                        width: parent.width
+                        elide: Text.ElideRight
+                        text: (shelfRow.row.title || "") + (shelfRow.row.listing ? "   ·   " + shelfRow.row.listing : "")
                         font.pixelSize: 44 * browse.u
                         font.letterSpacing: -1.5 * browse.u
                         font.weight: Theme.bold

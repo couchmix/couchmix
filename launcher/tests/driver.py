@@ -154,6 +154,17 @@ class Driver:
         QGuiApplication.sendEvent(self.view, ev)
         self.pump(timeout=0.03)
 
+    def assert_qr(self, expected):
+        """Independently scan the rendered frame when the decoder is installed."""
+        try:
+            import zxingcpp
+        except ImportError:
+            return
+        from PySide6.QtGui import QImage
+        image = self.draw().convertToFormat(QImage.Format.Format_Grayscale8)
+        pixels = image.constBits().cast("B", (image.height(), image.bytesPerLine()))
+        self.assertEqual([code.text for code in zxingcpp.read_barcodes(pixels)], [expected])
+
     def draw(self):
         """Render the window as it is now; returns the image."""
         self.pump(timeout=0.3)  # let fades finish

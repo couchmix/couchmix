@@ -321,6 +321,11 @@ class Backend(QObject):
         front = self.first_done and c.state in GAME_FRONT
         hidden = front and look == "clear"
         game_frozen = hidden and self.clear_drawn
+        # A suspended view skips push(). Evict the one-use QR before freezing
+        # so no hidden dialog survives a lock, a launch or a cancelled link.
+        if not c.itch_flow and self.views.get("dialog", {}).get("kind") == "itch":
+            self.views["dialog"] = {}
+            self.dialogChanged.emit()
         # Dim or off: frozen too, once the veil's last frame
         # is out, so the dark screen costs nothing.
         asleep = self.sleep_changed(c.sleep)

@@ -1,3 +1,4 @@
 /build/
+/dist/
 /bin/.game.new
 __pycache__/

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build, check, pack and exercise the release action with a local gh stand-in.
+# Build, check, pack and exercise GitHub and itch.io releases offline.
 #   docker run --rm -v "$PWD":/src:ro IMAGE bash /src/dev/sdk/smoke.sh native|cross
 set -euo pipefail
 
@@ -84,6 +84,65 @@ with open(sys.argv[1]) as stream:
 assert not release["draft"] and release["prerelease"]
 asset, = release["assets"]
 assert asset["name"] == f"game-linux-{sys.argv[2]}.tar.gz" and asset["state"] == "uploaded"
+PYTHON
+
+say "itch.io starter export and verified release matrix ($way)"
+# Supply the result of setup so the SDK test never contacts a creator page.
+python3 - "$arch" "$way" <<'PYTHON'
+import json, sys
+from pathlib import Path
+arch, way = sys.argv[1:]
+path = Path("couchmix-dev.json")
+settings = json.loads(path.read_bytes())
+settings["build"] = f"python3 build.py --force --with {way}"
+settings["publish"] = {"game": {"target": "itch:alice/game", "game_id": 123456, "mode": "actions",
+                                "targets": [arch], "exports": {"full": "dist/{arch}/full"}}}
+path.write_text(json.dumps(settings))
+PYTHON
+couchmix publish-target --game game
+couchmix release --game game v1.0.0 --upload --dry-run --json > "$work/plan.json"
+(
+  export GITHUB_REF_NAME=game/v1.0.0 GITHUB_REF_TYPE=tag GITHUB_EVENT_NAME=push GITHUB_REF_PROTECTED=true
+  flags=(--game game --target alice/game --game-id 123456 --targets "$arch" --stage "$work/stage")
+  couchmix itch-ci package "${flags[@]}" --arch "$arch"
+  GITHUB_OUTPUT="$work/matrix" couchmix itch-ci verify "${flags[@]}"
+  grep -Eqx 'digest=[0-9a-f]{64}' "$work/matrix"
+  # Run the packaged publisher away from the game checkout. Replace only
+  # the public metadata read and the external Butler process.
+  cd "$work"
+  install -m755 "$src/dev/tests/fake_butler.py" "$work/bin/butler"
+  echo '{"id":123456}' > server.json
+  export PATH="$work/bin:$PATH" FAKE_BUTLER="$work" BUTLER_API_KEY=creator-credential
+  export COUCHMIX_MATRIX_DIGEST="$(cut -d= -f2 "$work/matrix")"
+  python3 -I - "$(command -v couchmix)" itch-ci publish "${flags[@]}" <<'PYTHON'
+import runpy, sys
+sys.argv.pop(0)
+sys.path.insert(0, sys.argv[0])
+from library import itch
+def page(self, url):
+    assert url == "https://alice.itch.io/game/data.json"
+    return {"id": 123456, "title": "Hello, Couch!", "links": {"self": "https://alice.itch.io/game"}}
+itch.Source.read = page
+runpy.run_path(sys.argv[0], run_name="__main__")
+PYTHON
+  diff -r "$work/stage/$arch/full" "$work/couchmix-linux-$arch"
+)
+python3 -I - "$(command -v couchmix)" "$work" "$arch" <<'PYTHON'
+import json, sys, tarfile
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+from library import itch, itch_catalog
+work, arch = Path(sys.argv[2]), sys.argv[3]
+plan = json.loads((work / "plan.json").read_bytes())
+assert plan["provider"] == "itch" and plan["dry_run"] and plan["channels"] == [itch.channel(arch)]
+folder = work / "stage" / arch / "full"
+release = itch.validate_descriptor(json.loads((folder / itch.DESCRIPTOR).read_bytes()))
+assert release["version"] == "v1.0.0" and release["arch"] == arch
+with tarfile.open(folder / release["archive"]) as archive:
+    assert set(archive.getnames()) == {"couchmix.json", "bin/game", "cover.png"}
+    assert archive.extractfile("bin/game").read() == Path("bin/game").read_bytes()
+    game = json.load(archive.extractfile("couchmix.json"))["games"]["game"]
+    assert "exec" not in itch_catalog.approval(release["game_id"], plan["project"], "game", game)
 PYTHON
 
 say "CMake with the SDK's toolchain file"

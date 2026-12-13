@@ -3,9 +3,10 @@ title: Package a game
 description: Build a release archive on your computer, check its contents, and fix missing files or a mismatched CPU target.
 ---
 
-Run `couchmix pack` in your game folder to see what players will download.
-It runs your build, checks the files, and writes a `.tar.gz` archive under
+For GitHub, run `couchmix pack` in your game folder to see what players will download.
+The command runs your build, checks the files and writes a `.tar.gz` archive under
 `build/`. You can do this without a console or GitHub account.
+For itch.io, [inspect a separate clean export](#inspect-an-itch-export).
 
 ```sh
 couchmix pack
@@ -83,3 +84,36 @@ If packaging fails, check these common causes.
   dependencies used only during development.
 
 Keep the generated filenames when you [publish the release](/docs/publish/release/).
+
+## Inspect an itch export
+
+[Publishing to itch.io](/docs/publish/itch/) always uses a clean export.
+To inspect a build before you publish, run your exporter for one target and
+edition, then package that folder locally. From the current SDL3 starter's
+game folder, run the following commands. For another engine, replace the
+first line with your exporter.
+
+```sh
+COUCHMIX_BUILD_PROFILE=release COUCHMIX_ARCH=arm64 COUCHMIX_EDITION=full python3 build.py
+couchmix pack --game star-hop --arch arm64 --no-build --dir dist/arm64/full
+tar -tzf build/star-hop-linux-arm64.tar.gz
+tar -xOzf build/star-hop-linux-arm64.tar.gz couchmix.json
+```
+
+Look for only the selected game, its launch target and runtime files.
+Check ignored and generated files in the export as well. Exclude other
+games, links, private keys, configuration, C/C++ source and build caches.
+Check the demo separately for paid content. Inspect scripts and bundled
+JavaScript for secrets.
+
+`pack` applies the general archive checks. The itch.io release adds
+stricter checks. It rejects hidden files, linked files, exported manifests,
+common source and configuration files, and JavaScript and CSS source maps.
+Let the kit generate the manifest. A release dry run previews the plan
+without building or validating the package.
+
+Use `couchmix release` to publish. It stages the validated archive and
+`couchmix-release.json` together, then uploads the directory with Butler.
+The generated descriptor binds the game ID, slug, CPU, edition and version
+to the archive name, size and SHA-256. A plain tarball uploaded alone
+won't have that descriptor.

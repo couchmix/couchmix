@@ -3,6 +3,9 @@ title: Publish on GitHub
 description: Publish a web or native game from a Git tag or upload a build from your computer, then try the release on a console.
 ---
 
+This is the default release path for a public repository. To keep your
+source private or sell the game, see [Publish on itch.io](/docs/publish/itch/).
+
 Players download your game from a GitHub Release. Publish one archive for
 a web game or one per CPU for a native game. If a release has both, the
 console prefers the native build for its CPU and uses the web build when

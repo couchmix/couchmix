@@ -17,6 +17,6 @@ USER root
 COPY packages.txt /tmp/couchmix-launcher-packages.txt
 RUN apt-get update \
     && grep -E '^[a-z0-9]' /tmp/couchmix-launcher-packages.txt \
-       | DEBIAN_FRONTEND=noninteractive xargs -r apt-get install -y --no-install-recommends \
+       | DEBIAN_FRONTEND=noninteractive xargs -r apt-get install -y --no-install-recommends python3-zxing-cpp \
     && rm -rf /var/lib/apt/lists/* /tmp/couchmix-launcher-packages.txt
 USER couch

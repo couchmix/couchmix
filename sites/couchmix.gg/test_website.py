@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from runpy import run_path
 from unittest import mock
 
 WEBSITE_DEV = Path(__file__).resolve().parent
@@ -14,6 +15,44 @@ if str(WEBSITE_DEV) not in sys.path:
 
 import build
 import refresh_offers
+
+
+class LinkPageTests(unittest.TestCase):
+    def test_registration_and_static_callback_share_only_public_configuration(self):
+        public = run_path(str(WEBSITE_DEV.parents[1] / "console/supervisor/itch_config.py"))
+        self.assertEqual(public["REDIRECT_URI"], "https://couchmix.gg/link/itch/")
+        self.assertEqual(public["SCOPES"], "profile:me profile:owned game:view:uploads")
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
+            build.build()
+            callback = build.DIST / "link/itch"
+            self.assertEqual({p.name for p in callback.iterdir()}, {"client.js", "link.js", "link.css", "index.html"})
+            self.assertEqual((callback / "client.js").read_text(), "".join(
+                f"export const {key} = {json.dumps(public[key])};\n"
+                for key in ("CLIENT_ID", "REDIRECT_URI", "SCOPES")))
+            html = (callback / "index.html").read_text()
+            head = html[:html.index("<script")]
+            for required in ("default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'",
+                             "form-action 'none'", 'content="no-referrer"', 'content="noindex,nofollow"'):
+                self.assertIn(required, head)
+            self.assertNotIn("link/itch", (build.DIST / "sitemap.xml").read_text())
+            self.assertNotIn("https://", html)
+
+    def test_changed_public_registration_invalidates_site_build(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
+            build.build()
+            alternate = Path(tmp) / "registration.py"
+            alternate.write_text(build.ITCH_CONFIG.read_text() + '\nCLIENT_ID = "fixture-id"\n')
+            with mock.patch.object(build, "ITCH_CONFIG", alternate):
+                self.assertFalse(build.build(check=True))
+                build.build()
+                self.assertIn('"fixture-id"', (build.DIST / "link/itch/client.js").read_text())
+
+    def test_itch_client_id_validation(self):
+        for value in (True, None, 123, " ", "client\n", "\x00", "x" * 257):
+            with self.subTest(value=value), mock.patch.object(build.runpy, "run_path",
+                                                              return_value={"CLIENT_ID": value}):
+                with self.assertRaises(ValueError):
+                    build.itch_client()
 
 
 class OfferExtractionTests(unittest.TestCase):

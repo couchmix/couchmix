@@ -20,7 +20,7 @@ couchmix -C games/pong dev --console den
 
 In a [repository with several games](/docs/build/multiple-games/),
 `--game` takes a slug from [couchmix.json](/docs/reference/manifest/).
-It works with `check`, `rate`, `dev`, `run`, `push`, `pack`, `release` and `submit`.
+It works with `check`, `rate`, `dev`, `run`, `push`, `pack`, `publish-target`, `release` and `submit`.
 If your kit doesn't recognize this option, [check its version](/docs/start/install/#check-your-kit-version).
 
 ## Create and check a game
@@ -136,6 +136,29 @@ the exact release filename.
 couchmix pack --arch amd64 --dir dist --no-build
 ```
 
+### couchmix publish-target
+
+Set or inspect a game's [itch.io destination](/docs/publish/itch/). Omit
+the address to inspect the current target. Choose the slug explicitly
+when several games share a folder.
+
+```sh
+couchmix publish-target --game star-hop itch:alice/star-hop --mode local \
+  --arch arm64 --arch amd64 --full-dir 'dist/{arch}/full' --dry-run
+```
+
+| Option | Effect |
+| --- | --- |
+| `--game-id ID` | Bind a draft project or confirm a change of numeric ID. |
+| `--mode actions` or `--mode local` | Use a private GitHub Actions workflow or run Butler here. |
+| `--arch TARGET` | Repeat for `arm64` and `amd64`, or select `web` alone. |
+| `--full-dir DIR` | Folder of runnable files relative to the selected game. |
+| `--demo-dir DIR` | Enable a free demo from its own separate export folder. |
+| `--dry-run` | Preview settings, channels and workflow without writing. |
+| `--json` | Return machine-readable output without prompting. |
+| `--yes` | Apply settings without prompting. |
+| `--remove` | Remove the selected settings and restore GitHub as the default. Review workflow files separately. |
+
 ### couchmix release
 
 Preview the repository, tag and [release method](/docs/publish/release/)
@@ -145,20 +168,31 @@ before you publish.
 couchmix release v0.1.0 --dry-run
 ```
 
-Remove `--dry-run` to publish. The kit pushes a tag if it finds a release
+Remove `--dry-run` to publish. For GitHub, the kit pushes a tag if it finds a release
 workflow. Otherwise, it builds and uploads from this computer using the
 GitHub CLI. Use `--upload` to choose a local upload even with a workflow.
 It accepts the same build options as `pack`. Use `--add-topic` only if
 you want to add `couchmix-game` for older consoles that search by topic.
 
+For itch.io the saved target controls publication. Use a stable version.
+`--upload` overrides Actions for one local publication. Select a subset
+locally with `--arch` and `--edition full` or `--edition demo`. A `--dir`
+override must identify one target and edition and point to a clean folder
+beneath the game. Use `--no-build` to package an existing export. GitHub
+release notes, topic, repository and prerelease flags don't apply.
+
 ### couchmix submit
 
 After publishing, run `couchmix submit` in your game checkout to
 [request a catalog listing](/docs/publish/discovery/#submit-a-game).
-The kit uses the signed-in GitHub CLI (`gh`) to read the public default
-branch. Review the diff before confirming. The kit creates or reuses a
-fork when needed and opens a pull request in `couchmix/catalog`. You don't
-need a paired console.
+For a GitHub game, the kit uses the signed-in GitHub CLI (`gh`) to read
+the public default branch. For an [itch.io game](/docs/publish/discovery/#submit-an-itch-game)
+it previews the public fields from your local manifest and verifies the
+published project and channels. If `gh` is missing or signed out, use
+`--dry-run` to preview the itch.io JSON and open a PR by hand. With
+`gh` signed in, review the diff before confirming. The kit creates or
+reuses a fork when needed and opens a pull request in `couchmix/catalog`.
+You don't need a paired console.
 
 ```sh
 couchmix submit --game pong --game snake --support pong --dry-run
@@ -167,14 +201,14 @@ couchmix submit --game pong --game snake --support pong --dry-run
 | Option | Effect |
 | --- | --- |
 | `--repo OWNER/REPO` | Choose the GitHub repository explicitly instead of using the checkout's remote. |
-| `--game SLUG` | Select a game. Repeat to include multiple games in one pull request. |
+| `--game SLUG` | Repeat for multiple games. GitHub uses one PR per repository, itch.io one per game. Submit each provider separately. |
 | `--support SLUG` | Request the **Support developer** action for this game. Uses the [repository's funding links](/docs/publish/discovery/#offer-developer-support). |
 | `--no-support SLUG` | Keep this game listed and turn off developer support. |
 | `--dry-run` | Preview the changes without creating a fork, branch or pull request. |
 | `--json` | Return machine-readable output for scripts. |
 | `--yes` | Submit without asking for confirmation. |
 
-Repeat either support option for additional slugs. When using `--game`,
+Both support options apply only to GitHub. Repeat either option for additional slugs. When using `--game`,
 include each slug whose support setting you want to change. New games
 default to support off. To submit from a script, pass the game slugs
 and `--yes`.

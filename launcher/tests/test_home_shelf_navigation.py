@@ -139,16 +139,16 @@ class HomeShelfNavigation(Base, unittest.TestCase):
         la = self.start_empty()
         self.tap("a", 2)  # Search catalog, then edit
         self.tap("down", 4)
-        self.tap("right")
-        self.assertEqual(la.search_keys.focused().label, "Space")
-        [space] = [k for k in self.under("searchKeyboard", "searchKey") if k.property("focused")]
+        self.tap("right", 3)
+        self.assertEqual(la.search_keys.focused().label, "itch:")
+        [itch_key] = [k for k in self.under("searchKeyboard", "searchKey") if k.property("focused")]
         self.tap("right")
         self.assertEqual(la.search_keys.focused().label, "Search")
         [search] = [k for k in self.under("searchKeyboard", "searchKey") if k.property("focused")]
-        self.assertLess(search.y(), space.y())
-        self.assertAlmostEqual(search.y() + search.height(), space.y() + space.height())
+        self.assertLess(search.y(), itch_key.y())
+        self.assertAlmostEqual(search.y() + search.height(), itch_key.y() + itch_key.height())
         self.tap("left")
-        self.assertTrue(space.property("focused"))
+        self.assertTrue(itch_key.property("focused"))
 
     def test_game_options_keep_only_the_selected_cover_bright(self):
         self.start(seed="design")

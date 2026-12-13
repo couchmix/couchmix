@@ -2,7 +2,7 @@
 
 The supervisor launches a web or native Linux game from its installed folder in
 a systemd scope using bubblewrap, seccomp, and a dedicated Wayland proxy. The
-library manages public GitHub releases and developer builds. Input and
+library manages GitHub releases, itch.io builds and developer builds. Input and
 Bluetooth services route controllers and handle the Home button.
 [Making games for Couchmix](https://developer.couchmix.gg/docs/)
 
@@ -18,8 +18,9 @@ when packing or syncing a game.
 |---|---|---|
 | Local Dev | `dev:<slug>` | `dev/<slug>` |
 | GitHub | `github:<owner>/<repo>/<slug>` | `github/<owner>/<repo>/<slug>` |
+| itch.io | `itch:<numeric-game-id>` | `itch/<numeric-game-id>` |
 
-GitHub installs use a `release-<hex>` directory under the game path.
+GitHub and itch.io installs use a `release-<hex>` directory under the game path.
 Saves and caches use the same game path under `saves/<profile>/` and
 `caches/<profile>/`. Downloads under `data/` are shared across profiles
 for that game. Games in the same repository share a release-list request
@@ -43,6 +44,46 @@ toward it. To set an absolute limit, pass a positive integer with
 On PCs with AMD graphics, the supervisor checks GPU memory once a second.
 It adds private resident VRAM and GTT to the game's cgroup memory use
 when enforcing the limit. The out-of-memory event reports the GPU share.
+
+## itch.io preview
+
+For searching, pairing, purchases and receipt recovery, see
+[Play an itch.io game](../sites/developer.couchmix.gg/src/content/docs/publish/itch-play.md).
+Public Search and installed play work without an OAuth client.
+Configuring `CLIENT_ID` in [itch_config.py](supervisor/itch_config.py)
+and deploying the matching callback enables linking and online installs.
+`BUY_INSTALL` controls only new paid checkouts. With it off, linked
+players can still install authorized games, try demos, recover purchases
+and download updates.
+See [the rollout checklist](ITCH-ROLLOUT.md) before enabling a pilot.
+
+The public lookup address `itch:creator/project` resolves to a numeric ID.
+The first validated package binds its manifest slug to that ID. Uninstall
+keeps this binding and personal saves. If a new release changes the slug,
+ask the creator to restore the original slug. A verified project rename
+with the same ID can be found by searching for the new address. Neither a
+matching title nor a recycled address transfers saves to another project.
+
+The supervisor retrieves a complete download from itch.io and validates
+its channel, build, embedded manifest and archive. Installed bytes are
+shared locally. Playing them offline never checks for a purchase. Each
+update or reinstall needs fresh file access. Disconnecting one profile
+removes only its local link. To revoke access across consoles, use
+[itch.io API key settings](https://itch.io/user/settings/api-keys).
+
+The database stores a profile's account ID, display name, consent scopes,
+client ID, revision and an opaque credential reference. The bearer is in
+`.itch-credentials/` under the supervisor's data root, outside game mounts.
+The directory is mode 0700 and each separate credential file is mode 0600.
+Administrators and processes running as the console user are trusted.
+Local profiles do not isolate that OS account. Use `couchmix pair --development`
+to grant limited game development access through the installed agent.
+Plain `couchmix pair` grants a shell that can read profile credentials.
+Reserve full access for trusted administrators. Exclude the credential
+directory from backups, diagnostic archives and exports. Do not collect
+QR images, callback or handoff URLs, request bodies, signed storage
+locations or core dumps. After a restore without credential files,
+connect again from the affected profile.
 
 ## Failure evidence
 
@@ -257,7 +298,7 @@ bt/run-tests.sh
 ## Parental controls
 
 The supervisor owns the console PIN, the rolling failure window and the shared
-approval for each installed GitHub release in `meta/library.sqlite3`. A
+approval for each installed GitHub or itch.io release in `meta/library.sqlite3`. A
 successful PIN prompt authorizes its stated task. Only **Temporarily lift
 restrictions** opens the full library. The session ends when its launcher
 disconnects, the active player changes, the screen turns off, the console
@@ -272,6 +313,11 @@ A restricted launch uses the shared internet choice. **Play once** always
 runs offline. Data already downloaded under `data/` stays available to all
 players of the game. A paused adult game needs adult access again, even if a
 child may start the same game offline.
+
+An itch.io purchase grants access to a file. A parent still decides which
+installed builds everyone can play. Review the installed content rating
+and internet request again after an update or demo replacement, even when
+the displayed version stays the same. Uninstalling removes the grant.
 
 ### Game development
 

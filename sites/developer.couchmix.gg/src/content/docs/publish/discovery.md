@@ -1,12 +1,19 @@
 ---
 title: Get your game into Discover
-description: Share a game by its GitHub name, submit it for the Couchmix catalog, and let players support your work.
+description: Share an itch.io or GitHub game directly and submit a public listing to the Couchmix catalog.
 ---
 
-You can share a [published game](/docs/publish/release/) as soon as its
-build is on GitHub. To reach people who don't know the repository name,
+Players can look up a published [GitHub](/docs/publish/release/) or
+[itch.io](/docs/publish/itch/) game by its address. To reach more people,
 submit the game to the [Couchmix catalog](https://github.com/couchmix/catalog).
 Couchmix reviews each game individually, including free games.
+
+:::caution[itch.io preview]
+Direct Search by itch.io address works on preview consoles without
+signing in or waiting for a catalog listing. Connecting a profile and
+installing games require a console with the itch.io OAuth client enabled.
+Starting a new paid checkout requires separate activation.
+:::
 
 ## Find a game on your console
 
@@ -14,22 +21,77 @@ Open **Discover** to browse the catalog. In **Search**, type a few words
 from the game's title, slug, description or repository name. Each word
 must match the same game.
 
-If someone sent you a GitHub name, enter it directly in **Search**.
+If someone sent you a game address, enter it directly in **Search**.
 This also works for games outside the catalog.
 
 | Enter | What you'll see |
 | --- | --- |
 | `alice/arcade` | Every game in Alice's public repository |
 | `alice/arcade/pong` | Only the game with the slug `pong` |
+| `itch:alice/star-hop` | A single public itch.io project |
 
-Open the game and choose **Install**, then **Play**. **View on GitHub**
+For itch.io, follow [Play an itch.io game](/docs/publish/itch-play/) to
+connect a profile, install a demo or buy a game.
+
+For GitHub, open the game and choose **Install**, then **Play**. **View on GitHub**
 shows the repository QR code. If the game offers **Support developer**,
 select it to see a separate QR code and the destination domain. Check the
 domain before opening the link on your phone. Support is optional.
 
+## Submit an itch game
+
+First [publish and check the uploads](/docs/publish/itch/#make-new-uploads-available).
+You need a public project with at least one full Couchmix channel and a
+kit with `publish-target`. You can preview the listing now. Before opening
+a PR, check that [couchmix/catalog](https://github.com/couchmix/catalog)
+has pinned a launcher commit with itch.io support in `.github/launcher-revision`
+and published its first `itch-v1.json`.
+
+```sh
+couchmix submit --game star-hop --dry-run
+couchmix submit --game star-hop
+```
+
+Check the URL, ID, channels and public fields in the preview. Review text
+for private details. The kit reads the selected local manifest and public
+itch.io data. Your private Git remote and launch command stay out of the
+submission. With `gh auth login`, confirming opens a one-file pull request
+in [couchmix/catalog](https://github.com/couchmix/catalog). Select multiple
+itch.io games with repeated `--game` options for separate PRs. Submit
+GitHub games separately. Funding flags apply only to GitHub.
+
+If `gh` is missing or signed out, `--dry-run` still shows the proposed JSON.
+Compare it manually with `itch/<game_id>.json` in the catalog. To submit
+by hand, add or update that file in a catalog fork and open a PR.
+Here is an example for game ID 123456.
+
+```json title="itch/123456.json"
+{
+  "game_id": 123456,
+  "project": "alice/star-hop",
+  "slug": "star-hop",
+  "description": "A two-player planetary platformer.",
+  "players": 2,
+  "hardware": {"memory_mb": 512},
+  "content_rating": {"oars-1.1": {"violence-cartoon": "mild"}},
+  "internet": false
+}
+```
+
+The first five fields are required. Omit optional hardware, content rating
+or networking fields when undeclared. An omitted rating and an explicitly
+empty declaration have different meanings. Never include credentials,
+private paths, checkout links, executable instructions or the full manifest.
+Maintainers review creator authorization and public metadata. They may ask
+you to link the PR from the public project page to establish control.
+
+For a listing correction, submit the changed metadata. To delist, request
+deletion of the game's JSON in a PR. Direct Search still works while the
+project and compatible uploads remain public.
+
 ## Prepare your game
 
-Commit [couchmix.json](/docs/reference/manifest/) at the root of your
+For GitHub, commit [couchmix.json](/docs/reference/manifest/) at the root of your
 repository on the default branch. The catalog uses the title, description
 and cover from this branch. When players open a game, the console uses
 the release tag's details and artwork when available.

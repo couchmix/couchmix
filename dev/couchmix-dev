@@ -740,12 +740,21 @@ def refusal(r):
 
 
 class LocalConfig:
-    def __init__(self, root, *, slug=None):
+    def __init__(self, root, *, slug=None, publishing=False):
         from kit.new import game_title
         self.root = Path(root).resolve()
         self.dir = str(self.root)
         self.path = self.root / PROJECT_FILE
-        self.cfg = json.loads(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+        # Local commands retain the kit's historical JSON behavior. Never
+        # choose or rewrite a publication destination from ambiguous JSON.
+        if publishing:
+            from library.catalog import load_json as parse
+        else:
+            parse = json.loads
+        try:
+            self.cfg = parse(self.path.read_text(encoding="utf-8-sig")) if self.path.exists() else {}
+        except (ValueError, RecursionError) as exc:
+            raise Fail(f"Can't read {self.path}: {exc}") from exc
         if not isinstance(self.cfg, dict):
             raise Fail(f"{self.path} must contain a JSON object")
         self.title = self.cfg.get("name") or game_title(slug or self.root.name)
@@ -759,13 +768,17 @@ class LocalConfig:
 
 
 class Project(LocalConfig):
-    def __init__(self, start, game=None):
+    @classmethod
+    def for_publish(cls, start, game=None):
+        return cls(start, game, publishing=True)
+
+    def __init__(self, start, game=None, *, publishing=False):
         from kit import catalog
         start = Path(start).resolve()
         if not start.is_dir():
             raise Fail(f"{start} isn't a game directory")
         self.repo, self.name, root, games = catalog.select(start, game)
-        super().__init__(root, slug=self.name)
+        super().__init__(root, slug=self.name, publishing=publishing)
         self.nested = self.nested_games(games)
         self.manifest_path = self.repo / "couchmix.json"
         self.game = "dev:" + self.name
@@ -796,13 +809,17 @@ class Project(LocalConfig):
         files["couchmix.json"] = catalog.standalone(self.name, entry)
         return files
 
-    def build(self, tick=None, profile="dev"):
+    def build(self, tick=None, profile="dev", *, edition=None):
         if not self.build_cmd:
             return
         command = self.build_cmd
         if command in ("python build.py", "python3 build.py"):
             command = [sys.executable, "build.py"]
         env = dict(os.environ, COUCHMIX_BUILD_PROFILE=profile)
+        env.pop("BUTLER_API_KEY", None)
+        env.pop("COUCHMIX_EDITION", None)
+        if edition:
+            env["COUCHMIX_EDITION"] = edition
         if self.arch != "auto":
             env["COUCHMIX_ARCH"] = self.arch
         result = run_process(command, tick=tick, shell=isinstance(command, str), cwd=self.dir,
@@ -1170,13 +1187,38 @@ def cmd_pack(args):
     return 0
 
 
-def cmd_release(args):
-    from kit import publish
+def cmd_publish_target(args):
+    from kit import itch_target
     try:
-        project = Project(".", args.game)
+        report = itch_target.configure(args, Project.for_publish(".", args.game))
+    except (OSError, ValueError, Fail) as error:
+        if not args.json:
+            raise Fail(str(error)) from error
+        say(json.dumps({"ok": False, "error": str(error)}))
+        return 1
+    if args.json:
+        say(json.dumps(report))
+    return 0 if report["ok"] else 1
+
+
+def cmd_itch_ci(args):
+    from kit import itch_workflow
+    return itch_workflow.run(args, Project.for_publish)
+
+
+def cmd_release(args):
+    from kit import itch_target, publish
+    try:
+        project = Project.for_publish(".", args.game)
         project.arch = args.arch
-        release = publish.Release(args, project)
-        report = release.run()
+        target = itch_target.selected(project)
+        if target:
+            from kit import itch_release
+            report = itch_release.release(args, project, target)
+        else:
+            if args.edition:
+                raise Fail("--edition is only available with an itch.io publish-target.")
+            report = publish.Release(args, project).run()
     except (OSError, ValueError, Fail) as e:
         if not args.json:
             raise Fail(str(e)) from e
@@ -1184,16 +1226,16 @@ def cmd_release(args):
         return 1
     if args.json:
         say(json.dumps(report))
-    elif not args.dry_run:
+    elif not args.dry_run and not target:
         say(f"Once published, players can search for {report['repo']}/{project.name} on the TV. "
             f"Run {COMMAND} submit to request a Discover listing.")
-    return 0
+    return 0 if report.get("ok", True) else 1
 
 
 def cmd_submit(args):
     from kit import submit
     try:
-        report = submit.run(args)
+        report = submit.run(args, project_factory=Project.for_publish)
     except (OSError, ValueError, Fail) as e:
         if not args.json:
             raise Fail(str(e)) from e
@@ -1213,7 +1255,10 @@ def cmd_github_action(args):
         argv = action.release_argv(env, arch=args.arch)
         action.credentials(env)
         release_args = args.release_parser.parse_args(argv)
-        project = Project(".", release_args.game)
+        project = Project.for_publish(".", release_args.game)
+        from kit import itch_target
+        if itch_target.selected(project):
+            raise Fail("This game publishes to itch.io. Disable its GitHub Release workflow.")
         project.arch = release_args.arch
         release = publish.Release(release_args, project)
         report = release.run()
@@ -3255,7 +3300,7 @@ class Commands:
             ("Develop", ("dev", "new", "init", "upgrade", "uninstall", "completion")),
             ("Playtest & inspect on the TV", ("run", "input", "screenshot", "logs", "stats", "check")),
             ("Pair a TV & deploy", ("flash", "find", "pair", "prepare-card", "use", "forget", "push")),
-            ("Publish", ("rate", "pack", "release", "submit")),
+            ("Publish", ("rate", "pack", "publish-target", "release", "submit")),
         ]
         grouped = {name for _, names in groups for name in names}
         groups.append(("Other commands", [name for name in self.descriptions if name not in grouped]))
@@ -3383,12 +3428,38 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="as JSON, for a program (or a coding agent)")
     s.set_defaults(fn=cmd_pack)
 
+    s = sub.add_parser("publish-target", parents=[game, here],
+                       help="configure itch.io publication or inspect the current destination")
+    s.add_argument("target", nargs="?", metavar="itch:CREATOR/PROJECT", help="omit to inspect")
+    s.add_argument("--game-id", type=int, help="numeric itch.io game ID from Edit game (for drafts)")
+    s.add_argument("--mode", choices=("actions", "local"), help="build on GitHub Actions or here")
+    s.add_argument("--arch", action="append", choices=("arm64", "amd64", "web"), help="target CPU or web (repeatable)")
+    s.add_argument("--full-dir", metavar="DIR", help="clean full export under the game folder, e.g. dist/{arch}/full")
+    s.add_argument("--demo-dir", metavar="DIR", help="optional separate free demo export, e.g. dist/{arch}/demo")
+    s.add_argument("--remove", action="store_true", help="remove settings only, leaving workflow files alone")
+    s.add_argument("--dry-run", action="store_true", help="show the configuration and workflow diff without writing")
+    s.add_argument("-y", "--yes", action="store_true", help="apply without prompting")
+    s.add_argument("--json", action="store_true", help="return JSON without prompting (use --yes to apply)")
+    s.set_defaults(fn=cmd_publish_target)
+
+    s = sub.add_parser("itch-ci")
+    s.add_argument("step", choices=("package", "verify", "publish"))
+    s.add_argument("--game", required=True)
+    s.add_argument("--target", required=True)
+    s.add_argument("--game-id", type=int, required=True)
+    s.add_argument("--targets", required=True)
+    s.add_argument("--demo", action="store_true")
+    s.add_argument("--arch", choices=("arm64", "amd64", "web"))
+    s.add_argument("--stage", type=Path, required=True)
+    s.set_defaults(fn=cmd_itch_ci)
+
     s = sub.add_parser("release", parents=[game, here],
-                       help="publish a version: push its tag to the release workflow, or upload it with gh")
+                       help="publish a version to GitHub or the selected itch.io project")
     s.add_argument("--arch", **arch_option)
+    s.add_argument("--edition", choices=("full", "demo"), help="publish one itch.io edition locally")
     s.add_argument("tag", metavar="TAG", help="v0.1.0 or SLUG/v0.1.0 (v0.2.0-beta.1 is a pre-release)")
     s.add_argument("--upload", action="store_true",
-                   help="build, pack and upload here with gh, not in GitHub Actions")
+                   help="build, pack and upload here with gh or Butler")
     s.add_argument("--dir", dest="pack_dir", metavar="DIR", help="with --upload: the built game folder (as pack --dir)")
     s.add_argument("-o", "--output", metavar="PATH", help="with --upload: keep the archive here")
     s.add_argument("--no-build", action="store_true", help="don't run couchmix-dev.json's build first")
@@ -3507,7 +3578,8 @@ def main(argv=None):
         if getattr(args, "dir", None):
             os.chdir(args.dir)
         if args.fn in (cmd_dev, cmd_upgrade, cmd_uninstall, cmd_check, cmd_rate, cmd_init, cmd_new, cmd_pack, cmd_release,
-                       cmd_submit, cmd_github_action, cmd_find, cmd_pair, cmd_flash, cmd_prepare_card, cmd_use, cmd_forget):
+                       cmd_publish_target, cmd_itch_ci, cmd_submit, cmd_github_action, cmd_find, cmd_pair,
+                       cmd_flash, cmd_prepare_card, cmd_use, cmd_forget):
             return args.fn(args)
         if args.fn in (cmd_run, cmd_push):
             project = Project(getattr(args, "directory", "."), args.game)

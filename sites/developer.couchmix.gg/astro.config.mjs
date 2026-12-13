@@ -106,6 +106,8 @@ export default defineConfig({
           items: [
             'docs/publish/package',
             'docs/publish/release',
+            'docs/publish/itch',
+            'docs/publish/itch-play',
             'docs/publish/workflows',
             'docs/publish/discovery',
             'docs/publish/updates',

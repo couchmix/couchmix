@@ -17,7 +17,7 @@ def build(output, version="development", repository=DEFAULT_REPOSITORY):
     files = {"__main__.py": DEV / "couchmix-dev"}
     for name in ("__init__.py", "manifest.py", "architecture.py", "oars.py"):
         files[f"runner/{name}"] = DEV.parent / "console/runner" / name
-    for name in ("__init__.py", "catalog.py", "registry.py", "release_assets.py"):
+    for name in ("__init__.py", "catalog.py", "itch.py", "itch_catalog.py", "registry.py", "release_assets.py"):
         files[f"library/{name}"] = DEV.parent / "console/library" / name
     files["guest_agent.py"] = DEV.parent / "console/supervisor/guest_agent.py"
     for name in ("cli_common.py", "terminal_ui.py", "watcher.py", "project_files.py"):
@@ -30,7 +30,7 @@ def build(output, version="development", repository=DEFAULT_REPOSITORY):
     starter = DEV / "kit/starter"
     for source in starter.rglob("*"):
         name = source.relative_to(starter)
-        if (source.is_file() and not source.is_symlink() and name.parts[0] != "build"
+        if (source.is_file() and not source.is_symlink() and name.parts[0] not in ("build", "dist")
                 and "__pycache__" not in name.parts and source.name not in (".game.new", ".DS_Store")):
             files[f"kit/starter/{name.as_posix()}"] = source
 

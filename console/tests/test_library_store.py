@@ -373,11 +373,18 @@ class DirectoryGames(unittest.TestCase):
         sibling = save.with_name(save.name + ".cleared-123")
         sibling.mkdir()
         (sibling / "level").write_bytes(b"keep")
+        itch_trash = self.store.save_dir("itch:1234").with_name(".trash-interrupted")
+        data_trash = self.store.data_dir("itch:1234").with_name(".trash-interrupted")
+        for trash in (itch_trash, data_trash):
+            trash.mkdir(parents=True)
+            (trash / "level").write_bytes(b"retired")
         with closing(Store(self.home)) as reopened:
             worker = reopened.downloads.worker
             if worker:
                 worker.join(5)
             self.assertEqual(list(save.parent.glob(".trash-*")), [])
+            self.assertFalse(itch_trash.exists())
+            self.assertFalse(data_trash.exists())
             self.assertEqual(reopened.storage()["saves_bytes"], 7)
             self.assertEqual((save / "level").read_bytes(), b"new")
             self.assertEqual((sibling / "level").read_bytes(), b"keep")

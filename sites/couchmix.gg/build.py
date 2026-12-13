@@ -2,7 +2,9 @@
 
 import argparse
 import hashlib
+import json
 import re
+import runpy
 import sys
 import tempfile
 import tomllib
@@ -27,6 +29,7 @@ if str(SOURCE) not in sys.path:
 from refresh_offers import DEFAULT_FX_RATES, OFFERS, iter_retailer_entries, load_offers, offer_key
 
 PUBLIC = SOURCE / "public"
+ITCH_CONFIG = SOURCE.parents[1] / "console/supervisor/itch_config.py"
 CONCEPTS = SOURCE / "concepts"
 DIST = SOURCE / "dist"
 TEMPLATES = SOURCE / "templates"
@@ -328,9 +331,19 @@ def static_files(preview):
                 yield path, DIST / path.relative_to(SOURCE)
 
 
+def itch_client():
+    # Only public registration details, from the same file the image ships.
+    config = runpy.run_path(str(ITCH_CONFIG))
+    if not isinstance(config["CLIENT_ID"], str) or not re.fullmatch("[!-~]{0,256}", config["CLIENT_ID"]):
+        raise ValueError("Expected an ASCII itch.io public client ID or the empty string.")
+    return "".join(f"export const {key} = {json.dumps(config[key])};\n"
+                   for key in ("CLIENT_ID", "REDIRECT_URI", "SCOPES"))
+
+
 def build(check=False, site_url=DEFAULT_SITE_URL, preview=False):
     # Read all inputs first so a failed render leaves the preview usable.
     files = {path: (text.encode(), 0o644) for path, text in render_pages(site_url).items()}
+    files[DIST / "link/itch/client.js"] = (itch_client().encode(), 0o644)
     for source, path in static_files(preview):
         if path in files:
             raise ValueError(f"Static file overlaps a generated page: {source}")
@@ -365,7 +378,7 @@ def build(check=False, site_url=DEFAULT_SITE_URL, preview=False):
 
 
 def inputs():
-    paths = [CATALOG, SHOP, *TEMPLATES.rglob("*.j2")]
+    paths = [CATALOG, SHOP, ITCH_CONFIG, *TEMPLATES.rglob("*.j2")]
     paths.extend(source for source, _ in static_files(preview=True))
     if OFFERS.exists():
         paths.append(OFFERS)

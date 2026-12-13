@@ -46,3 +46,28 @@ Keep publishing `published/catalog-v1.json` with integer version 1 for
 supported v1 clients. They ignore additive fields. A new eligibility rule
 must also withdraw support in v1 where necessary. Breaking changes require
 a separate filename and version. Test both against the same withdrawals.
+
+## itch.io listings
+
+Run the sibling publisher against the reviewed `itch/` approvals and a local
+launcher checkout. It uses public itch.io project metadata and channel hints.
+No login, GitHub credential or private game checkout is needed.
+
+```sh
+export PYTHONPATH="$PWD/console"
+python3 dev/catalog/publish_itch.py ../catalog/itch
+python3 dev/catalog/publish_itch.py ../catalog/itch --review-against ../base/itch
+python3 dev/catalog/publish_itch.py ../catalog/itch --output /tmp/itch-v1.json
+python3 -m unittest discover -s dev/tests -p test_itch_catalog.py
+python3 -m unittest discover -s console/tests -p test_itch_directory.py
+```
+
+Validation alone is offline. Review checks only changed or added listings.
+Publication rechecks each address, numeric game ID and compatible full
+channel. It never downloads game files or copies prices, tokens or private
+manifest fields into the snapshot. Check the logs for omissions.
+
+Both snapshots are capped at 2 MiB. Each provider has its own publication
+and freshness clock. At seven days the console disables checkout from an
+itch.io listing while retaining cached browsing and installed games.
+A failed itch.io publication leaves GitHub withdrawals free to proceed.

@@ -1,4 +1,4 @@
-"""Controller keyboards for GitHub search, profile names, and Wi-Fi passwords."""
+"""Controller keyboards for game search, profile names, and Wi-Fi passwords."""
 
 MAX_LEN = 39 + 1 + 100 + 1 + 128  # owner/repo/slug
 COLS = 12
@@ -68,14 +68,14 @@ def layout_keys(layout):
     return out
 
 
-# GitHub keywords and owner/repo[/slug] share a keyboard.
+# Catalog keywords, GitHub repositories and itch.io projects share a keyboard.
 _SEARCH_DONE = Key("Search", 2, DONE, rowspan=2)
 LAYOUT = [
     _chars("1234567890") + [Key("Delete", 2, DELETE, icon="backspace")],
     _chars("qwertyuiop") + [Key("Clear", 2, CLEAR)],
     _chars("asdfghjkl/") + [Key("Left", 1, CARET_LEFT, icon="caretLeft"), Key("Right", 1, CARET_RIGHT, icon="caretRight")],
     [Key("Shift", 1, SHIFT, icon="shift")] + _chars("zxcvbnm-.") + [_SEARCH_DONE],
-    [Key("_", 2), Key("Space", 8, SPACE), _SEARCH_DONE],
+    [Key("_"), Key(":"), Key("Space", 6, SPACE), Key("itch:", 2), _SEARCH_DONE],
 ]
 
 # ── Profile name keyboard (5 rows: 10-col core + 2-col right rail) ──
@@ -126,7 +126,7 @@ def key_at(row, col, layout=LAYOUT):
 class Keyboard:
     def __init__(self, text="", names=False, password=False):
         # names: a profile's name (NAMES); password: a Wi-Fi password
-        # (PASSWORD + PASSWORD_SYMBOLS), hidden until shown; else a GitHub search (LAYOUT).
+        # (PASSWORD + PASSWORD_SYMBOLS), hidden until shown; else a game search (LAYOUT).
         self.names = names
         self.password = password
         self.base_layout = NAMES if names else PASSWORD if password else LAYOUT

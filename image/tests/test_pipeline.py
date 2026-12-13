@@ -57,6 +57,62 @@ class Layout(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(check_rootfs.packaged(path))
 
+    def test_itch_image_paths_and_imports(self):
+        from unittest.mock import patch
+
+        sys.path.insert(0, os.path.join(REPO, "image", "check"))
+        import check_rootfs
+
+        for name in ("console/library/itch_store.py", "console/supervisor/itch_credentials.py",
+                     "console/supervisor/itch_config.py", "console/supervisor/itch_service.py",
+                     "launcher/couchmix_launcher/itch_ui.py", "launcher/qml/ItchDialog.qml"):
+            self.assertTrue(check_rootfs.packaged(name))
+        for name in ("console/tests/test_itch_pairing.py", "sites/couchmix.gg/pairing-tests/receiver.py"):
+            self.assertFalse(check_rootfs.packaged(name))
+        self.assertIn("iproute2", read("console", "pi", "steps", "packages.sh"))
+        for unit in ("console/pi/systemd/couchmix-supervisor.service", "launcher/systemd/couchmix-launcher.service"):
+            self.assertIn("LimitCORE=0", read(unit).splitlines())
+        with tempfile.TemporaryDirectory() as tmp:
+            img = check_rootfs.Image(tmp, tmp)
+            vault = Path(img.p(check_rootfs.HOME + "/couchmix/.itch-credentials"))
+            vault.mkdir(mode=0o700, parents=True)
+            Path(tmp, "opt").mkdir()
+            Path(tmp, "opt/couchmix").symlink_to(REPO)
+            results = {}
+            registration = {}
+
+            def local(*argv):
+                script = argv[-1].replace("/opt/couchmix/", REPO + "/")
+                if registration:
+                    script = (f"import sys; sys.path.insert(0, {os.path.join(REPO, 'console')!r}); "
+                              f"from supervisor import itch_config; vars(itch_config).update({registration!r}); "
+                              + script)
+                return subprocess.run([*argv[:-1], script], text=True, capture_output=True)
+
+            with patch.multiple(check_rootfs, UID=os.getuid(), GID=os.getgid()), patch.object(img, "run", local), \
+                    patch.object(check_rootfs, "check", lambda name, ok, detail="": results.update({name: ok})):
+                check_rootfs.check_itch(img, REPO)
+                self.assertTrue(results and all(results.values()), results)
+                for registration in (dict(CLIENT_ID="bad client"), dict(CLIENT_ID="x" * 257),
+                                     dict(CLIENT_ID="á"), dict(CLIENT_ID="client\n"),
+                                     dict(CLIENT_ID="", BUY_INSTALL=True),
+                                     dict(SCOPES="profile:me profile:owned game:view:uploads game:write")):
+                    with self.subTest(registration=registration):
+                        check_rootfs.check_itch(img, REPO)
+                        self.assertFalse(all(results.values()), results)
+                registration = dict(CLIENT_ID="!" * 255 + "~", BUY_INSTALL=True)
+                check_rootfs.check_itch(img, REPO)
+                self.assertTrue(all(results.values()), results)
+                with patch.object(check_rootfs, "GID", os.getgid() + 1):
+                    check_rootfs.check_itch(img, REPO)
+                    self.assertFalse(all(results.values()), results)
+                vault.chmod(0o755)
+                check_rootfs.check_itch(img, REPO)
+                self.assertFalse(all(results.values()))
+                vault.chmod(0o700)
+                (vault / "forbidden").touch()
+                check_rootfs.check_itch(img, REPO)
+                self.assertFalse(all(results.values()))
 
     @unittest.skipUnless(shutil.which("rsync"), "needs rsync")
     def test_rootfs_verifier_matches_the_rsync_rules(self):

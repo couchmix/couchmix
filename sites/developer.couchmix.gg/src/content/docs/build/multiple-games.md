@@ -88,6 +88,14 @@ couchmix pack --dir dist --no-build
 The archive contains a new `couchmix.json` with only Pong's entry. The kit
 drops `path` because the files are now at the root of the archive.
 
+## Choose a provider per game
+
+A private checkout can [publish to itch.io](/docs/publish/itch/). Use
+`couchmix publish-target --game pong itch:alice/pong` and supply the
+export options for that game. Configure each other game separately.
+Each itch.io project represents one game. A game without a configured
+target defaults to GitHub and needs a public repository for console lookup.
+
 ## Release one game at a time
 
 The kit creates `.github/workflows/release-pong.yml` and
@@ -104,7 +112,7 @@ own version. If you prefer one version for the whole collection, use a
 
 ## List games in Discover
 
-Once both builds are published, you can
+For GitHub, once both builds are published, you can
 [submit the games for review](/docs/publish/discovery/#submit-a-game)
 together. Preview the change from the repository root.
 
@@ -114,3 +122,6 @@ couchmix submit --game pong --game racer --dry-run
 
 Remove `--dry-run` to submit. Adding a new slug later requires its own
 approval. Players can always look up a public game by `owner/repo/slug`.
+
+For itch.io, repeat `--game` to preview separate one-file pull requests.
+Submit games from different providers in separate commands.

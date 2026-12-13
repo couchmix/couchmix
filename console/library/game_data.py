@@ -81,10 +81,12 @@ class GameData:
                 self.usage(self.root / source / slug)
         retired = list(self.root.glob("dev/.trash-*"))
         retired.extend(self.root.glob("github/*/*/.trash-*"))
+        retired.extend(self.root.glob("itch/.trash-*"))
         # Only the reserved names at game boundaries. The legacy
         # <slug>.cleared-<time> form is itself a valid game slug.
         retired.extend(saves.glob("*/dev/.trash-*"))
         retired.extend(saves.glob("*/github/*/*/.trash-*"))
+        retired.extend(saves.glob("*/itch/.trash-*"))
         with self.lock:
             for trash in retired:
                 self.jobs[trash] = None

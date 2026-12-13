@@ -15,7 +15,8 @@ endpoint = sys.argv[4]
 data = json.load(sys.stdin) if sys.argv[5:] == ["--input", "-"] else None
 upstream = "repos/couchmix/catalog"
 target = upstream if state.get("push") else "repos/" + state.get("fork", {}).get("full_name", "dev/catalog")
-file = "repos/alice--arcade.json"
+file = state.get("file", "repos/alice--arcade.json")
+stem_prefix = "submit-itch-123456-" if file.startswith("itch/") else "submit-918273645-"
 base, tip = state.get("base", "b" * 40), "c" * 40
 branches = state.setdefault("branches", {})
 
@@ -104,14 +105,14 @@ if endpoint == target + "/git/commits/" + base:
     done(None if state.get("unreachable") else {"sha": base})
 if endpoint.startswith(target + "/git/matching-refs/heads/"):
     stem = endpoint.split("/")[-1]
-    assert stem.startswith("submit-918273645-")
+    assert stem.startswith(stem_prefix)
     done([{"ref": "refs/heads/" + branch, "object": {"sha": sha}}
           for branch, sha in branches.items() if branch.startswith(stem)])
 if endpoint.startswith(upstream + "/pulls?"):
     query = parse_qs(endpoint.split("?")[1])
     assert query["base"] == ["main"] and query["state"] == ["all"]
     head, = query["head"]
-    assert head.startswith(target.split("/")[1] + ":submit-918273645-")
+    assert head.startswith(target.split("/")[1] + ":" + stem_prefix)
     state.setdefault("queries", []).append(head)
     pr = state.get("pr")
     done([pr] if pr and head == pr["head"]["label"] else [])
@@ -121,7 +122,7 @@ if endpoint.startswith(target + "/git/ref/heads/"):
     branch = endpoint.split("/")[-1]
     done({"object": {"sha": branches[branch]}} if branch in branches else None)
 if endpoint == target + "/git/refs":
-    assert data["sha"] == base and data["ref"].startswith("refs/heads/submit-918273645-")
+    assert data["sha"] == base and data["ref"].startswith("refs/heads/" + stem_prefix)
     branch = data["ref"].split("/")[-1]
     assert branch not in branches and base[:12] in branch
     assert target.split("/")[1] + ":" + branch in state["queries"]
@@ -139,6 +140,7 @@ if endpoint == upstream + "/pulls":
     assert data["base"] == "main" and data["head"] == target.split("/")[1] + ":" + state["branch"]
     assert branches[state["branch"]] == tip and state.get("pr", {}).get("state") != "open"
     state["writes"].append("PR")
+    state["pr_text"] = data["title"] + " " + data["body"]
     state["pr"] = {"html_url": "https://github.com/couchmix/catalog/pull/1", "number": 1, "state": "open",
                    "head": {"sha": tip, "repo": {"full_name": target[6:]},
                             "ref": state["branch"], "label": data["head"]}}

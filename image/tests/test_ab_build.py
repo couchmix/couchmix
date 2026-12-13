@@ -1,13 +1,68 @@
+from contextlib import closing
 import os
 from pathlib import Path
 import runpy
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class PersistentLibrary(unittest.TestCase):
+    def test_pre_itch_home_upgrades_and_preserves_private_state_across_slots(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp, "couchmix")
+            # An existing DATA mount has none of the new factory directories.
+            home.mkdir()
+            env = {**os.environ, "HOME": tmp, "PYTHONPATH": str(ROOT / "console")}
+
+            def inventory(step, *, failure=None):
+                # Ignore the host PYTHONPATH. The verifier selects this checkout itself.
+                result = subprocess.run([sys.executable, "-I", "-B", ROOT / "image/ab/check-library.py", step],
+                                        text=True, capture_output=True, env=env)
+                self.assertNotIn("synthetic-credential", result.stdout + result.stderr)
+                if failure:
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(result.stderr.strip(), failure)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                return result.stdout
+
+            before = inventory("seed")
+            vault = home / ".itch-credentials"
+            private, = vault.iterdir()
+            self.assertEqual(private.stat().st_mode & 0o777, 0o600)
+            self.assertNotIn(b"synthetic-credential", (home / "meta/library.sqlite3").read_bytes())
+            # A power loss during credential staging must not adopt the orphan.
+            orphan = vault / ("0" * 64)
+            orphan.write_text("uncommitted")
+            self.assertEqual(inventory("verify"), before)
+            self.assertFalse(orphan.exists())
+            self.assertEqual(inventory("verify"), before)
+            self.assertTrue(private.is_file())
+            # A rollback to pre-itch code can delete unknown installs. A
+            # subsequent forward upgrade must not adopt their trees or lose saves.
+            with closing(sqlite3.connect(home / "meta/library.sqlite3")) as db, db:
+                db.execute("PRAGMA foreign_keys=ON")
+                self.assertEqual(db.execute("""SELECT a.internet, s.internet, c.checked_at, c.channel, c.version
+                        FROM games g JOIN approvals a ON a.game=g.id AND a.tag=g.tag AND a.asset_id=g.asset_id
+                        JOIN game_settings s ON s.game=g.id JOIN itch_checks c ON c.game=g.id
+                        WHERE g.id='itch:1234'""").fetchone(), (1, 0, 123, "couchmix-web", "v1.1.0"))
+                db.execute("DELETE FROM games WHERE source NOT IN ('github','dev')")
+                self.assertIsNone(db.execute("SELECT 1 FROM approvals WHERE game='itch:1234'").fetchone())
+                self.assertIsNone(db.execute("SELECT 1 FROM itch_checks WHERE game='itch:1234'").fetchone())
+            inventory("verify", failure="itch:1234 installation missing after the slot switch")
+            subprocess.run([sys.executable, "-B", "-c",
+                            "from library.store import Store; from pathlib import Path; "
+                            "store = Store(Path.home() / 'couchmix'); "
+                            "assert store.itch.project('itch:1234')['slug'] == 'cart'; "
+                            "assert not store.games(); store.close()"], env=env, check=True)
+            self.assertEqual((home / "saves/legacy/itch/1234/level").read_text(), "4")
+            self.assertFalse(list((home / "itch/1234").glob("release-*")))
 
 
 class ReleaseGuard(unittest.TestCase):
