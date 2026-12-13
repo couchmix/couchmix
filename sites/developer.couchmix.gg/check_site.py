@@ -14,6 +14,7 @@ class Page(HTMLParser):
         super().__init__()
         self.ids = set()
         self.links = set()
+        self.commands = set()
         self.canonical = None
         self.feed(path.read_text(encoding="utf-8"))
         self.close()
@@ -24,6 +25,8 @@ class Page(HTMLParser):
             self.ids.add(attrs["id"])
         if attrs.get("rel") == "canonical":
             self.canonical = attrs.get("href")
+        if tag == "button" and "data-code" in attrs:
+            self.commands.add(attrs["data-code"])
         if attrs.get("property") == "og:image" or attrs.get("name") == "twitter:image":
             self.links.add(attrs["content"])
         for key in ("href", "src"):
@@ -33,12 +36,15 @@ class Page(HTMLParser):
 
 def check():
     assert (DIST / "CNAME").read_text().strip() == urlsplit(ORIGIN).hostname, "Incorrect Pages domain"
-    pages = {"/" + path.parent.relative_to(DIST).as_posix() + "/": Page(path)
-             for path in (DIST / "docs").rglob("index.html")}
+    pages = {"/" + path.relative_to(DIST).as_posix().removesuffix("index.html"): Page(path)
+             for path in DIST.rglob("index.html")}
     sitemap = ElementTree.parse(DIST / "sitemap-0.xml")
     indexed = {node.text for node in sitemap.iterfind(".//{*}loc")}
-    assert indexed == {ORIGIN + path for path in pages}, "Sitemap and docs pages differ"
-    assert "/docs/" in pages and "/docs/" in Page(DIST / "index.html").links
+    assert indexed == {ORIGIN + path for path in pages}, "Sitemap and site pages differ"
+    home = pages["/"]
+    assert "/docs/" in pages and "/docs/" in home.links
+    assert "curl -fsSL https://couchmix.gg/install.sh | sh" in home.commands, "Missing install command"
+    assert {"prompt", "copy-prompt"} <= home.ids, "Missing copyable AI prompt"
     assert (DIST / "pagefind/pagefind-entry.json").is_file(), "Search index missing"
 
     errors = []
@@ -47,7 +53,7 @@ def check():
         if page.canonical != ORIGIN + path:
             errors.append(f"{path} has canonical URL {page.canonical}")
         if path not in pages["/docs/"].links:
-            errors.append(f"{path} is missing from the sidebar")
+            errors.append(f"{path} is missing from the docs navigation")
         for link in sorted(page.links):
             url = urlsplit(urljoin(ORIGIN + path, link))
             if url.netloc != "developer.couchmix.gg":
@@ -66,7 +72,7 @@ def check():
                     errors.append(f"{path} references missing SVG element {link}")
     if errors:
         raise SystemExit("\n".join(errors))
-    print(f"Checked {len(pages)} docs pages, links, section IDs, sitemap and search index.")
+    print(f"Checked {len(pages)} pages, links, section IDs, sitemap and search index.")
 
 
 if __name__ == "__main__":

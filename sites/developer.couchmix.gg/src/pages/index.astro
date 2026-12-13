@@ -1,16 +1,141 @@
 ---
-// The developer home can replace this redirect without moving the guides.
-if (import.meta.env.DEV) return Astro.redirect('/docs/' + Astro.url.search, 302);
+import { Icon } from '@astrojs/starlight/components';
+import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
+import SiteTitle from '../components/SiteTitle.astro';
+import Install from '../components/Install.mdx';
+import sofa from '../assets/developer-sofa.webp';
+import '../styles/home.css';
+import '../styles/code.css';
+
+const title = 'Couchmix Developers — Make games for the couch';
+const description = 'Build 2D and 3D games for Couchmix. Install the dev kit, playtest on your TV and publish your game.';
+const home = new URL('/', Astro.site);
+const docs = new URL('/docs/', home);
+const guides = [
+  { label: 'Your first game', href: '/docs/start/first-game/', icon: 'rocket' },
+  { label: 'Build with Godot', href: '/docs/build/godot/', icon: 'puzzle' },
+  { label: 'Playtest on TV', href: '/docs/develop/playtest/', icon: 'desktop' },
+  { label: 'Publish a game', href: '/docs/publish/release/', icon: 'code-branch' },
+] as const;
 ---
+
 <!doctype html>
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Couchmix Docs</title>
-    <meta name="robots" content="noindex" />
-    <link rel="canonical" href={new URL('/docs/', Astro.site)} />
-    <script is:inline>location.replace('/docs/' + location.search + location.hash);</script>
-    <meta http-equiv="refresh" content="2;url=/docs/" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#101118" />
+    <link rel="canonical" href={home} />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={home} />
+    <meta property="og:image" content={new URL('/og-card.png', home)} />
+    <meta name="twitter:card" content="summary_large_image" />
   </head>
-  <body><a href="/docs/">Open Couchmix Docs</a></body>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="container">
+      <SiteTitle><span class="division">Developers</span></SiteTitle>
+      <nav aria-label="Main">
+        <a href="/docs/">Docs</a>
+        <a class="reference" href="/docs/reference/cli/">CLI reference</a>
+        <div class="social"><SocialIcons /></div>
+      </nav>
+    </header>
+
+    <main id="main">
+      <div class="hero container">
+        <div class="intro">
+          <h1>Make games <br />for the <span>couch.</span></h1>
+          <p>Build 2D and 3D games for Couchmix. Code on your computer, hit save, and playtest on your TV.</p>
+          <div class="actions">
+            <a class="primary" href="/docs/">Read the docs <Icon name="right-arrow" size="1.3em" /></a>
+            <a class="secondary" href="/docs/build/existing/">Bring an existing game</a>
+          </div>
+        </div>
+        <div class="art">
+          <img src={sofa.src} width={sofa.width} height={sofa.height} fetchpriority="high"
+            alt="An orange couch with code brackets on its cushions and a game controller" />
+        </div>
+      </div>
+
+      <div class="tools container">
+        <section class="install" aria-labelledby="installer">
+          <h2 id="installer">
+            <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m3 5 7 7-7 7m10 0h8" />
+            </svg>
+            Install the dev kit
+          </h2>
+          <Install />
+          <a class="guide" href="/docs/start/install/">Installation guide <Icon name="right-arrow" /></a>
+        </section>
+
+        <section class="assistant" aria-labelledby="ai">
+          <div class="heading">
+            <h2 id="ai">
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="24" height="24" fill="currentColor">
+                <path d="M10 3Q11.3 12 20 13Q11.3 14 10 23Q8.8 14 0 13Q8.8 12 10 3M19 0Q19.6 4.4 24 5Q19.6 5.6 19 10Q18.4 5.6 14 5Q18.4 4.4 19 0" />
+              </svg>
+              Start with AI
+            </h2>
+            <button type="button" id="copy-prompt" hidden>
+              <svg aria-hidden="true" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round">
+                <rect x="8" y="8" width="13" height="13" rx="2.5" />
+                <path d="M15.5 5V4.5a2 2 0 0 0-2-2h-9a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2H5" />
+              </svg>
+              <span aria-live="polite">Copy prompt</span>
+            </button>
+          </div>
+          <p id="prompt">
+            Help me set up the Couchmix dev kit using <a href="/docs/">{docs.href}</a> as a guide.
+            In a fresh workspace, run <code>couchmix new star-hop --agents</code>.
+            Give each player a double jump with a trail of stars.
+            Run <code>couchmix check</code> in star-hop, then show me how to playtest on my TV with <code>couchmix dev</code>.
+          </p>
+        </section>
+      </div>
+
+      <nav class="guides container" aria-label="Developer guides">
+        {guides.map(({ label, href, icon }) => (
+          <a href={href}>
+            <Icon name={icon} size="1.35em" />
+            {label}
+            <Icon name="right-arrow" size="1.15em" />
+          </a>
+        ))}
+      </nav>
+    </main>
+
+    <footer class="container">
+      <a href="https://couchmix.gg/">couchmix.gg <Icon name="external" /></a>
+      <a href="/docs/reference/cli/">CLI reference</a>
+      <a href="https://discord.gg/couchmix">Discord <Icon name="external" /></a>
+      <a href="https://github.com/couchmix/couchmix-launcher">GitHub <Icon name="external" /></a>
+    </footer>
+
+    <script>
+      const button = document.querySelector<HTMLButtonElement>('#copy-prompt')!;
+      const label = button.querySelector('span')!;
+      const prompt = document.getElementById('prompt')!;
+      let reset: number;
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(prompt.textContent.trim().replace(/\s+/g, ' '));
+          label.textContent = 'Copied!';
+        } catch {
+          window.getSelection()?.selectAllChildren(prompt);
+          label.textContent = 'Copy manually';
+        }
+        clearTimeout(reset);
+        reset = window.setTimeout(() => { label.textContent = 'Copy prompt'; }, 2500);
+      });
+    </script>
+  </body>
 </html>

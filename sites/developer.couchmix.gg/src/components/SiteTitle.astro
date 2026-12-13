@@ -3,12 +3,13 @@ import light from '../../../couchmix.gg/public/assets/couchmix-emerald.svg';
 import dark from '../../../couchmix.gg/public/assets/couchmix-lilac.svg';
 ---
 
-<a href="/docs/" class="site-title" aria-label={Astro.locals.starlightRoute.siteTitle}>
+<a href="/" class="site-title" aria-label="Couchmix Developers">
   <svg viewBox="0 -1.65 292 60" width="292" height="60" aria-hidden="true">
     <use href="/favicon.svg#mark" />
-    <use class="dark:sl-hidden" href={`${light.src}#wordmark`} />
-    <use class="light:sl-hidden" href={`${dark.src}#wordmark`} />
+    <use class="light" href={`${light.src}#wordmark`} />
+    <use class="dark" href={`${dark.src}#wordmark`} />
   </svg>
+  <slot />
 </a>
 
 <style>
@@ -17,5 +18,12 @@ import dark from '../../../couchmix.gg/public/assets/couchmix-lilac.svg';
     align-items: center;
     min-width: 0;
   }
-  svg { width: min(10.625rem, 39vw); height: auto; }
+  svg {
+    display: block;
+    width: clamp(8.5rem, 22.5vw, 10.625rem);
+    max-width: 100%;
+    height: auto;
+  }
+  :global(html:not([data-theme='light'])) .light,
+  :global(html[data-theme='light']) .dark { display: none; }
 </style>

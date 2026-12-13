@@ -6,8 +6,6 @@ description: Play the SDL3 starter on your TV, change how fast the characters mo
 The starter is a small C game. Each player controls a bouncing ball. You
 can change how it moves by editing one line of code.
 
-![Four players jumping on the purple floor in the Hello, Couch! starter game](../../../../../../dev/kit/starter/cover.png)
-
 ## Create a project
 
 [Install the kit](/docs/start/install/) first. Open a terminal outside any
@@ -36,8 +34,14 @@ The kit checks which CPU the console has and sends the game over your
 network. If you're playing on a PC, the first build can take a few minutes
 while it downloads the SDK.
 
-Move with the left stick or D-pad. Press **A** to jump and **B** to change
-color. Connect a second controller to add another player.
+Connect a second controller to add another player. You can also
+[play on your computer](/docs/build/sdl3/#play-on-your-computer) with a keyboard.
+
+| Action | Controller | Keyboard |
+| --- | --- | --- |
+| Move | Left stick or D-pad | Arrow keys or WASD |
+| Jump | A | Space or Enter |
+| Change color | B | X |
 
 ## Make the players faster
 

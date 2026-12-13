@@ -9,12 +9,12 @@ export default defineConfig({
   site,
   vite: {
     server: {
-      fs: { allow: ['.', '../couchmix.gg/public/assets', '../../dev/kit/starter/cover.png'] },
+      fs: { allow: ['.', '../couchmix.gg/public/assets'] },
     },
   },
   devToolbar: { enabled: false },
   integrations: [
-    sitemap({ filter: (url) => new URL(url).pathname !== '/' }),
+    sitemap(),
     starlight({
       title: 'Couchmix Docs',
       favicon: '/favicon.svg',

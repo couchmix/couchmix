@@ -188,7 +188,10 @@ main h1 { letter-spacing: -0.04em; line-height: 1.12; }
   padding: 0 5%;
   aspect-ratio: 10 / 3;
   border-radius: 0.85rem;
-  background: #171624 url('../assets/quickstart.svg') center / cover no-repeat;
+  background:
+    url('../assets/developer-sofa.webp') 94% 45% / 40% auto no-repeat,
+    radial-gradient(ellipse at 78% 65%, #51407b, transparent 54%),
+    #171624;
   container-type: inline-size;
 }
 [data-has-sidebar] .hero .stack { text-align: start; }
