@@ -218,6 +218,10 @@
   background: var(--surface);
 }
 
+.manual-tip > strong {
+  overflow-wrap: normal;
+}
+
 .manual-tip--shop {
   flex-wrap: wrap;
   row-gap: .25rem;

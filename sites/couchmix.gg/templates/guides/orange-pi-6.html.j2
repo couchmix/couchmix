@@ -3,38 +3,36 @@
 {% block accessories %}
 <dl class="manual-parts manual-kit">
   <div><dt>Board</dt><dd>
-    <span class="part-name"><a href="{{ device_shop_url }}">Orange Pi 6</a></span>
-    Look for the standard Orange Pi 6 with the CIX P1 (CD8180) processor. The 8, 16 and 24 GB models share the <code>opi6</code> image. The Orange Pi 6 Plus and Pro use different hardware.
+    <span class="part-name"><a href="{{ device_shop_url }}">Orange Pi 6</a> (8, 16 or 24 GB)</span>
+    Use the standard model. The Plus and Pro aren’t supported.
   </dd></div>
   <div><dt>Power</dt><dd>
     <span class="part-name"><a href="https://www.anker.com/products/b2679-nano-100w-usb-c-charger" target="_blank" rel="noopener">100 W USB-C PD power supply</a></span>
-    Use a 65 W or 100 W supply that delivers 20 V through either USB-C port. Orange Pi recommends 100 W. A 5 V phone charger or Raspberry Pi supply won’t power the board.
+    Check for 20 V output. A 65 W supply works too.
   </dd></div>
   <div><dt>Wireless</dt><dd>
-    <span class="part-name"><a href="https://www.dfrobot.com/product-2325.html" target="_blank" rel="noopener">Intel AX210 Wi-Fi and Bluetooth card with antennas</a></span>
-    The Orange Pi 6 has no built-in Wi-Fi or Bluetooth. We tested the AX210 (M.2 Key-E, 2230) with two antennas. If you use a USB adapter instead, check that it supports both Wi-Fi and Bluetooth.
+    <span class="part-name"><a href="https://www.dfrobot.com/product-2325.html" target="_blank" rel="noopener">Intel AX210 Wi-Fi and Bluetooth card</a></span>
+    Choose the M.2 2230 kit with two antennas.
   </dd></div>
   <div><dt>Storage</dt><dd>
-    <span class="part-name"><a href="{{ device_shop_url }}&amp;items=accessories#a2-microsd">microSD card</a></span>
-    Choose a 32 GB or larger A2 microSD card with 512-byte sectors. The card slot is underneath the board.
+    <span class="part-name"><a href="{{ device_shop_url }}&amp;items=accessories#a2-microsd">A2 microSD card</a></span>
+    Choose at least 32 GB with 512-byte sectors.
   </dd></div>
   <div><dt>TV</dt><dd>
     <span class="part-name"><a href="https://www.startech.com/en-us/products/hdmmv2m" target="_blank" rel="noopener">Full-size HDMI cable</a></span>
-    Use a standard Type A cable from the board’s HDMI 2.0 port to your TV.
   </dd></div>
   <div><dt>Computer</dt><dd>
-    <span class="part-name"><a href="https://www.kingston.com/en/memory-card-readers/mobilelite-plus-microsd-reader" target="_blank" rel="noopener">USB-A microSD reader</a></span>
-    Use a USB reader or the built-in card reader on your macOS, Linux or Windows computer. You can’t write the card by connecting the Orange Pi 6 directly to your computer.
+    <span class="part-name">Built-in card reader or <a href="https://www.kingston.com/en/memory-card-readers/mobilelite-plus-microsd-reader" target="_blank" rel="noopener">USB-A microSD reader</a></span>
   </dd></div>
   <div><dt>Controller</dt><dd>
     <span class="part-name">USB or Bluetooth gamepad</span>
-    We tested the <a href="https://www.8bitdo.com/ultimate-2c-bluetooth-controller/" target="_blank" rel="noopener">8BitDo Ultimate 2C Bluetooth</a>. The <a href="https://www.nintendo.com/us/store/products/pro-controller/" target="_blank" rel="noopener">Nintendo Switch Pro Controller</a>, Xbox Wireless Controller, DualSense and DualShock 4 also work.
+    Try the <a href="https://www.8bitdo.com/ultimate-2c-bluetooth-controller/" target="_blank" rel="noopener">8BitDo Ultimate 2C Bluetooth</a> or <a href="https://www.nintendo.com/us/store/products/pro-controller/" target="_blank" rel="noopener">Switch Pro Controller</a>.
   </dd></div>
 </dl>
 {% endblock %}
 
 {% block accessory_notes %}
-<p>For longer play sessions, fit a <a href="{{ device_shop_url }}&amp;items=accessories#opi6-heatsink">heatsink and 5 V PWM fan</a> if your board didn’t come with one. Keep a USB keyboard handy in case you need to check the board’s UEFI settings on first boot.</p>
+<p>If your board came without a cooler, add a <a href="{{ device_shop_url }}&amp;items=accessories#opi6-heatsink">heatsink and 5 V PWM fan</a>.</p>
 {% endblock %}
 
 {% block setup %}
@@ -43,7 +41,7 @@
 <p>If you’re using an M.2 wireless card, turn the board over and find the short slot between the two USB-C ports. Slide the card in at a slight angle, press it flat and secure it with the screw. Press each antenna plug straight down onto its connector until it clicks.</p>
 <div class="manual-tip" role="note">
   <strong>Tip</strong>
-  <p><a href="https://www.youtube.com/watch?v=p4FyuwnyVnM&amp;t=84s" target="_blank" rel="noopener">Watch how to fit the Wi-Fi card and connect both antennas</a> (1:24–1:45 on YouTube). The video shows the same Intel AX210 in a laptop.</p>
+  <p><a href="https://www.youtube.com/watch?v=p4FyuwnyVnM&amp;t=84s" target="_blank" rel="noopener">Watch how to install the AX210 and its antennas</a> (laptop demo, 1:24–1:45).</p>
 </div>
 
 <h3 id="write-card">2. Write the microSD card</h3>
