@@ -4,9 +4,8 @@ set -euo pipefail
 # shellcheck source=image/families/arm64-uefi/bsp.sh
 source "$CM_REPO/image/families/arm64-uefi/bsp.sh"
 
-kernel=linux-image-7.0.0-generic
+kernel=linux-image-7.0.14-couchmix-opi6
 deb=$(realpath "/tmp/couchmix-bsp/$kernel")
-version=$(dpkg-deb -f "$deb" Version)
 apt-get update -qq
 apt-get install -y --no-install-recommends \
     initramfs-tools busybox grub-efi-arm64-bin grub-common alsa-ucm-conf alsa-utils \
@@ -20,14 +19,31 @@ apt-get install -y --no-install-recommends \
 update-alternatives --set regulatory.db /lib/firmware/regulatory.db-upstream
 
 # The builder's disks do not describe the target. Load the USB and NVMe root
-# drivers and CIX display stack from the initramfs, ahead of the root mount.
+# drivers and stage the CIX display/GPU stack in the initramfs ahead of root.
 echo FSTYPE=ext4 >/etc/initramfs-tools/conf.d/couchmix-root
 printf '%s\n' sd_mod usb_storage uas nvme linlon_dp trilin_dpsub panthor >>/etc/initramfs-tools/modules
+install -D -m 644 -t /etc/modprobe.d "$CM_REPO/image/boards/opi6/couchmix-opi6.conf"
+install -D -m 755 "$CM_REPO/image/boards/opi6/couchmix-opi6-initramfs-hook" \
+    /etc/initramfs-tools/hooks/couchmix-opi6
+
 apt-get install -y --no-install-recommends "$deb"
 test -s "/boot/initrd.img-${kernel#linux-image-}"
 test -s /usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin
 install_arm64_grub
 python3 "$CM_REPO/image/install-blank-cursor.py" /usr/share/icons
+
+# Select the connected Linlon DRM engine and Panthor render node before
+# /etc/profile.d/couchmix-session.sh launches labwc.
+install -D -m 644 "$CM_REPO/image/boards/opi6/couchmix-opi6-display.sh" \
+    /etc/profile.d/couchmix-opi6-display.sh
+
+# Probe Linlon display, Mali-G720 GPU, and the deferred M.2 E-key wireless host
+# in order on both A and B slots before labwc, NetworkManager, and tuning start.
+install -D -m 755 "$CM_REPO/image/boards/opi6/couchmix-opi6-stage.sh" \
+    /usr/local/libexec/couchmix-opi6-stage
+install -D -m 644 -t /etc/systemd/system "$CM_REPO/image/boards/opi6/couchmix-opi6-stage.service"
+mkdir -p /etc/systemd/system/multi-user.target.wants
+ln -sf ../couchmix-opi6-stage.service /etc/systemd/system/multi-user.target.wants/couchmix-opi6-stage.service
 
 # The firmware's available I2S links determine ALSA PCM numbering. Discover
 # HDMI outputs through their jack controls instead of assuming a card index.
@@ -45,16 +61,6 @@ install -D -m 644 -t /etc/systemd/user/pipewire.service.d "$CM_REPO/image/boards
 install -D -m 644 -t /etc/systemd/user/pipewire-pulse.service.d "$CM_REPO/image/boards/opi6/50-couchmix-rt.conf"
 install -D -m 755 "$CM_REPO/image/boards/opi6/couchmix-opi6-tune.sh" /usr/local/libexec/couchmix-opi6-tune
 install -D -m 644 -t /etc/systemd/system "$CM_REPO/image/boards/opi6/couchmix-opi6-tune.service"
-mkdir -p /etc/systemd/system/multi-user.target.wants
 ln -sf ../couchmix-opi6-tune.service /etc/systemd/system/multi-user.target.wants/couchmix-opi6-tune.service
 
-# Install the verified package before adding the vendor index. Only that
-# exact kernel may resolve from CIX. Mesa and firmware come from Debian.
-install -D -m 644 "$CM_REPO/image/keys/cix.gpg" /usr/share/keyrings/couchmix-cix.gpg
-echo 'deb [signed-by=/usr/share/keyrings/couchmix-cix.gpg] https://archive.cixtech.com/debian trixie main' \
-    >/etc/apt/sources.list.d/cix.list
-{
-    printf 'Package: %s\nPin: version %s\nPin-Priority: 990\n\n' "$kernel" "$version"
-    printf 'Package: *\nPin: origin archive.cixtech.com\nPin-Priority: -1\n'
-} >/etc/apt/preferences.d/60-couchmix-cix
 install -D -m 644 "$CM_REPO/image/boards/opi6/sources" /usr/share/doc/couchmix-bsp/sources

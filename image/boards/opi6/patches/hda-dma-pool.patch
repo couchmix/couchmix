@@ -1,0 +1,68 @@
+--- a/sound/hda/controllers/cix-ipbloq.c
++++ b/sound/hda/controllers/cix-ipbloq.c
+@@ -279,9 +279,10 @@
+ 	struct acpi_buffer output = {ACPI_ALLOCATE_BUFFER, NULL};
+ 	union acpi_object *out_obj, *entry, *el;
+ 	acpi_status status;
+-	phys_addr_t base;
++	phys_addr_t base, phys;
+ 	resource_size_t size;
+ 	dma_addr_t bus_addr;
++	void *pool;
+ 	int i, ret = -ENODEV;
+ 
+ 	/* Find the audio subsystem resource device CIXA1019 */
+@@ -325,22 +326,44 @@
+ 			break;
+ 		size = el->integer.value;
+ 
+-		/* Translate CPU physical to bus address */
+-		if (base < CIX_HDA_DMA_CPU_START ||
+-		    base + size > CIX_HDA_DMA_CPU_START + CIX_HDA_DMA_SIZE) {
+-			dev_warn(dev, "RSVL: region 0x%llx+0x%llx outside DMA window\n",
+-				 (u64)base, (u64)size);
++		/*
++		 * Only the size is taken from RSVL. The firmware's base is
++		 * ordinary usable RAM in the UEFI memory map, never reserved:
++		 * the EFI stub can load the kernel image over it (its linear
++		 * alias is read-only, so the first buffer clear faults) and the
++		 * page allocator hands its pages out to anyone. Take the pool
++		 * from memory this device owns instead: one contiguous
++		 * allocation (from CMA) inside the controller's DMA window,
++		 * guaranteed by the dma_range_map set up in probe.
++		 */
++		pool = dma_alloc_attrs(dev, size, &bus_addr, GFP_KERNEL,
++				       DMA_ATTR_NO_KERNEL_MAPPING);
++		if (!pool) {
++			dev_err(dev, "RSVL: no %lluMB DMA pool in the DMA window\n",
++				(u64)size >> 20);
++			ret = -ENOMEM;
++			break;
++		}
++		if (bus_addr < CIX_HDA_DMA_DEV_START ||
++		    bus_addr + size > CIX_HDA_DMA_DEV_START + CIX_HDA_DMA_SIZE) {
++			dev_err(dev, "RSVL: pool bus 0x%llx+0x%llx outside DMA window\n",
++				(u64)bus_addr, (u64)size);
++			dma_free_attrs(dev, size, pool, bus_addr,
++				       DMA_ATTR_NO_KERNEL_MAPPING);
++			ret = -ENOMEM;
+ 			break;
+ 		}
+-		bus_addr = base - CIX_HDA_DMA_CPU_START + CIX_HDA_DMA_DEV_START;
++		phys = bus_addr - CIX_HDA_DMA_DEV_START + CIX_HDA_DMA_CPU_START;
+ 
+-		ret = dma_declare_coherent_memory(dev, base, bus_addr, size);
++		ret = dma_declare_coherent_memory(dev, phys, bus_addr, size);
+ 		if (ret) {
+ 			dev_warn(dev, "RSVL: failed to declare coherent mem: %d\n", ret);
++			dma_free_attrs(dev, size, pool, bus_addr,
++				       DMA_ATTR_NO_KERNEL_MAPPING);
+ 			break;
+ 		}
+-		dev_info(dev, "RSVL: reserved %lluMB DMA at 0x%llx (bus 0x%llx)\n",
+-			 (u64)size >> 20, (u64)base, (u64)bus_addr);
++		dev_info(dev, "RSVL: %lluMB DMA pool at 0x%llx (bus 0x%llx; firmware suggested 0x%llx)\n",
++			 (u64)size >> 20, (u64)phys, (u64)bus_addr, (u64)base);
+ 		ret = 0;
+ 		break;
+ 	}

@@ -710,7 +710,20 @@ def check_packages(img, repo, family):
              "image/boards/opi6/couchmix-opi6-tune.sh", 0o755),
             ("/etc/systemd/system/couchmix-opi6-tune.service",
              "image/boards/opi6/couchmix-opi6-tune.service", 0o644),
+            ("/etc/modprobe.d/couchmix-opi6.conf",
+             "image/boards/opi6/couchmix-opi6.conf", 0o644),
+            ("/etc/initramfs-tools/hooks/couchmix-opi6",
+             "image/boards/opi6/couchmix-opi6-initramfs-hook", 0o755),
+            ("/etc/profile.d/couchmix-opi6-display.sh",
+             "image/boards/opi6/couchmix-opi6-display.sh", 0o644),
+            ("/usr/local/libexec/couchmix-opi6-stage",
+             "image/boards/opi6/couchmix-opi6-stage.sh", 0o755),
+            ("/etc/systemd/system/couchmix-opi6-stage.service",
+             "image/boards/opi6/couchmix-opi6-stage.service", 0o644),
         ])
+        check("Orange Pi 6 staged bring-up service enabled",
+              img.link("/etc/systemd/system/multi-user.target.wants/couchmix-opi6-stage.service")
+              == "../couchmix-opi6-stage.service")
         check("Orange Pi 6 performance tuning service enabled",
               img.link("/etc/systemd/system/multi-user.target.wants/couchmix-opi6-tune.service")
               == "../couchmix-opi6-tune.service")
@@ -823,7 +836,7 @@ def check_sky1_kernel(img):
         path = f"/usr/lib/firmware/{name}"
         check(f"Sky1 uses upstream {name}", img.run("test", "-s", path).returncode == 0
               and img.run("test", path, "-ef", path + "-upstream").returncode == 0)
-    for module in ("panthor", "snd-soc-sky1-card", "snd-soc-hdmi-codec", "snd-soc-cdns-i2s-mc",
+    for module in ("panthor", "snd-soc-sky1-sound-card", "snd-soc-hdmi-codec", "snd-soc-cdns-i2s-mc",
                    "arm-dma350", "r8169", "sbsa_gwdt", "iwlwifi", "iwlmvm", "rtw89_8852be", "rtw89_8852bu",
                    "mt7921e", "mt7921u", "ath10k_pci", "ath9k_htc", "brcmfmac", "brcmfmac-wcc", "brcmfmac-cyw",
                    "btusb", "btintel", "btrtl", "btmtk", "btqca", "btbcm",
@@ -843,7 +856,9 @@ def check_sky1_kernel(img):
     check("slot A boots the Sky1 kernel via firmware ACPI",
           img.run("test", "-s", f"/boot/vmlinuz-{abi}").returncode == 0
           and slot.startswith(f"linux /boot/vmlinuz-{abi} ") and f"initrd {initrd}" in slot
-          and {"acpi=force", "clk_ignore_unused", "root=PARTUUID=$couchmix_root_uuid", "couchmix.slot=A"}.issubset(slot.split())
+          and {"acpi=force", "clk_ignore_unused", "pd_ignore_unused", "cma=256M",
+               "module_blacklist=cix_virtual", "sky1_stage_hosts",
+               "root=PARTUUID=$couchmix_root_uuid", "couchmix.slot=A"}.issubset(slot.split())
           and "devicetree" not in slot and "efi=noruntime" not in slot)
 
 
@@ -859,15 +874,20 @@ def check_vendor_inputs(img, repo, board, records):
     packages = pins.keys()
     have = dpkg_status(img)
     check(f"{vendor} package versions", all(have.get(pkg) == version for pkg, version in pins.items()))
-    key = f"/usr/share/keyrings/couchmix-{vendor}.gpg"
-    check_root_files(img, repo, [(key, f"image/keys/{vendor}.gpg", 0o644)])
-    source = img.read(f"/etc/apt/sources.list.d/{vendor}.list", "")
-    check(f"{vendor} repository authenticated", f"[signed-by={key}] https://{hostname}" in source)
-    prefs = img.read(f"/etc/apt/preferences.d/60-couchmix-{vendor}", "")
-    expected = {f"Package: {pkg}\nPin: version {pins[pkg]}\nPin-Priority: 990"
-                for pkg in packages}
-    expected.add(f"Package: *\nPin: origin {hostname}\nPin-Priority: -1")
-    check(f"{vendor} repository default-deny and exact exceptions", set(prefs.strip().split("\n\n")) == expected)
+    source = prefs = ""
+    if hostname:
+        key = f"/usr/share/keyrings/couchmix-{vendor}.gpg"
+        check_root_files(img, repo, [(key, f"image/keys/{vendor}.gpg", 0o644)])
+        source = img.read(f"/etc/apt/sources.list.d/{vendor}.list", "")
+        check(f"{vendor} repository authenticated", f"[signed-by={key}] https://{hostname}" in source)
+        prefs = img.read(f"/etc/apt/preferences.d/60-couchmix-{vendor}", "")
+        expected = {f"Package: {pkg}\nPin: version {pins[pkg]}\nPin-Priority: 990"
+                    for pkg in packages}
+        expected.add(f"Package: *\nPin: origin {hostname}\nPin-Priority: -1")
+        check(f"{vendor} repository default-deny and exact exceptions", set(prefs.strip().split("\n\n")) == expected)
+    else:
+        extra_lists = sorted(p.name for p in Path(img.p("/etc/apt/sources.list.d")).glob("*.list"))
+        check("no third-party APT repository configured", not extra_lists, ", ".join(extra_lists))
     if records:
         record = Path(records, "bsp.tsv")
         rows = []
@@ -884,13 +904,18 @@ def check_vendor_inputs(img, repo, board, records):
                 + (((mirror_url(lock, mirror),) * 2,) if mirror else ()))
             for row, lock in zip(rows, locked)))
         policy = Path(records, "apt-policy.txt")
-        check("APT exercised the vendor index and locked candidates", policy.is_file()
-              and vendor_policy(policy.read_text(), hostname, pins))
-        pref_file = Path(records, "apt-preferences.txt")
-        sources = Path(records, "apt-sources.list")
-        check("vendor APT configuration recorded", bool(source and prefs)
-              and pref_file.is_file() and prefs in pref_file.read_text()
-              and sources.is_file() and source in sources.read_text())
+        if hostname:
+            check("APT exercised the vendor index and locked candidates", policy.is_file()
+                  and vendor_policy(policy.read_text(), hostname, pins))
+            pref_file = Path(records, "apt-preferences.txt")
+            sources = Path(records, "apt-sources.list")
+            check("vendor APT configuration recorded", bool(source and prefs)
+                  and pref_file.is_file() and prefs in pref_file.read_text()
+                  and sources.is_file() and source in sources.read_text())
+        else:
+            text = policy.read_text() if policy.is_file() else ""
+            check("locked self-built BSP versions recorded in APT policy",
+                  policy.is_file() and all(f"  Installed: {ver}\n" in text for ver in pins.values()))
 
 
 def check_pi_bluetooth(img):

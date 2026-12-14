@@ -1,0 +1,13 @@
+[Unit]
+Description=Orange Pi 6 staged display, GPU, and wireless bring-up
+DefaultDependencies=no
+After=local-fs.target systemd-udev-settle.service
+Before=getty@tty1.service NetworkManager.service bluetooth.service couchmix-opi6-tune.service multi-user.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/couchmix-opi6-stage
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

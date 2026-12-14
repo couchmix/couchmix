@@ -1,8 +1,15 @@
-Orange Pi 6 is for local testing only. Keep RELEASE=0 until hardware tests
-pass, corresponding source for the exact CIX kernel build is available,
-redistribution has been reviewed and the locked input has a verified mirror.
+Orange Pi 6 (CIX Sky1) BSP provenance
 
-bsp.lock pins the package in the CIX trixie ARM64 Packages index covered by
-the signed InRelease dated 15 June 2026. See sources for the key fingerprint
-and upstream projects. The image uses Debian's Mesa, GRUB and firmware
-packages. It contains no Orange Pi SPI firmware or CIX proprietary GPU stack.
+Kernel: linux-image-7.0.14-couchmix-opi6 (7.0.14-couchmix1, GPL-2.0-only),
+built reproducibly by image/boards/opi6/build-kernel.sh from upstream Linux
+7.0.14, CIX's cix-linux-main patch series (commit 99c1300ff6f8), and the six
+audited Sky1 patches in image/boards/opi6/patches/. Locked by SHA-256 in
+bsp.lock and mirrored with its patch bundle at:
+https://github.com/couchmix/flash-tools/releases/tag/bsp-sky1-7.0.14-couchmix1
+
+Userspace, Mesa, GRUB, and wireless/GPU firmware come exclusively from Debian
+trixie and trixie-backports. No third-party APT repository, Orange Pi SPI
+firmware, or proprietary CIX GPU stack is included.
+
+Keep RELEASE=0 until fresh-card first boot, Ethernet/NVMe/hotplug checks, and
+signed A/B OTA + rollback qualification pass on physical hardware.

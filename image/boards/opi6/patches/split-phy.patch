@@ -1,0 +1,207 @@
+--- a/drivers/phy/cix/phy-cix-pcie.c
++++ b/drivers/phy/cix/phy-cix-pcie.c
+@@ -1,5 +1,6 @@
+ // SPDX-License-Identifier: GPL-2.0
+ 
++#include <linux/acpi.h>
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
+ #include <linux/delay.h>
+@@ -347,6 +348,31 @@
+ 	.reg_read = pcie_phy_regmap_read,
+ };
+ 
++/*
++ * OPI6BiosV0.8 describes the shared PCP2 PHY as PX10, PX11 and PX2P.
++ * PX2P can be wired x1. In that case the advertised link widths add up
++ * to three, but this is still the split x2+x1+x1 PHY. Keep the actual
++ * link widths. Only select its common setup for the exact ACPI layout.
++ */
++static bool cix_pcie_split_x1(struct cix_pcie_phy *pcie_phy)
++{
++	struct acpi_device *adev = ACPI_COMPANION(pcie_phy->dev);
++	u32 lanes = 0;
++	int i;
++
++	if (!adev || !acpi_dev_hid_uid_match(adev, "CIXH2023", 2) ||
++	    pcie_phy->nsubnodes != 3 || pcie_phy->num_lanes != 3)
++		return false;
++	for (i = 0; i < 3; i++) {
++		struct cix_phy_instance *ins = &pcie_phy->phy_instances[i];
++
++		if (ins->num_lanes != 1 || ins->mlane > 2)
++			return false;
++		lanes |= BIT(ins->mlane);
++	}
++	return lanes == GENMASK(2, 0);
++}
++
+ static int pcie_phy_common_init(struct cix_pcie_phy *pcie_phy)
+ {
+ 	int ret;
+@@ -355,7 +381,9 @@
+ 		ret = regmap_multi_reg_write(pcie_phy->phy_regmap, pcie_x8, ARRAY_SIZE(pcie_x8));
+ 	} else if (pcie_phy->num_lanes == X4 && (pcie_phy->nsubnodes == 1)) {
+ 		ret = regmap_multi_reg_write(pcie_phy->phy_regmap, pcie_x4, ARRAY_SIZE(pcie_x4));
+-	} else if (pcie_phy->num_lanes == X4) {
++	} else if (pcie_phy->num_lanes == X4 || cix_pcie_split_x1(pcie_phy)) {
++		dev_info(pcie_phy->dev, "using split PHY setup with %u active lanes\n",
++			 pcie_phy->num_lanes);
+ 		ret = regmap_multi_reg_write(pcie_phy->phy_regmap, pcie_x211, ARRAY_SIZE(pcie_x211));
+ 	} else {
+ 		dev_err(pcie_phy->dev, "Invalid Phy Config\n");
+@@ -400,7 +428,7 @@
+ {
+ 	struct cix_phy_instance *ins = phy_get_drvdata(phy);
+ 	struct cix_pcie_phy *pcie_phy = dev_get_drvdata(phy->dev.parent);
+-	int ret;
++	int ret = 0;
+ 
+ 	mutex_lock(&pcie_phy->mutex);
+ 
+@@ -428,7 +456,7 @@
+ {
+ 	struct cix_phy_instance *ins = phy_get_drvdata(phy);
+ 	struct cix_pcie_phy *pcie_phy = dev_get_drvdata(phy->dev.parent);
+-	int Index, ret;
++	int Index, ret = 0;
+ 
+ 	mutex_lock(&pcie_phy->mutex);
+ 	//TODO Implement Link Disable
+@@ -444,7 +472,7 @@
+ 		}
+ 	}
+ 
+-	if (Index == pcie_phy->nsubnodes && pcie_phy->already_configured) {
++	if (Index == pcie_phy->nsubnodes && pcie_phy->powered) {
+ 		pcie_phy_common_exit(pcie_phy);
+ 	}
+ 
+--- a/drivers/pci/controller/cadence/pci-sky1-cix.h
++++ b/drivers/pci/controller/cadence/pci-sky1-cix.h
+@@ -160,6 +160,13 @@
+ 	struct phy *pcie_phy;
+ 	struct workqueue_struct *wk;
+ 	struct delayed_work wk_handler;
++	/* A failed asynchronous probe also runs the remove callback. */
++	bool refclk_on;
++	bool phy_initialized;
++	bool ctrl_powered;
++	bool phy_powered;
++	bool phy_released;
++	bool irq_enabled;
+ 	bool is_probe;
+ };
+ 
+--- a/drivers/pci/controller/cadence/pci-sky1-cix.c
++++ b/drivers/pci/controller/cadence/pci-sky1-cix.c
+@@ -898,6 +898,7 @@
+ 				sky1_pcie_set_bits32(strap_addr, 0x100);
+ 				ret = readl_poll_timeout(status_addr, read, !!(read&0x200), 5, 100);
+ 				if (ret) {
++					mutex_unlock(&sky1_init_mutex);
+ 					dev_err(dev, "Set pwr en err, 0x%x\n", read);
+ 					return -ETIMEDOUT;
+ 				}
+@@ -2004,6 +2005,7 @@
+ 	sky1_pcie_set_axcache(pcie);
+ 
+ 	sky1_pcie_set_refclk(pcie, true);
++	pcie->refclk_on = true;
+ 
+ 	ret = phy_init(pcie->pcie_phy);
+ 	if (ret < 0) {
+@@ -2011,6 +2013,7 @@
+ 		goto err_pcie_reset;
+ 	}
+ 
++	pcie->phy_initialized = true;
+ 	ret = sky1_pcie_ctrl_set_rstn(pcie, true);
+ 	if (ret < 0)
+ 		goto err_pcie_reset;
+@@ -2018,19 +2021,23 @@
+ 	ret = sky1_pcie_set_pwr_en(pcie, true);
+ 	if (ret < 0)
+ 		goto err_pcie_reset;
++	pcie->ctrl_powered = true;
+ 
+ 	if ((pcie->plat != PCIE_PLAT_FPGA) && (pcie->plat != PCIE_PLAT_EMU)) {
+ 		ret = phy_power_on(pcie->pcie_phy);
+ 		if (ret < 0) {
+ 			phy_exit(pcie->pcie_phy);
++			pcie->phy_initialized = false;
+ 			goto err_pcie_reset;
+ 		}
++		pcie->phy_powered = true;
+ 	}
+ 
+ 	ret = sky1_pcie_phy_rst(pcie, 0x1);
+ 	if (ret < 0)
+ 		goto err_pcie_reset;
+ 
++	pcie->phy_released = true;
+ 	ret = sky1_pcie_wait_phy_ready(pcie);
+ 	if (ret < 0)
+ 		goto err_pcie_reset;
+@@ -2371,6 +2378,7 @@
+ 		goto err_ecam_free;
+ 	}
+ 	sky1_pcie_enable_irq(pcie, true);
++	pcie->irq_enabled = true;
+ 
+ 	ret = cdns_pcie_hpa_host_setup(rc);
+ 	if (ret < 0)
+@@ -2400,6 +2408,7 @@
+ 	return 0;
+ 
+ err_ecam_free:
++	dev_err(dev, "PCIe host initialization failed: %d\n", ret);
+ 	device_release_driver(dev);
+ 	return ret;
+ }
+@@ -2551,25 +2560,30 @@
+ 	struct sky1_pcie *pcie = platform_get_drvdata(pdev);
+ 	struct device *dev = &pdev->dev;
+ 
+-	sky1_pcie_enable_irq(pcie, false);
++	/* The RP register bank faults until the PHY is ready. */
++	if (pcie->irq_enabled)
++		sky1_pcie_enable_irq(pcie, false);
+ 	pci_ecam_free(pcie->cfg);
+ 	pm_runtime_put(dev);
+ 	pm_runtime_disable(dev);
+ 	sky1_pcie_debugfs_exit(pcie);
+ 	sky1_pcie_en_ep_on(pcie, false);
+ 	sky1_pcie_en_ep_power(pcie, false);
+-	phy_power_off(pcie->pcie_phy);
+-	phy_exit(pcie->pcie_phy);
++	if (pcie->phy_powered)
++		phy_power_off(pcie->pcie_phy);
++	if (pcie->phy_initialized)
++		phy_exit(pcie->pcie_phy);
+ 	sky1_pcie_ctrl_set_axi_clk_en(pcie, false);
+ 	sky1_pcie_ctrl_set_apb_clk_en(pcie, false);
+ 	sky1_pcie_ctrl_set_refclk_b_en(pcie, false);
+ 	sky1_pcie_reset_ep_assert(pcie);
+-	if (sky1_pcie_is_x211(pcie)) {
++	if (pcie->phy_released && sky1_pcie_is_x211(pcie)) {
+ 		mutex_lock(&sky1_init_mutex);
+ 		atomic_dec(&x211_phy_rst_finish_cnt);
+ 		mutex_unlock(&sky1_init_mutex);
+ 	}
+-	sky1_pcie_set_pwr_en(pcie, false);
++	if (pcie->ctrl_powered)
++		sky1_pcie_set_pwr_en(pcie, false);
+ 	sky1_pcie_ctrl_set_rstn(pcie, false);
+ 	if (!sky1_pcie_is_x211(pcie))
+ 		sky1_pcie_phy_rst(pcie, 0x0);
+@@ -2579,7 +2593,8 @@
+ 	if (atomic_read(&x211_phy_rst_finish_cnt) == 0)
+ 		sky1_pcie_clear_x211_cnt();
+ 	mutex_unlock(&sky1_init_mutex);
+-	sky1_pcie_set_refclk(pcie, false);
++	if (pcie->refclk_on)
++		sky1_pcie_set_refclk(pcie, false);
+ 	if (pcie->is_probe) {
+ 		list_del(&pcie->list);
+ 		if (list_empty(&sky1_pcie_list))

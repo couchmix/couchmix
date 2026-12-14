@@ -26,6 +26,9 @@ def vendor_pins(repo, board):
     elif vendor == "cix":
         host = "archive.cixtech.com"
         allowed = [row for row in locked if row["package"].startswith("linux-image-")]
+    elif vendor == "couchmix":
+        host = ""
+        allowed = [row for row in locked if row["filename"].endswith(".deb")]
     else:
         raise ValueError(f"unknown vendor APT configuration for {board}")
     return vendor, host, locked, {row["package"]: row["version"] for row in allowed}
@@ -75,17 +78,23 @@ def record(board):
     versions = {}
     if "BSP_LOCK" in profiles(repo)[board]:
         vendor, host, locked, versions = vendor_pins(repo, board)
-        # Debian's lists already match the base and the installed BSP. Refresh
-        # only the authenticated vendor index after its source and pins exist.
-        subprocess.run(["apt-get", "--error-on=any", "-qq", "-o", "Acquire::Retries=3",
-                        "-o", f"Dir::Etc::sourcelist=sources.list.d/{vendor}.list",
-                        "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=false", "update"],
-                       check=True, stdout=sys.stderr)
+        if host:
+            # Debian's lists already match the base and the installed BSP. Refresh
+            # only the authenticated vendor index after its source and pins exist.
+            subprocess.run(["apt-get", "--error-on=any", "-qq", "-o", "Acquire::Retries=3",
+                            "-o", f"Dir::Etc::sourcelist=sources.list.d/{vendor}.list",
+                            "-o", "Dir::Etc::sourceparts=-", "-o", "APT::Get::List-Cleanup=false", "update"],
+                           check=True, stdout=sys.stderr)
         packages.extend(row["package"] for row in locked if row["arch"] != "source")
     policy = subprocess.check_output(["apt-cache", "policy"], text=True)
     policy += subprocess.check_output(["apt-cache", "policy", *packages], text=True)
-    if versions and not vendor_policy(policy, host, versions):
+    if versions and host and not vendor_policy(policy, host, versions):
         raise ValueError(f"APT did not apply the default deny and locked BSP versions for {host}:\n{policy}")
+    if versions and not host:
+        for package, version in versions.items():
+            block = package_block(policy, package)
+            if f"  Installed: {version}\n" not in block:
+                raise ValueError(f"Locked local BSP package {package} {version} is not installed:\n{block}")
     for package in USERSPACE:
         installed = re.search(r"^  Installed: (.+)$", package_block(policy, package), re.M)
         if not installed or not debian_candidate(policy, package, installed[1], package in MESA):

@@ -1,0 +1,96 @@
+--- a/drivers/irqchip/irq-sky1-pdc.c
++++ b/drivers/irqchip/irq-sky1-pdc.c
+@@ -206,7 +206,7 @@
+ }
+ 
+ #ifdef CONFIG_ACPI
+-static int __init sky1_acpi_pdc_irqchip_init(struct platform_device *pdev)
++static int sky1_acpi_pdc_irqchip_init(struct platform_device *pdev)
+ {
+ 	struct irq_domain *domain;
+ 	struct pdcv1_irqchip_data *cd;
+@@ -221,16 +221,16 @@
+ 	struct resource *res_dp = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+ 	cd->pdc_base = devm_ioremap_resource(&pdev->dev, res_dp);
+ 	if (IS_ERR(cd->pdc_base)) {
++		int err = PTR_ERR(cd->pdc_base);
+ 		pr_err("%pACPI: unable to map pdc registers\n", pdev);
+ 		kfree(cd);
+-		return PTR_ERR(cd->pdc_base);
++		return err;
+ 	}
+ 
+ 	domain = acpi_irq_create_hierarchy(0, PDC_MAX_IRQS, pdev->dev.fwnode,
+ 					   &pdcv1_irqchip_data_domain_ops, cd);
+ 
+ 	if (!domain) {
+-		iounmap(cd->pdc_base);
+ 		kfree(cd);
+ 		return -ENOMEM;
+ 	}
+--- a/drivers/clocksource/timer-sky1-gpt.c
++++ b/drivers/clocksource/timer-sky1-gpt.c
+@@ -165,7 +165,7 @@
+ 	.flags	= CLOCK_SOURCE_IS_CONTINUOUS,
+ };
+ 
+-static int __init sky1_clocksource_init(struct sky1_timer *sky1tm)
++static int sky1_clocksource_init(struct sky1_timer *sky1tm)
+ {
+ 	unsigned int c = clk_get_rate(sky1tm->tclk);
+ 	void __iomem *reg = sky1tm->base + FREE_CNT;
+@@ -279,7 +279,7 @@
+ 	return IRQ_HANDLED;
+ }
+ 
+-static int __init sky1_clockevent_init(struct sky1_timer *sky1tm)
++static int sky1_clockevent_init(struct sky1_timer *sky1tm)
+ {
+ 	struct clock_event_device *ced = &sky1tm->ced;
+ 
+--- a/drivers/gpu/drm/cix/dptx/trilin_dptx.c
++++ b/drivers/gpu/drm/cix/dptx/trilin_dptx.c
+@@ -349,7 +349,7 @@
+ 
+ static int trilin_dp_update_vs_emph_phy_config(struct trilin_dp *dp)
+ {
+-	int ret;
++	int ret = 0;
+ 	u8 train;
+ 	union phy_configure_opts opts = { 0 };
+ 	struct trilin_phy_t *phy = &dp->phy;
+--- a/sound/hda/controllers/cix-ipbloq.c
++++ b/sound/hda/controllers/cix-ipbloq.c
+@@ -406,10 +406,8 @@
+ 		 * allocation.
+ 		 */
+ 		map = kcalloc(2, sizeof(*map), GFP_KERNEL);
+-		if (!map) {
+-			err = -ENOMEM;
+-			goto out_free_device;
+-		}
++		if (!map)
++			return -ENOMEM;
+ 		map[0].cpu_start = CIX_HDA_DMA_CPU_START;
+ 		map[0].dma_start = CIX_HDA_DMA_DEV_START;
+ 		map[0].size = CIX_HDA_DMA_SIZE;
+--- a/sound/soc/cix/card-utils.c
++++ b/sound/soc/cix/card-utils.c
+@@ -170,6 +170,8 @@
+ 		} else if (sample_rate == 192000) {
+ 			mclk_fs = 256;
+ 			mclk_div = 0;
++		} else {
++			return -EINVAL;
+ 		}
+ 
+ 		mclk_parent = link_info->clks[AUDIO_CLK0];
+@@ -189,6 +191,8 @@
+ 		} else if (sample_rate == 176400) {
+ 			mclk_fs = 256;
+ 			mclk_div = 0;
++		} else {
++			return -EINVAL;
+ 		}
+ 
+ 		mclk_parent = link_info->clks[AUDIO_CLK2];

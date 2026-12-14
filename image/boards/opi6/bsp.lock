@@ -1,2 +1,2 @@
 package	version	arch	sha256	size	filename	upstream
-linux-image-7.0.0-generic	7.0.0-g972eaec2228c-1	arm64	188363ce8a05406375e2b2cd4aafb7d63c94391d9af85b020cab142deccb2075	103377716	linux-image-7.0.0-generic_7.0.0-g972eaec2228c-1_arm64.deb	https://archive.cixtech.com/debian/pool/main/l/linux-upstream/linux-image-7.0.0-generic_7.0.0-g972eaec2228c-1_arm64.deb
+linux-image-7.0.14-couchmix-opi6	7.0.14-couchmix1	arm64	0f0455132ae42758e8226c06b588a7221cdb8cbddb51ade48d041bf77fa07a8d	93722708	linux-image-7.0.14-couchmix-opi6_7.0.14-couchmix1_arm64.deb	https://github.com/couchmix/flash-tools/releases/download/bsp-sky1-7.0.14-couchmix1/linux-image-7.0.14-couchmix-opi6_7.0.14-couchmix1_arm64.deb

@@ -83,11 +83,21 @@ class OrangePi6(unittest.TestCase):
         self.assertIn("ExecStart=/usr/local/libexec/couchmix-opi6-tune", svc)
         self.assertIn("WantedBy=multi-user.target", svc)
 
-        order = REPO / "image/spike/opi6/kernel/overlay/scripts/init-premount/ORDER"
-        subprocess.run(["/bin/sh", "-n", str(order)], check=True)
-        order_text = order.read_text()
-        self.assertIn("/run/systemd/user.conf.d/", order_text)
-        self.assertIn("/run/systemd/user/pipewire.service.d/", order_text)
+        stage_sh = board / "couchmix-opi6-stage.sh"
+        subprocess.run(["/bin/sh", "-n", str(stage_sh)], check=True)
+        subprocess.run(["/bin/sh", "-n", str(board / "couchmix-opi6-initramfs-hook")], check=True)
+        subprocess.run(["/bin/sh", "-n", str(board / "couchmix-opi6-display.sh")], check=True)
+        subprocess.run(["bash", "-n", str(board / "build-kernel.sh")], check=True)
+
+        stage_svc = (board / "couchmix-opi6-stage.service").read_text()
+        self.assertIn("ExecStart=/usr/local/libexec/couchmix-opi6-stage", stage_svc)
+        self.assertIn("Before=getty@tty1.service NetworkManager.service bluetooth.service couchmix-opi6-tune.service", stage_svc)
+
+        modprobe_cfg = (board / "couchmix-opi6.conf").read_text()
+        for mod in ("cix_virtual", "linlon_dp", "trilin_dpsub", "panthor"):
+            self.assertIn(f"blacklist {mod}", modprobe_cfg)
+
+        self.assertLess("couchmix-opi6-display.sh", "couchmix-session.sh")
 
         # Exercise couchmix-opi6-tune.sh against a mocked sysfs/proc tree.
         with tempfile.TemporaryDirectory() as tmp:
@@ -195,26 +205,100 @@ class OrangePi6(unittest.TestCase):
             self.assertEqual((gpu_df / "governor").read_text().strip(), "simple_ondemand")
             self.assertEqual((gpu_df / "min_freq").read_text().strip(), "72000000")
 
+    def test_stage_service_probes_sky1_display_gpu_and_radio_and_noops_elsewhere(self):
+        stage_sh = REPO / "image/boards/opi6/couchmix-opi6-stage.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            calls = root / "calls.log"
+            (bin_dir / "modprobe").write_text(f'#!/bin/sh\necho "modprobe $*" >> "{calls}"\n')
+            (bin_dir / "modprobe").chmod(0o755)
+            (bin_dir / "sleep").write_text(f'#!/bin/sh\necho "sleep $*" >> "{calls}"\n')
+            (bin_dir / "sleep").chmod(0o755)
+
+            # Non-Sky1 (container / QEMU): no-op cleanly with zero calls.
+            sys_empty = root / "sys-empty"
+            proc_empty = root / "proc-empty"
+            run_empty = root / "run-empty"
+            for d in (sys_empty, proc_empty, run_empty):
+                d.mkdir()
+            base_env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "MODPROBE": str(bin_dir / "modprobe"),
+                "SLEEP": str(bin_dir / "sleep"),
+            }
+            subprocess.run(["/bin/sh", str(stage_sh)], env={
+                **base_env, "SYSFS_ROOT": str(sys_empty), "PROC_ROOT": str(proc_empty), "RUN_ROOT": str(run_empty),
+            }, check=True)
+            self.assertFalse(calls.exists())
+            self.assertFalse((run_empty / "systemd").exists())
+
+            # Sky1 hardware with Panthor and deferred radio slot.
+            sys_hw = root / "sys-hw"
+            proc_hw = root / "proc-hw"
+            run_hw = root / "run-hw"
+            for rel in (
+                "bus/platform/devices/CIXH5010:04",
+                "bus/platform/devices/CIXH5000:00",
+                "bus/platform/devices/sky1-pcie.2.auto",
+                "bus/platform/devices/sky1-pcie.4.auto",
+                "class/drm/renderD128/device",
+            ):
+                (sys_hw / rel).mkdir(parents=True)
+            (sys_hw / "class/drm/renderD128/device/driver").symlink_to("/sys/bus/platform/drivers/panthor")
+            (sys_hw / "bus/platform/devices/sky1-pcie.2.auto/driver_override").write_text("sky1-port-pending\n")
+            (sys_hw / "bus/platform/devices/sky1-pcie.4.auto/driver_override").write_text("sky1-radio-pending\n")
+            (sys_hw / "bus/platform/drivers_probe").write_text("")
+            proc_hw.mkdir()
+            (proc_hw / "uptime").write_text("12.50 20.00\n")
+            run_hw.mkdir()
+            subprocess.run(["/bin/sh", str(stage_sh)], env={
+                **base_env, "SYSFS_ROOT": str(sys_hw), "PROC_ROOT": str(proc_hw), "RUN_ROOT": str(run_hw),
+            }, check=True)
+            self.assertEqual(calls.read_text().splitlines(), [
+                "modprobe linlon_dp",
+                "sleep 1",
+                "modprobe trilin_dpsub",
+                "sleep 1",
+                "modprobe panthor",
+                "modprobe btusb",
+                "modprobe iwlwifi",
+            ])
+            self.assertEqual((sys_hw / "bus/platform/devices/sky1-pcie.4.auto/driver_override").read_text().strip(),
+                             "sky1-pcie-cix")
+            self.assertEqual((sys_hw / "bus/platform/devices/sky1-pcie.2.auto/driver_override").read_text().strip(),
+                             "sky1-port-pending")
+            self.assertEqual((sys_hw / "bus/platform/drivers_probe").read_text().strip(), "sky1-pcie.4.auto")
+            self.assertFalse((run_hw / "systemd/user/couchmix-launcher.service.d/cmx-raster.conf").exists())
+
+            # Sky1 hardware without Panthor render node falls back to software Qt.
+            (sys_hw / "class/drm/renderD128/device/driver").unlink()
+            (sys_hw / "bus/platform/devices/sky1-pcie.4.auto/driver_override").write_text("sky1-pcie-cix\n")
+            calls.unlink()
+            subprocess.run(["/bin/sh", str(stage_sh)], env={
+                **base_env, "SYSFS_ROOT": str(sys_hw), "PROC_ROOT": str(proc_hw), "RUN_ROOT": str(run_hw),
+            }, check=True)
+            fallback = (run_hw / "systemd/user/couchmix-launcher.service.d/cmx-raster.conf").read_text()
+            self.assertIn("QT_QUICK_BACKEND=software", fallback)
+            self.assertIn("LIBGL_ALWAYS_SOFTWARE=1", fallback)
+
     def test_session_uses_the_card_with_the_tv_and_panthor_when_present(self):
         # Each Linlon controller has a separate DRM device. Reproduce the
         # five controllers observed on BIOS 0.8, then vary probe order,
         # checking both software fallback and hardware Panthor render selection.
-        profile = REPO / "image/spike/opi6/kernel/overlay/opi6-profile"
+        profile = REPO / "image/boards/opi6/couchmix-opi6-display.sh"
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            results = root / "couchmix/results"
-            results.mkdir(parents=True)
-            log = results / "labwc.log"
             for name, body in (
                 ("id", "echo couchmix"),
                 ("tty", "echo /dev/tty1"),
-                ("labwc", 'echo "${WLR_RENDERER:-auto} ${LIBGL_ALWAYS_SOFTWARE:-0} ${WLR_DRM_DEVICES:-auto} ${WLR_RENDER_DRM_DEVICE:-none}"'),
             ):
                 tool = root / name
                 tool.write_text("#!/bin/sh\n" + body + "\n")
                 tool.chmod(0o755)
-            script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/')
-            script = script.replace("/dev/dri/", '"$HOME"/')
+            probe = '\necho "${WLR_RENDERER:-auto} ${LIBGL_ALWAYS_SOFTWARE:-0} ${WLR_DRM_DEVICES:-auto} ${WLR_RENDER_DRM_DEVICE:-none}"\n'
+            script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/').replace("/dev/dri/", '"$HOME"/') + probe
             for n in range(5):
                 (root / f"card{n}").symlink_to("/dev/null")
             outputs = ["card0-DP-1", "card1-DP-2", "card2-eDP-1", "card3-DP-3", "card4-DP-4"]
@@ -227,31 +311,26 @@ class OrangePi6(unittest.TestCase):
                     for output in outputs:
                         status = "connected" if output == active else "disconnected"
                         (root / output / "status").write_text(status + "\n")
-                    subprocess.run(["/bin/sh", "-ec", script], env=env, check=True)
+                    out = subprocess.check_output(["/bin/sh", "-ec", script], env=env, text=True).strip()
                     device = root / expected if expected else "auto"
-                    self.assertEqual(log.read_text().splitlines()[-1], f"pixman 1 {device} none")
+                    self.assertEqual(out, f"pixman 1 {device} none")
 
             # Add a Panthor render node and verify hardware compositing is selected.
             rnode = root / "renderD128"
             (rnode / "device").mkdir(parents=True)
             (rnode / "device/driver").symlink_to("/sys/bus/platform/drivers/panthor")
-            # /dev/dri/renderD128 needs to be a character device for [ -c ]; use /dev/null via a separate dir.
             devdir = root / "dri"
             devdir.mkdir()
             for n in range(5):
                 (devdir / f"card{n}").symlink_to("/dev/null")
             (devdir / "renderD128").symlink_to("/dev/null")
-            hw_script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/')
-            hw_script = hw_script.replace("/dev/dri/", '"$HOME"/dri/')
+            hw_script = profile.read_text().replace("/sys/class/drm/", '"$HOME"/').replace("/dev/dri/", '"$HOME"/dri/') + probe
             for output in outputs:
                 (root / output / "status").write_text("connected\n" if output == "card4-DP-4" else "disconnected\n")
-            subprocess.run(["/bin/sh", "-ec", hw_script], env=env, check=True)
-            self.assertEqual(
-                log.read_text().splitlines()[-1],
-                f"auto 0 {devdir / 'card4'} {devdir / 'renderD128'}",
-            )
+            out = subprocess.check_output(["/bin/sh", "-ec", hw_script], env=env, text=True).strip()
+            self.assertEqual(out, f"auto 0 {devdir / 'card4'} {devdir / 'renderD128'}")
 
-    def test_manual_build_only_and_only_kernel_pinned_from_cix(self):
+    def test_manual_build_only_and_self_built_kernel_pinned_from_mirror(self):
         with patch.object(sys, "path", [str(REPO / "image"), *sys.path]):
             import apt_policy
             import board_matrix
@@ -263,13 +342,15 @@ class OrangePi6(unittest.TestCase):
                          [{"board": "opi6", "arch": "arm64", "runner": "ubuntu-24.04-arm"}])
         with self.assertRaisesRegex(ValueError, "unavailable"):
             board_matrix.matrix(REPO, "opi6", release=True)
+        meta = board_matrix.profiles(REPO)["opi6"]
+        self.assertTrue(meta["BSP_MIRROR"].startswith("https://github.com/couchmix/flash-tools/releases/download/bsp-sky1-"))
         vendor, host, locked, pins = apt_policy.vendor_pins(REPO, "opi6")
-        self.assertEqual((vendor, host), ("cix", "archive.cixtech.com"))
+        self.assertEqual((vendor, host), ("couchmix", ""))
         kernel, = locked
-        self.assertTrue(kernel["package"].startswith("linux-image-"))
+        self.assertEqual(kernel["package"], "linux-image-7.0.14-couchmix-opi6")
         self.assertEqual(kernel["arch"], "arm64")
         self.assertEqual(pins, {kernel["package"]: kernel["version"]})
-        self.assertTrue(kernel["upstream"].startswith("https://archive.cixtech.com/debian/"))
+        self.assertTrue(kernel["upstream"].startswith(meta["BSP_MIRROR"] + "/"))
 
     @unittest.skipUnless(shutil.which("sfdisk"), "requires sfdisk")
     def test_firstboot_only_grows_data_on_a_standalone_esp_disk(self):

@@ -82,7 +82,8 @@ class BoardRegistryConsistency(unittest.TestCase):
                 if "BSP_LOCK" in meta:
                     self.assertTrue(meta.get("BSP_VENDOR"), f"{board} sets BSP_LOCK without BSP_VENDOR")
                     vendor, host, locked, pins = apt_policy.vendor_pins(REPO, board)
-                    self.assertTrue(vendor and host and locked and pins)
+                    self.assertTrue(vendor and locked and pins)
+                    self.assertEqual(bool(host), vendor != "couchmix")
 
                 slot_path = board_dir / "slot.py"
                 self.assertTrue(slot_path.is_file(), f"missing or broken slot.py for {board}")

@@ -1,6 +1,6 @@
 [Unit]
 Description=Orange Pi 6 CPU, GPU, IRQ, and memory performance tuning
-After=local-fs.target
+After=local-fs.target couchmix-opi6-stage.service
 Before=getty@tty1.service multi-user.target
 
 [Service]

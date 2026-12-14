@@ -19,7 +19,7 @@
     "grow_data": true,
     "shared_disk": false,
     "esp_sector_size": 512,
-    "kargs": "acpi=force clk_ignore_unused rt_group_sched=0 console=tty1"
+    "kargs": "acpi=force clk_ignore_unused pd_ignore_unused cma=256M rt_group_sched=0 console=tty1 consoleblank=0 log_buf_len=512K module_blacklist=cix_virtual sky1_stage_hosts systemd.show_status=0"
   },
   "install": {
     "method": "disk"
