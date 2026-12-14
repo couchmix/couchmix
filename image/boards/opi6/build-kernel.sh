@@ -5,7 +5,7 @@
 set -euo pipefail
 
 export LC_ALL=C ARCH=arm64 LLVM=-19
-export KBUILD_BUILD_HOST=couchmix KBUILD_BUILD_USER=builder KBUILD_BUILD_VERSION=1
+export KBUILD_BUILD_HOST=couchmix KBUILD_BUILD_USER=builder KBUILD_BUILD_VERSION=2
 export KBUILD_BUILD_TIMESTAMP="2026-12-14 00:00:00 UTC"
 export SOURCE_DATE_EPOCH=1797206400
 
@@ -20,7 +20,7 @@ cix_rev=99c1300ff6f8a1a457d5055782dc21fd5705c780
 localver="-couchmix-opi6"
 release="${version}${localver}"
 pkg_name="linux-image-${release}"
-pkg_version="${version}-couchmix1"
+pkg_version="${version}-couchmix2"
 jobs=${JOBS:-$(nproc)}
 
 fetch() {
@@ -51,6 +51,7 @@ patches=(
     split-phy.patch
     sky1-gpu.patch
     hda-dma-pool.patch
+    sbsa-uart-optional-clk.patch
 )
 for change in "$cix"/patches-7.0/*.patch; do
     patch -s -p1 --batch --forward <"$change"

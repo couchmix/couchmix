@@ -1,0 +1,26 @@
+--- a/drivers/tty/serial/amba-pl011.c
++++ b/drivers/tty/serial/amba-pl011.c
+@@ -3222,7 +3222,7 @@
+ 	if (!uap)
+ 		return -ENOMEM;
+ 
+-	uap->clk = devm_clk_get(&pdev->dev, "uartclk");
++	uap->clk = devm_clk_get_optional(&pdev->dev, "uartclk");
+ 	if (IS_ERR(uap->clk)) {
+ 		dev_err(&pdev->dev, "uart get clk failed\n");
+ 		return PTR_ERR(uap->clk);
+@@ -3239,12 +3239,12 @@
+ 		uap->vendor = &vendor_qdt_qdf2400_e44;
+ 	} else
+ #endif
+-		uap->vendor = &vendor_arm;
++		uap->vendor = uap->clk ? &vendor_arm : &vendor_sbsa;
+ 
+ 	uap->reg_offset	= uap->vendor->reg_offset;
+ 	uap->fifosize	= 32;
+ 	uap->port.iotype = uap->vendor->access_32b ? UPIO_MEM32 : UPIO_MEM;
+-	uap->port.ops	= &amba_pl011_pops;
++	uap->port.ops	= uap->clk ? &amba_pl011_pops : &sbsa_uart_pops;
+ 	uap->fixed_baud = baudrate;
+ 
+ 	snprintf(uap->type, sizeof(uap->type), "SBSA");

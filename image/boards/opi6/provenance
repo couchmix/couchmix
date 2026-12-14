@@ -1,11 +1,11 @@
 Orange Pi 6 (CIX Sky1) BSP provenance
 
-Kernel: linux-image-7.0.14-couchmix-opi6 (7.0.14-couchmix1, GPL-2.0-only),
+Kernel: linux-image-7.0.14-couchmix-opi6 (7.0.14-couchmix2, GPL-2.0-only),
 built reproducibly by image/boards/opi6/build-kernel.sh from upstream Linux
-7.0.14, CIX's cix-linux-main patch series (commit 99c1300ff6f8), and the six
+7.0.14, CIX's cix-linux-main patch series (commit 99c1300ff6f8), and the
 audited Sky1 patches in image/boards/opi6/patches/. Locked by SHA-256 in
 bsp.lock and mirrored with its patch bundle at:
-https://github.com/couchmix/flash-tools/releases/tag/bsp-sky1-7.0.14-couchmix1
+https://github.com/couchmix/flash-tools/releases/tag/bsp-sky1-7.0.14-couchmix2
 
 Userspace, Mesa, GRUB, and wireless/GPU firmware come exclusively from Debian
 trixie and trixie-backports. No third-party APT repository, Orange Pi SPI

@@ -1,4 +1,4 @@
-Couchmix Orange Pi 6 kernel (linux-image-7.0.14-couchmix-opi6 7.0.14-couchmix1, GPL-2.0-only)
+Couchmix Orange Pi 6 kernel (linux-image-7.0.14-couchmix-opi6 7.0.14-couchmix2, GPL-2.0-only)
 Built reproducibly by image/boards/opi6/build-kernel.sh from:
 - Upstream Linux 7.0.14 (SHA-256 de9999b784d2293f00d39c62d8f92a08ab8a54bc4e80ffd250a0c09cb07a0f98)
   https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.0.14.tar.xz
@@ -7,7 +7,7 @@ Built reproducibly by image/boards/opi6/build-kernel.sh from:
 - Couchmix Sky1 board patches (image/boards/opi6/patches/)
   https://github.com/couchmix/couchmix/tree/main/image/boards/opi6/patches
 - Mirrored binary package and patch bundle:
-  https://github.com/couchmix/flash-tools/releases/tag/bsp-sky1-7.0.14-couchmix1
+  https://github.com/couchmix/flash-tools/releases/tag/bsp-sky1-7.0.14-couchmix2
 
 Debian trixie-backports firmware-misc-nonfree, firmware-atheros, firmware-brcm80211,
 firmware-iwlwifi, firmware-mediatek and firmware-realtek
