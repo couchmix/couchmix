@@ -1,6 +1,6 @@
 ---
 title: SDL3
-description: Change how the SDL3 starter plays, run it on your computer and compile for either console processor.
+description: The Couchmix SDL3 starter gives each controller a character. Edit the C source and run couchmix dev to rebuild for the paired console.
 ---
 
 The [starter game](/docs/start/first-game/) draws a character for each

@@ -1,6 +1,6 @@
 ---
 title: Play an itch.io game
-description: Find a game, connect your profile with a phone, try a demo and install the full version. Includes account recovery and parental controls.
+description: On a preview console, search for a public itch.io game by address without signing in. Installs require a compatible package and a console with sign-in enabled.
 ---
 
 On a console with the itch.io preview, enter the game's address in

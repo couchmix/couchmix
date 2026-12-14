@@ -3,6 +3,7 @@ import { Icon } from '@astrojs/starlight/components';
 import SocialIcons from '@astrojs/starlight/components/SocialIcons.astro';
 import SiteTitle from '../components/SiteTitle.astro';
 import Install from '../components/Install.mdx';
+import Metadata from '../components/Metadata.astro';
 import sofa from '../assets/developer-sofa.webp';
 import '../styles/home.css';
 import '../styles/code.css';
@@ -10,7 +11,7 @@ import '../styles/code.css';
 const title = 'Couchmix Developers — Make games for the couch';
 const description = 'Build 2D and 3D games for Couchmix. Install the dev kit, playtest on your TV and publish your game.';
 const home = new URL('/', Astro.site);
-const docs = new URL('/docs/', home);
+const llms = new URL('/llms.txt', home);
 const guides = [
   { label: 'Your first game', href: '/docs/start/first-game/', icon: 'rocket' },
   { label: 'Build with Godot', href: '/docs/build/godot/', icon: 'puzzle' },
@@ -35,6 +36,12 @@ const guides = [
     <meta property="og:description" content={description} />
     <meta property="og:url" content={home} />
     <meta property="og:image" content={new URL('/og-card.png', home)} />
+    <meta property="og:site_name" content="Couchmix Developers" />
+    <meta property="og:locale" content="en" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Couchmix. A modern, open console for players and builders." />
+    <Metadata title={title} description={description} />
     <meta name="twitter:card" content="summary_large_image" />
   </head>
   <body>
@@ -97,7 +104,7 @@ const guides = [
             </button>
           </div>
           <p id="prompt">
-            Help me set up the Couchmix dev kit using <a href="/docs/">{docs.href}</a> as a guide.
+            Help me set up the Couchmix dev kit using <a href="/llms.txt">{llms.href}</a> as a guide.
             In a fresh workspace, run <code>couchmix new star-hop --agents</code>.
             Give each player a double jump with a trail of stars.
             Run <code>couchmix check</code> in star-hop, then show me how to playtest on my TV with <code>couchmix dev</code>.
@@ -120,6 +127,7 @@ const guides = [
       <span class="legal">© 2026 Weldloop LLC</span>
       <a href="https://couchmix.gg/">couchmix.gg <Icon name="external" /></a>
       <a href="/docs/">Docs</a>
+      <a href="/markdown/">Markdown</a>
       <a href="https://couchmix.gg/privacy/">Privacy <Icon name="external" /></a>
       <a href="https://couchmix.gg/discord/">Discord <Icon name="external" /></a>
       <a href="https://github.com/couchmix/couchmix">GitHub <Icon name="external" /></a>

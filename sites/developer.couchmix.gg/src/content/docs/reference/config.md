@@ -1,6 +1,6 @@
 ---
 title: couchmix-dev.json
-description: Set the build command, choose which edits restart a game, and pick a console for a project.
+description: Put optional couchmix-dev.json settings in your game folder. Set the build command, choose which edits restart the game and select a console.
 ---
 
 Put `couchmix-dev.json` in the game folder on your computer. The file is

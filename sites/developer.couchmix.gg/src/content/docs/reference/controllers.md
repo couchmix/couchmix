@@ -1,6 +1,6 @@
 ---
 title: Controllers and display
-description: Handle controller input, render on a TV, and keep the game in sync when players pause, resume or quit.
+description: Couchmix assigns up to four controllers in player order. Read input with SDL or the browser Gamepad API and handle disconnects, pauses and display scaling.
 ---
 
 Couchmix gives a game up to four controllers in player order. Make every

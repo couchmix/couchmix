@@ -1,6 +1,6 @@
 ---
 title: Defold
-description: Turn a Defold Linux bundle into a Couchmix game and check the executable and assets before release.
+description: Export a Defold Linux bundle for the console’s CPU. Put the executable beside game.projectc and package the whole folder with couchmix pack.
 ---
 
 Run the kit in the folder with `game.project`.

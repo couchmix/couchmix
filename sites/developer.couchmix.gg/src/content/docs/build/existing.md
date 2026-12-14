@@ -1,6 +1,6 @@
 ---
 title: Bring an existing game
-description: Add Couchmix to a web or native game, check the exported files and try the build on a paired console.
+description: Run couchmix init in the game folder to detect the project and write a manifest. Package a Linux or web export and try the archive on a paired console.
 ---
 
 If you're using v0.2.0, follow the

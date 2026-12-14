@@ -1,6 +1,6 @@
 ---
 title: Web games
-description: Playtest a web game on your TV, read controller input, save progress and package one build for ARM consoles and PCs.
+description: One static HTML and JavaScript package runs on ARM consoles and PCs with web support. Use relative asset URLs and the Gamepad API for controller input.
 ---
 
 One HTML and JavaScript build runs on both ARM consoles and PCs. Couchmix

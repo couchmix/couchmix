@@ -1,0 +1,92 @@
+---
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection } from 'astro:content';
+import { groups, markdownPath } from '../navigation.mjs';
+
+const entries = await getCollection('docs');
+const titles = new Map(entries.map(({ id, data }) => [id, data.title]));
+titles.set('', 'Couchmix Developers');
+const frontmatter = {
+  title: 'Couchmix documentation in Markdown',
+  description: 'Open or copy a single guide, the documentation index or the complete developer manual in Markdown.',
+  pagefind: false,
+  tableOfContents: false,
+};
+---
+
+<StarlightPage frontmatter={frontmatter}>
+  <p>
+    Open a Markdown file or copy its contents into your editor.
+    Get the <a href="/llms.txt">index</a> or download the <a href="/llms-full.txt">complete manual</a>.
+  </p>
+  <p>
+    The <a href="/skill.md">Couchmix agent skill</a> walks a coding assistant through a playtest.
+    For editor validation, use the schemas for <a href="/schemas/couchmix.schema.json">couchmix.json</a>
+    and <a href="/schemas/couchmix-dev.schema.json">couchmix-dev.json</a>.
+  </p>
+  {groups.map(({ label, slugs }) => (
+    <section>
+      <h2>{label}</h2>
+      <ul>
+        {slugs.map((slug) => (
+          <li id={slug || 'index'}>
+            <a href={slug ? `/${slug}/` : '/'}>{titles.get(slug)}</a>
+            <a href={markdownPath(slug)} aria-label={`View ${titles.get(slug)} as Markdown`}>.md</a>
+            <button hidden data-copy={markdownPath(slug)} aria-label={`Copy ${titles.get(slug)} as Markdown`}>
+              <span aria-live="polite">Copy</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  ))}
+  <script>
+    if (navigator.clipboard?.write && window.ClipboardItem) {
+      for (const button of document.querySelectorAll<HTMLButtonElement>('button[data-copy]')) {
+        button.hidden = false;
+        button.addEventListener('click', async () => {
+          const label = button.querySelector('span')!;
+          button.disabled = true;
+          try {
+            const content = fetch(button.dataset.copy!).then(async (response) => {
+              if (!response.ok) throw new Error(response.statusText);
+              return new Blob([await response.text()], { type: 'text/plain' });
+            });
+            await navigator.clipboard.write([new ClipboardItem({ 'text/plain': content })]);
+            label.textContent = 'Copied!';
+          } catch {
+            label.textContent = 'Open .md';
+          }
+          setTimeout(() => { label.textContent = 'Copy'; button.disabled = false; }, 2000);
+        });
+      }
+    }
+  </script>
+</StarlightPage>
+
+<style>
+  ul { padding: 0; }
+  li {
+    display: grid;
+    grid-template-columns: 1fr auto auto;
+    align-items: center;
+    gap: 1rem;
+    padding: .6rem 0;
+    border-bottom: 1px solid var(--sl-color-hairline);
+    scroll-margin-top: calc(var(--sl-nav-height) + 2rem);
+  }
+  li:target { background: var(--cm-selected); }
+  li > :is(button, a) { margin: 0; }
+  button {
+    min-width: 5.25rem;
+    padding: .3rem .5rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: .45rem;
+    background: var(--sl-color-gray-6);
+    color: var(--sl-color-white);
+    font: inherit;
+    font-size: .9rem;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--cm-tangerine); }
+</style>

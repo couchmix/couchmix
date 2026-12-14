@@ -1,6 +1,6 @@
 ---
 title: Get your game into Discover
-description: Share an itch.io or GitHub game directly and submit a public listing to the Couchmix catalog.
+description: Players can find a game by its GitHub address or, on preview consoles, its itch.io address. Submit the game to the Couchmix catalog for review to appear in Discover.
 ---
 
 Players can look up a published [GitHub](/docs/publish/release/) or

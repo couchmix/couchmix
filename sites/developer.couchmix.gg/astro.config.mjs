@@ -1,6 +1,9 @@
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
+import { sidebar } from './src/navigation.mjs';
+import { pageDates } from './src/dates.mjs';
+import { writeResources } from './resources.mjs';
 
 const site = 'https://developer.couchmix.gg';
 const socialImage = new URL('/og-card.png', site).href;
@@ -14,7 +17,13 @@ export default defineConfig({
   },
   devToolbar: { enabled: false },
   integrations: [
-    sitemap(),
+    sitemap({
+      serialize(item) {
+        const { dateModified } = pageDates(new URL(item.url).pathname);
+        return { ...item, lastmod: dateModified };
+      },
+    }),
+    { name: 'couchmix-resources', hooks: { 'astro:build:done': ({ dir }) => writeResources(dir, new URL(site)) } },
     starlight({
       title: 'Couchmix Docs',
       favicon: '/favicon.svg',
@@ -25,7 +34,6 @@ export default defineConfig({
         { tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
         { tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
         { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Couchmix. A modern, open console for players and builders.' } },
-        { tag: 'meta', attrs: { name: 'twitter:image', content: socialImage } },
       ],
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/couchmix/couchmix' },
@@ -33,6 +41,7 @@ export default defineConfig({
       ],
       customCss: ['./src/styles/docs.css', './src/styles/code.css'],
       components: {
+        Head: './src/components/Head.astro',
         Footer: './src/components/Footer.astro',
         SiteTitle: './src/components/SiteTitle.astro',
         SocialIcons: './src/components/SocialIcons.astro',
@@ -79,56 +88,7 @@ export default defineConfig({
         },
         defaultProps: { frame: 'none', wrap: true },
       },
-      sidebar: [
-        {
-          label: 'Get started',
-          items: [
-            { label: 'Quickstart', slug: 'docs' },
-            { label: 'Install the dev kit', slug: 'docs/start/install' },
-            'docs/start/pair',
-            'docs/start/first-game',
-          ],
-        },
-        {
-          label: 'Build a game',
-          items: [
-            'docs/build/existing',
-            'docs/build/sdl3',
-            'docs/build/godot',
-            'docs/build/defold',
-            'docs/build/rust',
-            'docs/build/dotnet',
-            'docs/build/native',
-            'docs/build/web',
-            { label: 'Multiple games in one repo', slug: 'docs/build/multiple-games' },
-          ],
-        },
-        { label: 'Playtest', items: ['docs/develop/playtest', 'docs/develop/debug'] },
-        {
-          label: 'Publish',
-          items: [
-            'docs/publish/package',
-            'docs/publish/release',
-            'docs/publish/itch',
-            'docs/publish/itch-play',
-            'docs/publish/workflows',
-            'docs/publish/discovery',
-            'docs/publish/updates',
-          ],
-        },
-        {
-          label: 'Reference',
-          items: [
-            'docs/reference/cli',
-            'docs/reference/manifest',
-            'docs/reference/config',
-            'docs/reference/runtime',
-            'docs/reference/controllers',
-            'docs/reference/storage',
-            'docs/reference/hardware',
-          ],
-        },
-      ],
+      sidebar,
     }),
   ],
 });

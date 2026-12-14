@@ -1,0 +1,9 @@
+---
+import Head from '@astrojs/starlight/components/Head.astro';
+import Metadata from './Metadata.astro';
+
+const { entry } = Astro.locals.starlightRoute;
+---
+
+<Head />
+{entry.id !== '404' && <Metadata title={entry.data.title} description={entry.data.description} />}

@@ -1,6 +1,6 @@
 ---
 title: Playtest on your console
-description: Rebuild when you save a file, run a game once, or keep a local build in the console library.
+description: Run couchmix dev to rebuild and restart the game on a paired console when you save. Use couchmix run for one session or couchmix push to keep a copy.
 ---
 
 From your game folder, start a session on a [paired console](/docs/start/pair/).

@@ -1,6 +1,6 @@
 ---
 title: Publish on GitHub
-description: Publish a web or native game from a Git tag or upload a build from your computer, then try the release on a console.
+description: Publish a game from a public repository with GitHub Releases. Couchmix prefers a matching native archive and falls back to a web build when available.
 ---
 
 This is the default release path for a public repository. To keep your

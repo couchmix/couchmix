@@ -1,0 +1,17 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "Couchmix",
+  "description": "Develop, playtest and publish native Linux and web games for the Couchmix open-source game console on ARM64 and x86-64.",
+  "folders": [
+    "dev",
+    "sites/developer.couchmix.gg/src/content/docs",
+    "sites/developer.couchmix.gg/src/components",
+    "sites/developer.couchmix.gg/skills/couchmix"
+  ],
+  "excludeFolders": ["dev/catalog", "dev/tests"],
+  "rules": [
+    "Check the installed kit version. The multi-game manifest uses games keyed by slug. The v0.2.0 kit used a different format.",
+    "Use couchmix check to validate the build locally and couchmix dev to playtest on a paired console.",
+    "A GitHub release or itch.io upload and a submission to Discover are separate operations."
+  ]
+}

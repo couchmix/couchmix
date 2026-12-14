@@ -1,6 +1,6 @@
 ---
 title: Runtime and libraries
-description: Check Linux binaries, bundle shared libraries, and see which browser features Couchmix supports for web games.
+description: Couchmix runs native Linux games on Wayland and serves web games through a local browser runtime. Check shared libraries, binary alignment and browser features.
 ---
 
 Couchmix runs native Linux games and [web games](#web-runtime).

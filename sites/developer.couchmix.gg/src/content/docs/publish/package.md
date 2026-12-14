@@ -1,6 +1,6 @@
 ---
 title: Package a game
-description: Build a release archive on your computer, check its contents, and fix missing files or a mismatched CPU target.
+description: Run couchmix pack to build and check a release archive in the build folder. Package a web game once or make a separate native archive for each processor.
 ---
 
 For GitHub, run `couchmix pack` in your game folder to see what players will download.

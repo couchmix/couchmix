@@ -1,6 +1,6 @@
 ---
 title: Saves, downloads and networking
-description: Choose the right folder for player saves and shared downloads, check free space, and handle a game going offline.
+description: Native games use /save for player progress and /data for shared downloads. Web games save to localStorage or IndexedDB in a separate profile for each player.
 ---
 
 Native games save player progress in `/save` and shared downloads in

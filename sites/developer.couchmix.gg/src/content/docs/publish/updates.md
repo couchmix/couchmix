@@ -1,6 +1,6 @@
 ---
 title: Updates and pre-releases
-description: Let players try a beta, test how an update handles existing saves, and publish a stable version.
+description: A GitHub pre-release lets players opt into a public beta. Test the upgrade with existing saves before publishing a stable version.
 ---
 
 For itch.io, skip to [stable channel updates](#itch-updates).

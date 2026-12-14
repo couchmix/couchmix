@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developer.couchmix.gg/schemas/v1/couchmix-dev.schema.json",
+  "title": "Couchmix development settings (v1)",
+  "description": "Optional couchmix-dev.json in the game folder. The kit also checks the selected game, console, and export directories when running commands.",
+  "type": "object",
+  "properties": {
+    "$schema": { "type": "string" },
+    "name": { "type": "string", "description": "Local name used when the manifest has no title." },
+    "console": { "type": "string", "description": "Paired console ID, name or SSH destination." },
+    "build": { "type": "string", "description": "Command to run in the game folder before collecting files." },
+    "watch": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Patterns that trigger a rebuild. By default the kit follows Git ignore rules.",
+      "default": ["**/*"]
+    },
+    "publish": {
+      "type": "object",
+      "description": "Per-game itch.io destinations keyed by lowercase slug. Omit a game to use GitHub Releases.",
+      "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]{0,127}$" },
+      "additionalProperties": { "$ref": "#/$defs/destination" }
+    }
+  },
+  "$defs": {
+    "destination": {
+      "type": "object",
+      "required": ["target", "game_id", "mode", "targets", "exports"],
+      "additionalProperties": false,
+      "properties": {
+        "target": {
+          "type": "string",
+          "pattern": "^itch:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?/[a-z0-9_-]{1,128}$",
+          "examples": ["itch:alice/star-hop"]
+        },
+        "game_id": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+        "mode": { "enum": ["local", "actions"] },
+        "targets": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "oneOf": [
+            { "const": ["web"] },
+            { "items": { "enum": ["arm64", "amd64"] } }
+          ]
+        },
+        "exports": {
+          "type": "object",
+          "required": ["full"],
+          "additionalProperties": false,
+          "properties": {
+            "full": { "$ref": "#/$defs/folder" },
+            "demo": { "$ref": "#/$defs/folder" }
+          }
+        }
+      },
+      "if": { "properties": { "targets": { "minItems": 2 } } },
+      "then": {
+        "properties": {
+          "exports": { "additionalProperties": { "pattern": "\\{arch\\}" } }
+        }
+      }
+    },
+    "folder": {
+      "type": "string",
+      "description": "Use a separate, non-overlapping relative folder for each architecture and edition. Only {arch} is substituted. The kit checks non-ASCII folder names.",
+      "maxLength": 1024,
+      "pattern": "^(?!\\.)(?!.*(?:/\\.|[. ](?:/|$)))(?:[a-zA-Z0-9_+ .-]|[^\\u0000-\\u007f]|\\{arch\\})+(?:/(?:[a-zA-Z0-9_+ .-]|[^\\u0000-\\u007f]|\\{arch\\})+)*$",
+      "examples": ["dist/{arch}/full"]
+    }
+  }
+}

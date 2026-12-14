@@ -1,6 +1,6 @@
 ---
 title: couchmix.json
-description: Give a game a name, tell the console what to launch, and set the player count, hardware requirements and internet access.
+description: Put couchmix.json at the repository root. Give each game a stable slug and set exec for a native launch command or entry for an HTML page.
 ---
 
 If you installed [v0.2.0](/docs/start/install/#check-your-kit-version), use the

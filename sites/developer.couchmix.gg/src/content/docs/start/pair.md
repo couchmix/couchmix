@@ -1,6 +1,6 @@
 ---
 title: Pair your console
-description: Connect your computer to a Couchmix console, enter the code on the TV, and switch between paired consoles.
+description: Pair your computer and console on the same network. Use couchmix pair --development to playtest over SSH without granting full shell access.
 ---
 
 Pair once per computer and console. This lets the [development kit](/docs/start/install/)

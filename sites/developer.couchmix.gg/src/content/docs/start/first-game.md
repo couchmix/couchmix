@@ -1,6 +1,6 @@
 ---
 title: Your first game
-description: Play the SDL3 starter on your TV, change how fast the characters move, and keep a copy on the console.
+description: Run couchmix new outside an existing Git repository to create an SDL3 game. Play on TV with couchmix dev and keep a copy on the console with couchmix push.
 ---
 
 The starter is a small C game. Each player controls a bouncing ball. You

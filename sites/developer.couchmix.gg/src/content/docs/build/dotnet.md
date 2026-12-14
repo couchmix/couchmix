@@ -1,6 +1,6 @@
 ---
 title: .NET
-description: Publish a self-contained Linux build of your .NET game with the correct runtime, executable and content files.
+description: Publish a self-contained .NET game for linux-arm64 or linux-x64. Include the runtime and content files and match the executable name in couchmix.json.
 ---
 
 Run this command in the folder with your game's `.csproj` file.

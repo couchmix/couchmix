@@ -1,6 +1,6 @@
 ---
 title: Multiple games in one repository
-description: Give each game a folder, choose which one to playtest and release games on different schedules.
+description: Keep one couchmix.json at the repository root and give each game a slug and folder. Use --game to choose which game to test or release.
 ---
 
 To check whether your kit supports multiple games, run `couchmix check --help`

@@ -1,6 +1,6 @@
 ---
 title: Other native builds
-description: Build with CMake, Make, Go or Zig, or package a Linux game you already exported.
+description: Build a 64-bit Linux game for arm64 or amd64 with CMake, Make, Go or Zig. You can also package a ready-made export with couchmix pack --dir dist --no-build.
 ---
 
 A native Couchmix game starts with a 64-bit Linux program or a script that

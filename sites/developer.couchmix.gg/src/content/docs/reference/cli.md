@@ -1,6 +1,6 @@
 ---
 title: Couchmix CLI
-description: Look up commands and options for pairing, creating and testing games, publishing releases and submitting games to Discover.
+description: Run couchmix --help for installed commands and add --help after a command for its options. Use the CLI to pair, test, publish and submit a game to Discover.
 tableOfContents:
   maxHeadingLevel: 2
 ---

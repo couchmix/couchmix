@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://developer.couchmix.gg/schemas/v1/couchmix.schema.json",
+  "title": "Couchmix game manifest (v1)",
+  "description": "Repository-root couchmix.json. Run couchmix check to verify UTF-8 byte limits, case-insensitive slug uniqueness and the actual game files.",
+  "type": "object",
+  "required": ["games"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "games": {
+      "type": "object",
+      "description": "Game slugs are case-insensitive and identify saves. The entire manifest must fit in 64 KiB.",
+      "minProperties": 1,
+      "maxProperties": 64,
+      "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$" },
+      "additionalProperties": { "$ref": "#/$defs/game" }
+    }
+  },
+  "$defs": {
+    "text": { "type": "string", "pattern": "^[^\\u0000]*$" },
+    "path": {
+      "type": "string",
+      "description": "Relative path using forward slashes. Each component must be a filename.",
+      "pattern": "^(?!\\.{1,2}(?:/|$))[^/:\\\\\\u0000]+(?:/(?!\\.{1,2}(?:/|$))[^/:\\\\\\u0000]+)*$"
+    },
+    "argument": {
+      "$ref": "#/$defs/text",
+      "description": "At most 4,096 UTF-8 bytes.",
+      "maxLength": 4096
+    },
+    "game": {
+      "type": "object",
+      "description": "Choose one launch target. Native games use exec. Web games use entry.",
+      "oneOf": [
+        { "required": ["exec"] },
+        { "required": ["entry"] }
+      ],
+      "dependentRequired": { "env": ["exec"] },
+      "properties": {
+        "title": { "$ref": "#/$defs/text", "description": "Display name. Defaults to the slug." },
+        "description": { "$ref": "#/$defs/text" },
+        "players": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 },
+        "path": {
+          "description": "Game folder relative to the repository root.",
+          "anyOf": [{ "const": "." }, { "$ref": "#/$defs/path" }],
+          "default": "."
+        },
+        "exec": {
+          "type": "array",
+          "description": "Native executable or script followed by separate arguments. The first string names a file in the game folder.",
+          "minItems": 1,
+          "maxItems": 32,
+          "prefixItems": [{ "$ref": "#/$defs/path", "maxLength": 4096 }],
+          "items": { "$ref": "#/$defs/argument" },
+          "examples": [["bin/game", "--fullscreen"]]
+        },
+        "entry": {
+          "description": "HTML file in the packaged game folder.",
+          "allOf": [{ "$ref": "#/$defs/path" }],
+          "pattern": "\\.[Hh][Tt][Mm][Ll]$",
+          "maxLength": 4096,
+          "examples": ["index.html"]
+        },
+        "env": {
+          "type": "object",
+          "description": "Additional environment variables for a native game.",
+          "maxProperties": 32,
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+            "not": {
+              "anyOf": [
+                { "pattern": "^(LD_|COUCHMIX_|XDG_|WAYLAND_|PULSE_|PIPEWIRE_|DBUS_|MESA_SHADER_CACHE_|MESA_DISK_CACHE_|MESA_GLSL_CACHE_)" },
+                { "enum": [
+                  "VK_IMPLICIT_LAYER_PATH", "VK_ADD_IMPLICIT_LAYER_PATH",
+                  "HOME", "PATH", "USER", "LOGNAME", "SHELL", "DISPLAY", "TMPDIR",
+                  "SDL_VIDEODRIVER", "SDL_VIDEO_WAYLAND_WMCLASS", "SDL_VIDEO_X11_WMCLASS", "SDL_APP_ID",
+                  "SDL_APP_NAME", "SDL_AUDIO_DEVICE_APP_NAME", "SDL_JOYSTICK_HIDAPI",
+                  "SDL_GAMECONTROLLER_USE_BUTTON_LABELS", "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS",
+                  "SDL_JOYSTICK_DISABLE_UDEV", "SDL_DYNAMIC_API", "SDL_NO_SIGNAL_HANDLERS"
+                ] }
+              ]
+            }
+          },
+          "additionalProperties": { "$ref": "#/$defs/argument" }
+        },
+        "internet": { "type": "boolean", "default": false },
+        "native_scale": { "type": "boolean", "default": false },
+        "hardware": {
+          "type": "object",
+          "properties": {
+            "tier": { "enum": ["light", "standard", "high"] },
+            "memory_mb": { "type": "integer", "minimum": 1, "maximum": 1048576, "description": "Required memory in MiB." },
+            "graphics": {
+              "type": "object",
+              "description": "Minimum versions. A console needs to support any one of these alternatives.",
+              "minProperties": 1,
+              "propertyNames": { "pattern": "^[a-z][a-z0-9_]*$" },
+              "additionalProperties": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$" },
+              "examples": [{ "gles": "3.1", "vulkan": "1.2" }]
+            }
+          }
+        },
+        "content_rating": {
+          "type": "object",
+          "description": "Use couchmix rate for the questionnaire. Only include a declaration once the developer has assessed the game.",
+          "required": ["oars-1.1"],
+          "additionalProperties": false,
+          "properties": {
+            "oars-1.1": {
+              "type": "object",
+              "description": "Omitted attributes count as none. Use unknown when unsure.",
+              "propertyNames": {
+                "enum": [
+                  "violence-cartoon", "violence-fantasy", "violence-realistic", "violence-bloodshed",
+                  "violence-sexual", "violence-desecration", "violence-slavery",
+                  "drugs-alcohol", "drugs-narcotics", "drugs-tobacco", "sex-nudity", "sex-themes",
+                  "language-profanity", "language-humor", "language-discrimination",
+                  "social-chat", "social-info", "social-audio", "social-location", "social-contacts",
+                  "money-purchasing", "money-advertising", "money-gambling"
+                ]
+              },
+              "additionalProperties": { "enum": ["none", "mild", "moderate", "intense", "unknown"] }
+            }
+          }
+        }
+      }
+    }
+  }
+}

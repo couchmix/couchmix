@@ -1,6 +1,6 @@
 ---
 title: Publish on itch.io
-description: Release a free game, paid game or demo directly from a private project using Butler or GitHub Actions.
+description: The itch.io preview lets you publish a free game, paid game or demo while keeping the source private. Use Butler locally or a protected GitHub Actions workflow.
 ---
 
 Keep your source private and ship a downloadable Couchmix build through itch.io.

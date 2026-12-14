@@ -1,0 +1,51 @@
+---
+import { pageDates } from '../dates.mjs';
+import { markdownPath } from '../navigation.mjs';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+const { title, description } = Astro.props;
+const site = Astro.site!.href;
+const path = Astro.url.pathname.replace(/\/?$/, '/');
+const url = new URL(path, site).href;
+const slug = path.slice(1, -1);
+const article = path.startsWith('/docs/');
+const dates = pageDates(path);
+const publisher = { '@id': 'https://couchmix.gg/#organization' };
+const software = { '@id': 'https://couchmix.gg/#software' };
+const website = { '@id': site + '#website' };
+const breadcrumbs = [{ name: 'Couchmix Developers', item: site }];
+if (article && path !== '/docs/') breadcrumbs.push({ name: 'Docs', item: site + 'docs/' });
+if (slug) breadcrumbs.push({ name: title, item: url });
+
+const graph = [
+  { ...publisher, '@type': 'Organization', name: 'Couchmix', legalName: 'Weldloop LLC', url: 'https://couchmix.gg/' },
+  { ...software, '@type': ['SoftwareApplication', 'SoftwareSourceCode'], name: 'Couchmix',
+    applicationCategory: 'GameApplication', operatingSystem: 'Debian Linux (x86-64, ARM64)',
+    isAccessibleForFree: true, license: 'https://github.com/couchmix/couchmix/blob/main/LICENSE',
+    offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD', url: 'https://couchmix.gg/devices/guides/' },
+    url: 'https://couchmix.gg/', codeRepository: 'https://github.com/couchmix/couchmix', publisher },
+  { ...website, '@type': 'WebSite', name: 'Couchmix Developers', url: site, publisher, inLanguage: 'en' },
+  { '@id': url + '#breadcrumbs', '@type': 'BreadcrumbList',
+    itemListElement: breadcrumbs.map((item, i) => ({ '@type': 'ListItem', position: i + 1, ...item })) },
+  { '@id': url + '#page', '@type': article ? ['WebPage', 'TechArticle'] : 'WebPage',
+    url, name: title, headline: title, description, author: publisher, publisher, about: software,
+    isPartOf: website, inLanguage: 'en', breadcrumb: { '@id': url + '#breadcrumbs' }, ...dates },
+];
+const json = JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replaceAll('<', '\\u003c');
+---
+
+<link rel="alternate" type="text/markdown" href={new URL(markdownPath(slug), site)} />
+<link rel="alternate" type="text/plain" title="Couchmix documentation index" href={site + 'llms.txt'} />
+{slug !== 'markdown' &&
+  <link rel="help" title="View or copy Markdown" href={site + 'markdown/#' + (slug || 'index')} />}
+<meta name="robots" content="index,follow,max-snippet:-1,max-image-preview:large,max-video-preview:-1" />
+<meta name="twitter:title" content={title} />
+<meta name="twitter:description" content={description} />
+<meta name="twitter:image" content={site + 'og-card.png'} />
+<meta name="twitter:image:alt" content="Couchmix. A modern, open console for players and builders." />
+{article && dates.datePublished && <meta property="article:published_time" content={dates.datePublished} />}
+{article && <meta property="article:modified_time" content={dates.dateModified} />}
+<script type="application/ld+json" set:html={json} />

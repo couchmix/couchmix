@@ -1,6 +1,6 @@
 ---
 title: Debug a game
-description: Read crash logs, check memory use, send controller input, and capture the console display from your computer.
+description: Run couchmix logs and couchmix stats in a second terminal during playtests. Screenshots and virtual controller input require full console access.
 ---
 
 Keep `couchmix dev` running and open a second terminal in the same game

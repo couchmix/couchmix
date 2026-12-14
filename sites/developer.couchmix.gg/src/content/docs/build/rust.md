@@ -1,6 +1,6 @@
 ---
 title: Rust
-description: Package a Cargo binary and its assets, test on a Linux PC and build for both console processors.
+description: Use couchmix init --template rust to set up a Cargo project. Package the Linux binary with its assets and use 16 KiB alignment for ARM64 builds.
 ---
 
 Start in the folder containing your game’s `Cargo.toml`.

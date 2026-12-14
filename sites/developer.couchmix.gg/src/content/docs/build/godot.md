@@ -1,6 +1,6 @@
 ---
 title: Godot 4
-description: Set up Linux export presets for ARM64 and x86_64, check a local export and build it on GitHub.
+description: Create Linux export presets for arm64 and x86_64 in Godot 4. Save the presets before running couchmix init --template godot so the workflow uses their names.
 ---
 
 Start in the folder that contains `project.godot`. You'll need the Linux

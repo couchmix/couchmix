@@ -1,6 +1,6 @@
 ---
 title: Hardware and graphics
-description: Choose a Linux build, declare memory and graphics requirements, and tune graphics quality for each console.
+description: Choose a Linux build for the console’s processor or a web build for both CPUs. Declare minimum memory and graphics APIs and test on the slowest device you support.
 ---
 
 For native games, choose the build for the console’s processor, even when
