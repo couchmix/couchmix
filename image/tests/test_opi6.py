@@ -314,18 +314,17 @@ class OrangePi6(unittest.TestCase):
             out = subprocess.check_output(["/bin/sh", "-ec", hw_script], env=env, text=True).strip()
             self.assertEqual(out, f"auto 0 {devdir / 'card4'} {devdir / 'renderD128'}")
 
-    def test_manual_build_only_and_self_built_kernel_pinned_from_mirror(self):
+    def test_release_enabled_and_self_built_kernel_pinned_from_mirror(self):
         with patch.object(sys, "path", [str(REPO / "image"), *sys.path]):
             import apt_policy
             import board_matrix
             import publish
 
         self.assertIn("opi6", publish.BOARDS)
-        self.assertNotIn("opi6", publish.PUBLIC_BOARDS)
-        self.assertEqual(board_matrix.matrix(REPO, "opi6")["include"],
-                         [{"board": "opi6", "arch": "arm64", "runner": "ubuntu-24.04-arm"}])
-        with self.assertRaisesRegex(ValueError, "unavailable"):
-            board_matrix.matrix(REPO, "opi6", release=True)
+        self.assertIn("opi6", publish.PUBLIC_BOARDS)
+        expected = [{"board": "opi6", "arch": "arm64", "runner": "ubuntu-24.04-arm"}]
+        self.assertEqual(board_matrix.matrix(REPO, "opi6")["include"], expected)
+        self.assertEqual(board_matrix.matrix(REPO, "opi6", release=True)["include"], expected)
         meta = board_matrix.profiles(REPO)["opi6"]
         self.assertTrue(meta["BSP_MIRROR"].startswith("https://github.com/couchmix/flash-tools/releases/download/bsp-sky1-"))
         vendor, host, locked, pins = apt_policy.vendor_pins(REPO, "opi6")

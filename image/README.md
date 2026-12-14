@@ -5,6 +5,7 @@
 | `pi5` (default) | Raspberry Pi 5, Pi 500 and CM5 | Flash the factory image to removable media. The EEPROM uses a shared selector and separate FAT firmware slots. |
 | `rock5c` | Radxa ROCK 5C with Mali-G610 | Flash SD or eMMC. The image includes the board's U-Boot and AIC8800 USB radio drivers. |
 | `opi5b` | Orange Pi 5B | Flash SD or eMMC. The image includes the board's U-Boot and AP6275P radio firmware. |
+| `opi6` | Orange Pi 6 (CIX Sky1 / P1) | Flash microSD or NVMe. Uses the board's SPI UEFI firmware in ACPI mode with the mirrored 7.0.14 Panthor kernel and GRUB A/B slots. |
 | `odin2portal` | AYN Odin 2 Portal (7-inch OLED, Base / Pro / Max) | Flash internal storage over USB-C Fastboot. The first install replaces the bootloader and resets Android data, including in dual-boot mode. |
 | `x86_64` | 64-bit UEFI PCs, including the wo-we H7 and MINISFORUM UM780L Slim | Boot the live USB to try, install or repair Couchmix. Debian supplies signed shim, GRUB and kernel. |
 
@@ -21,9 +22,9 @@ image/test-firstboot.sh image/out/<name>.img.xz
 
 The image and SHA-256 sidecar are ready to flash. Keep the matching `.records/` and `.slots/` directories for verification and OTA packaging. The static check mounts the image read-only. The first-boot check starts real systemd services in a container, switches slots against a shared DATA volume, checks system access and exercises the developer override. The PC installer also has a QEMU/OVMF Secure Boot test in `image/test-install.sh`. It places its disposable disks in the user cache by default. Set `TMPDIR` to use another filesystem with room for the live image and virtual NVMe.
 
-### Orange Pi 6 (experimental)
+### Orange Pi 6
 
-For the standard CIX P1 board, follow the [Orange Pi 6 development image instructions](spike/opi6/README.md#build-a-standalone-development-image). The base image from `image/build.sh --board opi6` alone restarted during boot on BIOS 0.8. The development image uses a patched kernel with hardware Mali-G720 GPU acceleration (Panthor + Mesa) and the board's SPI UEFI firmware in ACPI mode. This target stays out of releases.
+The standard `image/build.sh --board opi6` image uses the locked, mirrored `linux-image-7.0.14-couchmix-opi6` kernel (Mali-G720 hardware acceleration via Panthor + Mesa) and boots via the board's SPI UEFI firmware in ACPI mode. See [the Orange Pi 6 board notes](spike/opi6/README.md) for SPI BIOS requirements and hardware bring-up details.
 
 ### AYN Odin 2 Portal
 

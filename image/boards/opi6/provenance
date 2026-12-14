@@ -11,5 +11,5 @@ Userspace, Mesa, GRUB, and wireless/GPU firmware come exclusively from Debian
 trixie and trixie-backports. No third-party APT repository, Orange Pi SPI
 firmware, or proprietary CIX GPU stack is included.
 
-Keep RELEASE=0 until fresh-card first boot, Ethernet/NVMe/hotplug checks, and
-signed A/B OTA + rollback qualification pass on physical hardware.
+Locked BSP inputs are mirrored at couchmix/flash-tools (bsp-sky1-7.0.14-couchmix2)
+and RELEASE=1 is enabled in board.conf.

@@ -46,10 +46,10 @@ couchmix flash --board pi5 --image ./couchmix-launcher-pi5.img.xz
 
 The first flash over USB recovery downloads the USB tool and firmware for your board. The kit verifies their pinned SHA-256 on download and on cache reuse. macOS and Linux store them under `$XDG_CACHE_HOME/couchmix/flash-tools` (default `~/.cache/couchmix/flash-tools`). Windows uses `%LOCALAPPDATA%\couchmix\flash-tools`. After the first download, use `--image` with a local image for an offline flash.
 
-For the experimental [Orange Pi 6](../image/spike/opi6/README.md) target, use a microSD reader and a local image for the standard board. Select the reader's whole drive for both flashing and offline repair. On macOS, use `diskutil list` and substitute the whole card's `/dev/diskN` path. The kit does not support direct USB recovery on this board.
+For the [Orange Pi 6](../image/spike/opi6/README.md), use a microSD card reader or external NVMe enclosure and select the whole drive for both flashing and offline repair. On macOS, use `diskutil list` and substitute the whole drive's `/dev/diskN` path. The kit does not support direct USB recovery on this board.
 
 ```sh
-couchmix flash --board opi6 --device /dev/sdX --image image/out/opi6/couchmix-launcher-opi6-*.img.xz
+couchmix flash --board opi6 --device /dev/sdX
 ```
 
 For an [x86-64 PC](https://couchmix.gg/devices/x86-64/), write the live USB with `couchmix flash --board x86_64 --device /dev/sdX`. Boot the PC from that drive to try Couchmix, install to internal storage, or repair an existing installation while preserving games and saves.

@@ -195,7 +195,7 @@ class UpdateApply(unittest.TestCase):
         root, boot = self.work, self.work / "boot"
         boot.mkdir()
         (root / "etc").mkdir()
-        for board in ("rock5c", "opi5b", "pi5", "x86_64", "odin2portal"):
+        for board in ("rock5c", "opi5b", "pi5", "x86_64", "odin2portal", "opi6"):
             for n in ("A", "B"):
                 (root / "etc/couchmix-release").write_text(
                     f"BOARD={board}\nLAYOUT=ab\nSLOT={n}\nVERSION=1.1.0\nREVISION=abcdef0\n")
@@ -205,7 +205,7 @@ class UpdateApply(unittest.TestCase):
                     fstab += f"PARTLABEL=BOOT_{n} /boot/firmware vfat defaults 0 2\n"
                     file = boot / "cmdline.txt"
                     file.write_text(f"root=PARTLABEL=ROOT_{n} rootwait cfg80211.ieee80211_regdom=US\n")
-                elif board in ("x86_64", "odin2portal"):
+                elif board in ("x86_64", "odin2portal", "opi6"):
                     file = boot / "couchmix-slot.cfg"
                     file.write_text(f"linux /vmlinuz root=PARTUUID=$couchmix_root_uuid couchmix.slot={n} ro cfg80211.ieee80211_regdom=US\n")
                 else:
