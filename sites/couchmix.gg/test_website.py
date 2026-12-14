@@ -501,6 +501,37 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertIn("may no longer boot", before_flash)
         self.assertIn("warranty may not cover", before_flash)
 
+    def test_orange_pi_6_guide_links_to_the_shop_and_wireless_installation(self):
+        pages = build.render_pages(site_url="https://couchmix.gg/")
+        slug = "orange-pi-6"
+        path = f"devices/{slug}/"
+        guide = pages[build.DIST / path / "index.html"]
+        shop = pages[build.DIST / "devices/shop/index.html"]
+
+        for page, root in (("index.html", ""), ("devices/index.html", "../"),
+                           ("devices/guides/index.html", "../../")):
+            self.assertIn(f'href="{root}{path}">Orange Pi 6</a>', pages[build.DIST / page])
+        self.assertIn(f"https://couchmix.gg/{path}", pages[build.DIST / "sitemap.xml"])
+        card = shop.split(f'data-models="{slug}"', 1)[1].split("</article>", 1)[0]
+        self.assertIn(f'href="../../{path}"', card)
+        self.assertIn("Advanced", card)
+        self.assertIn(f'assets/{slug}-cutout.webp', shop)
+        shop_url = f"../../devices/shop/?device={slug}"
+        self.assertIn(f'href="{shop_url}">Shop this device', guide)
+        self.assertIn(f'href="{shop_url}&amp;items=accessories#catalog"', guide)
+        for part in ("a2-microsd", "intel-ax210", "opi6-100w-psu", "opi6-heatsink"):
+            self.assertRegex(shop, rf'<article id="{part}" [^>]*data-models="[^"]*\b{slug}\b')
+        assembly = guide.split('id="assemble"', 1)[1].split('id="write-card"', 1)[0]
+        self.assertIn('href="https://www.youtube.com/watch?v=p4FyuwnyVnM&amp;t=84s"', assembly)
+        self.assertIn('data-copy="couchmix flash --board opi6 --no-prepare"', guide)
+        self.assertIn('data-copy="couchmix flash --repair --board opi6"', guide)
+        self.assertIn("couchmix-launcher-opi6-*.img.xz", guide)
+        self.assertIn("Settings → Network", guide)
+        self.assertIn("Settings → Controllers", guide)
+        self.assertIn("Pair a controller", guide)
+        self.assertIn("OPI6BiosV0.8", guide)
+        self.assertIn("Immortalis-G720 MC10", guide)
+
 
 class SeoTests(unittest.TestCase):
     SITE_URL = "https://couchmix.gg/"
@@ -529,7 +560,7 @@ class SeoTests(unittest.TestCase):
             "image": "http://www.google.com/schemas/sitemap-image/1.1",
         }
         locs = [el.text for el in sitemap_root.findall("sm:url/sm:loc", ns)]
-        self.assertEqual(len(locs), 16)
+        self.assertEqual(len(locs), 17)
         modified = {item.findtext("sm:loc", namespaces=ns): item.findtext("sm:lastmod", namespaces=ns)
                     for item in sitemap_root.findall("sm:url", ns)}
 
@@ -615,7 +646,7 @@ class SeoTests(unittest.TestCase):
         self.assertIn("Debian Linux", software["operatingSystem"])
         self.assertEqual(software["license"], "https://github.com/couchmix/couchmix/blob/main/LICENSE")
         self.assertGreaterEqual(len(software["featureList"]), 6)
-        self.assertEqual(by_type["ItemList"][0]["numberOfItems"], 5)
+        self.assertEqual(by_type["ItemList"][0]["numberOfItems"], 6)
 
     def test_guide_pages_emit_tech_article_howto_and_faq_schema(self):
         pages = build.render_pages(site_url=self.SITE_URL)
@@ -850,6 +881,7 @@ class SeoTests(unittest.TestCase):
             f"{self.SITE_URL}devices/raspberry-pi-5/",
             f"{self.SITE_URL}devices/rock-5c/",
             f"{self.SITE_URL}devices/orange-pi-5b/",
+            f"{self.SITE_URL}devices/orange-pi-6/",
             f"{self.SITE_URL}devices/x86-64/",
             f"{self.SITE_URL}devices/ayn-odin-2-portal/",
             f"{self.SITE_URL}devices/shop/",

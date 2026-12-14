@@ -113,6 +113,44 @@ setup_cost = "$110–$170"
 seo_title = "Orange Pi 5B Linux Game Console Setup Guide — Couchmix"
 description = "Install Couchmix on an Orange Pi 5B (RK3588S) in 15–20 minutes. Flash onboard eMMC via USB-C MaskROM or microSD, plus parts list and troubleshooting guide."
 
+[orange-pi-6]
+name = "Orange Pi 6"
+brand = "Orange Pi"
+type = "Single-board computer"
+arch = "ARM64"
+tier = "Modern 3D"
+
+[orange-pi-6.specs]
+processor = "12c A720/A520 @ 2.6 GHz"
+gpu = { value = 1.8, label = "~1.8 TF" }
+cpu = { value = 6500, label = "6.5k GB6" }
+ram = { value = 24, label = "8–24 GB", base = 8 }
+bw = { value = 102, label = "102 GB/s" }
+price = { value = 240, label = "~$240" }
+
+[orange-pi-6.comparison]
+group = "couchmix"
+
+[orange-pi-6.shop]
+price_usd = 240 # Fallback estimate for 8 GB
+configuration = "8 GB RAM · CIX P1 (CD8180)"
+primary_variant = "8 GB"
+install_note = "Use the standard Orange Pi 6. For Wi-Fi and Bluetooth, fit an M.2 wireless card with two antennas."
+
+[orange-pi-6.shop.retailers]
+"Amazon US" = { url = "https://www.amazon.com/dp/B0H758ZYNY", variant = "8 GB", track = false }
+Newegg = { url = "https://www.newegg.com/p/3C6-018V-03Z86", variant = "8 GB", track = false }
+
+[orange-pi-6.guide]
+setup_time = "15–25 minutes"
+difficulty = [{ level = "Advanced" }]
+intro = "Use a card reader to write Couchmix to a microSD card. For Wi-Fi and Bluetooth, fit a wireless card underneath the standard Orange Pi 6 and connect both antennas."
+photo = { file = "orange-pi-6.webp", width = 900, height = 600, alt = "Orange Pi 6 with its dual 2.5G Ethernet, HDMI, DisplayPort, USB-A and USB-C sockets along the front edge and the CIX processor centered on the board." }
+board = "opi6"
+setup_cost = "$290–$380"
+seo_title = "Orange Pi 6 Linux Game Console Setup Guide — Couchmix"
+description = "Install Couchmix on a standard Orange Pi 6 (CIX P1) in 15–25 minutes. Parts list, M.2 Wi-Fi and microSD flashing steps, UEFI checks, and tested specs."
+
 [x86-64]
 name = "x86-64 PC"
 type = "PC"
@@ -360,23 +398,6 @@ price = { value = 500, label = "$500" }
 
 [nintendo-switch-2.comparison]
 group = "console"
-
-[orange-pi-6]
-name = "Orange Pi 6"
-type = "Single-board computer"
-arch = "ARM64"
-tier = "Modern 3D"
-
-[orange-pi-6.specs]
-processor = "12c A720/A520 @ 2.6 GHz"
-gpu = { value = 1.8, label = "~1.8 TF" }
-cpu = { value = 6500, label = "6.5k GB6" }
-ram = { value = 24, label = "8–24 GB", base = 8 }
-bw = { value = 102, label = "102 GB/s" }
-price = { value = 240, label = "~$240" }
-
-[orange-pi-6.comparison]
-group = "couchmix"
 
 [nintendo-switch]
 name = "Nintendo Switch"

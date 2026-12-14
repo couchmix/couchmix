@@ -284,7 +284,7 @@ def build_structured_data(
             "alternateName": "Couchmix Launcher",
             "applicationCategory": "GameApplication",
             "operatingSystem": "Debian Linux (x86-64, ARM64)",
-            "processorRequirements": "x86-64 (AMD or Intel), ARM64 (Raspberry Pi 5, RK3588S, RK3588S2, Snapdragon 8 Gen 2)",
+            "processorRequirements": "x86-64 (AMD or Intel), ARM64 (Raspberry Pi 5, RK3588S, RK3588S2, CIX P1, Snapdragon 8 Gen 2)",
             "description": description,
             "url": site_url,
             "downloadUrl": RELEASES_URL,
@@ -302,7 +302,7 @@ def build_structured_data(
             "image": f"{site_url}assets/og-card.png",
             "screenshot": f"{site_url}assets/og-card.png",
             "featureList": [
-                "Set up in minutes on Raspberry Pi 5, Radxa ROCK 5C, Orange Pi 5B, AYN Odin 2 Portal, or x86-64 PC",
+                "Set up in minutes on Raspberry Pi 5, Radxa ROCK 5C, Orange Pi 5B, Orange Pi 6, AYN Odin 2 Portal, or x86-64 PC",
                 "Play with Nintendo Switch Pro, Xbox Wireless, PlayStation DualSense, and DualShock 4 controllers",
                 f"Native game engine support: {', '.join(NATIVE_ENGINES)}",
                 f"Web game engine support: {', '.join(WEB_ENGINES)}",

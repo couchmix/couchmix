@@ -34,7 +34,7 @@ wo-we = ["US"]
 slug = "switch-pro-controller"
 name = "Nintendo Switch Pro Controller"
 price_usd = 80
-devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b", "wo-we-h7", "minisforum-um780l-slim"]
+devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b", "orange-pi-6", "wo-we-h7", "minisforum-um780l-slim"]
 note = "Connect over USB or Bluetooth."
 
 [[accessories]]
@@ -50,7 +50,7 @@ slug = "a2-microsd"
 name = "A2 microSD card"
 search = "64GB A2 UHS-I microSDXC card"
 price_usd = 32
-devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b"]
+devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b", "orange-pi-6"]
 note = "Choose a card with at least 32 GB."
 
 [[accessories]]
@@ -102,6 +102,30 @@ search = "Orange Pi 5B fixed 5V 4A USB-C power supply"
 price_usd = 20
 devices = ["orange-pi-5b"]
 note = "Plug a fixed 5 V supply into the 5B’s outer USB-C port."
+
+[[accessories]]
+slug = "opi6-100w-psu"
+name = "100 W USB-C PD power supply"
+search = "Anker Nano 100W USB-C charger 20V 5A with cable"
+price_usd = 36
+devices = ["orange-pi-6"]
+note = "Choose a supply that delivers 20 V. Either USB-C port works."
+
+[[accessories]]
+slug = "intel-ax210"
+name = "Intel AX210 Wi-Fi and Bluetooth card with antennas"
+search = "Intel AX210NGW M.2 2230 Wi-Fi 6E Bluetooth card with two antennas"
+price_usd = 33
+devices = ["orange-pi-6"]
+note = "Choose the M.2 2230 card for the short slot underneath the board."
+
+[[accessories]]
+slug = "opi6-heatsink"
+name = "Orange Pi 6 heatsink and fan"
+search = '"Orange Pi 6" heatsink 5V PWM fan -Plus -Pro'
+price_usd = 15
+devices = ["orange-pi-6"]
+note = "Check whether your board comes with a cooler before buying one."
 
 [[accessories]]
 slug = "usb-c-data-cable"

@@ -1,0 +1,145 @@
+{% extends "guide.html.j2" %}
+
+{% block accessories %}
+<dl class="manual-parts manual-kit">
+  <div><dt>Board</dt><dd>
+    <span class="part-name"><a href="{{ device_shop_url }}">Orange Pi 6</a></span>
+    Look for the standard Orange Pi 6 with the CIX P1 (CD8180) processor. The 8, 16 and 24 GB models share the <code>opi6</code> image. The Orange Pi 6 Plus and Pro use different hardware.
+  </dd></div>
+  <div><dt>Power</dt><dd>
+    <span class="part-name"><a href="https://www.anker.com/products/b2679-nano-100w-usb-c-charger" target="_blank" rel="noopener">100 W USB-C PD power supply</a></span>
+    Use a 65 W or 100 W supply that delivers 20 V through either USB-C port. Orange Pi recommends 100 W. A 5 V phone charger or Raspberry Pi supply won’t power the board.
+  </dd></div>
+  <div><dt>Wireless</dt><dd>
+    <span class="part-name"><a href="https://www.dfrobot.com/product-2325.html" target="_blank" rel="noopener">Intel AX210 Wi-Fi and Bluetooth card with antennas</a></span>
+    The Orange Pi 6 has no built-in Wi-Fi or Bluetooth. We tested the AX210 (M.2 Key-E, 2230) with two antennas. If you use a USB adapter instead, check that it supports both Wi-Fi and Bluetooth.
+  </dd></div>
+  <div><dt>Storage</dt><dd>
+    <span class="part-name"><a href="{{ device_shop_url }}&amp;items=accessories#a2-microsd">microSD card</a></span>
+    Choose a 32 GB or larger A2 microSD card with 512-byte sectors. The card slot is underneath the board.
+  </dd></div>
+  <div><dt>TV</dt><dd>
+    <span class="part-name"><a href="https://www.startech.com/en-us/products/hdmmv2m" target="_blank" rel="noopener">Full-size HDMI cable</a></span>
+    Use a standard Type A cable from the board’s HDMI 2.0 port to your TV.
+  </dd></div>
+  <div><dt>Computer</dt><dd>
+    <span class="part-name"><a href="https://www.kingston.com/en/memory-card-readers/mobilelite-plus-microsd-reader" target="_blank" rel="noopener">USB-A microSD reader</a></span>
+    Use a USB reader or the built-in card reader on your macOS, Linux or Windows computer. You can’t write the card by connecting the Orange Pi 6 directly to your computer.
+  </dd></div>
+  <div><dt>Controller</dt><dd>
+    <span class="part-name">USB or Bluetooth gamepad</span>
+    We tested the <a href="https://www.8bitdo.com/ultimate-2c-bluetooth-controller/" target="_blank" rel="noopener">8BitDo Ultimate 2C Bluetooth</a>. The <a href="https://www.nintendo.com/us/store/products/pro-controller/" target="_blank" rel="noopener">Nintendo Switch Pro Controller</a>, Xbox Wireless Controller, DualSense and DualShock 4 also work.
+  </dd></div>
+</dl>
+{% endblock %}
+
+{% block accessory_notes %}
+<p>For longer play sessions, fit a <a href="{{ device_shop_url }}&amp;items=accessories#opi6-heatsink">heatsink and 5 V PWM fan</a> if your board didn’t come with one. Keep a USB keyboard handy in case you need to check the board’s UEFI settings on first boot.</p>
+{% endblock %}
+
+{% block setup %}
+<h3 id="assemble">1. Prepare the board</h3>
+<p><strong>Leave the board unplugged while fitting parts.</strong> If the cooler isn’t already fitted, place the heatsink over the processor and plug the fan into the 5 V fan header beside the USB 2.0 and HDMI ports.</p>
+<p>If you’re using an M.2 wireless card, turn the board over and find the short slot between the two USB-C ports. Slide the card in at a slight angle, press it flat and secure it with the screw. Press each antenna plug straight down onto its connector until it clicks.</p>
+<div class="manual-tip" role="note">
+  <strong>Tip</strong>
+  <p><a href="https://www.youtube.com/watch?v=p4FyuwnyVnM&amp;t=84s" target="_blank" rel="noopener">Watch how to fit the Wi-Fi card and connect both antennas</a> (1:24–1:45 on YouTube). The video shows the same Intel AX210 in a laptop.</p>
+</div>
+
+<h3 id="write-card">2. Write the microSD card</h3>
+<p>Use the Couchmix CLI, Raspberry Pi Imager or balenaEtcher with a card reader on your computer. <strong>Writing the image erases the selected card.</strong> Check its model and capacity before confirming.</p>
+<div data-tabs>
+  <div class="manual-tabs" role="tablist" aria-label="Card writing tool">
+    <button type="button" role="tab" data-tab="cli" id="cli-tab" aria-controls="cli-panel" aria-selected="true">Couchmix CLI</button>
+    <button type="button" role="tab" data-tab="imager" id="imager-tab" aria-controls="imager-panel" aria-selected="false" tabindex="-1">Etcher or Raspberry Pi Imager</button>
+  </div>
+  <div role="tabpanel" data-panel="cli" id="cli-panel" aria-labelledby="cli-tab" tabindex="0">
+    <p>Install the Couchmix CLI on your computer and insert the microSD card into your reader.</p>
+    {{ cli_installers() }}
+    {{ command('Write the microSD card', 'couchmix flash --board ' ~ device.guide.board ~ ' --no-prepare') }}
+    <p>Select the card reader from the numbered list and check the card’s size. The CLI downloads and verifies the <code>opi6</code> image, writes the card, and verifies the result. Allow 2–4 minutes, then eject the card and insert it into the microSD slot underneath the board.</p>
+    {{ wifi_setup() }}
+  </div>
+  <div role="tabpanel" data-panel="imager" id="imager-panel" aria-labelledby="imager-tab" tabindex="0" hidden>
+    <ol>
+      <li>Download <code>couchmix-launcher-opi6-*.img.xz</code> from the <a href="https://github.com/couchmix/couchmix/releases/latest" target="_blank" rel="noopener">latest Couchmix release</a> and insert the microSD card into your reader.</li>
+      <li>Open Raspberry Pi Imager or balenaEtcher. In Imager, choose <strong>Use custom</strong> for the operating system and select the downloaded image.</li>
+      <li>Select your microSD card and check its capacity. If Imager asks to apply OS customisation, choose <strong>No</strong>. Couchmix handles Wi-Fi and region settings on the TV.</li>
+      <li>Write and verify the image, eject the card, and insert it into the slot underneath the Orange Pi 6.</li>
+    </ol>
+  </div>
+</div>
+
+<h3 id="connect-tv">3. Connect the TV and power on</h3>
+<p>Disconnect any other boot drives. Connect the HDMI cable, turn on the TV and select the matching HDMI input <strong>before powering on the Orange Pi 6</strong>.</p>
+<p>Connect a wired controller if you’re using one, plug the 20 V USB-C PD power supply into either USB-C port, and press the side <strong>On/Off</strong> button if the board doesn’t start automatically.</p>
+<p>Leave the board powered for 60–90 seconds while Couchmix expands its data partition, creates its keys and restarts once. On our 128 GB card, the persistent data partition grew to about 111 GiB.</p>
+<p>When the welcome screen appears on your TV, the Orange Pi 6 is ready for setup.</p>
+{% endblock %}
+
+{% block troubleshooting %}
+<details>
+  <summary>The board doesn’t boot from the microSD card</summary>
+  <p>Connect a USB keyboard, power on, and press <strong>F2</strong> or <strong>Esc</strong> to open UEFI setup. Under <strong>CIX System Manager → System Table Selection</strong>, choose <strong>ACPI</strong>, press <strong>F10</strong> to save, and restart. In <strong>Boot Manager</strong>, select the microSD card (often listed as <strong>UEFI USB Storage</strong>) and disconnect other boot drives. The EFI loader is unsigned, so disable Secure Boot if enabled.</p>
+</details>
+<details>
+  <summary>The TV has no picture or sound</summary>
+  <p>Check that the cable is firmly plugged into the board’s full-size HDMI port and the TV. Select the matching HDMI input on the TV. If you connected the cable after starting the Orange Pi 6, restart the board with the TV on.</p>
+</details>
+<details>
+  <summary>Wi-Fi or Bluetooth doesn’t appear</summary>
+  <p>Unplug the board and check that the wireless card is firmly seated and both antennas are connected. If you’re using a USB adapter, check that it’s plugged in.</p>
+  <p>Power on the board and wait for Couchmix to start. For Wi-Fi, open <strong>Settings → Network</strong>. For Bluetooth, open <strong>Settings → Controllers</strong> and choose <strong>Pair a controller</strong>.</p>
+</details>
+<details>
+  <summary>Repair Couchmix on the microSD card and keep your saves</summary>
+  <p>Put the microSD card in a reader on your computer. Repair restores both A/B system slots and preserves games, saves, profiles and settings on the <code>DATA</code> partition.</p>
+  {{ command('Repair the Orange Pi 6', 'couchmix flash --repair --board ' ~ device.guide.board) }}
+</details>
+{% endblock %}
+
+{% block tested %}
+<p>We tested the 8 GB standard Orange Pi 6 on BIOS <code>OPI6BiosV0.8</code> with a 128 GB microSD card, an Intel AX210 M.2 card, a 1080p60 TV and an 8BitDo Ultimate 2C Bluetooth controller.</p>
+<table class="tested-table" aria-label="{{ device.full_name }} test configuration">
+  <tbody>
+    <tr>
+      <th scope="row">Board model</th>
+      <td>Orange Pi 6 (standard CIX P1 / CD8180 edition, V1.1; <em>not</em> Orange Pi 6 Plus or Pro)</td>
+    </tr>
+    <tr>
+      <th scope="row">Memory tested</th>
+      <td>8 GB LPDDR5 (128-bit; 8 GB, 16 GB and 24 GB Orange Pi 6 models share the <code>opi6</code> image)</td>
+    </tr>
+    <tr>
+      <th scope="row">SoC &amp; CPU</th>
+      <td>CIX P1 (<code>CD8180</code> / Sky1) &mdash; 12-core ARM64 (Cortex-A720 + Cortex-A520 up to 2.6 GHz, <code>aarch64</code>, 4 KiB pages)</td>
+    </tr>
+    <tr>
+      <th scope="row">GPU &amp; Graphics stack</th>
+      <td>Arm Immortalis-G720 MC10 via <code>panthor</code> + <code>linlondp</code>, Mesa <code>26.1.6-1~bpo13+1</code> (OpenGL ES 3.1, OpenGL 3.1, Vulkan 1.4, live <code>panthor-fdinfo</code> VRAM accounting, automatic software fallback when Panthor is absent)</td>
+    </tr>
+    <tr>
+      <th scope="row">Wi-Fi &amp; Bluetooth</th>
+      <td>M.2 Key-E Intel AX210 (<code>iwlwifi</code> PCIe Wi-Fi 6 + <code>btusb</code> USB Bluetooth) with external antennas, staged via <code>couchmix-opi6-stage.service</code></td>
+    </tr>
+    <tr>
+      <th scope="row">Storage tested</th>
+      <td>128 GB microSD card via onboard USB-attached reader (<code>05e3:0761</code>; 128 MiB FAT32 <code>COUCHMIX</code> ESP, 4 GiB A/B <code>ROOT_A/B</code> slots + 111.1 GiB persistent <code>DATA</code>); USB and NVMe A/B trial and fallback also verified under ARM64 UEFI QEMU</td>
+    </tr>
+    <tr>
+      <th scope="row">Display &amp; Audio tested</th>
+      <td>1080p60 TV over full-size HDMI 2.0 (PS185 bridge, <code>card4-DP-4</code> on <code>linlondp</code>; PipeWire HDMI stereo audio with Sky1 256-frame / 512-headroom ALSA rule)</td>
+    </tr>
+    <tr>
+      <th scope="row">Controller tested</th>
+      <td>8BitDo Ultimate 2C Bluetooth (<code>80NC</code>, wireless Bluetooth)</td>
+    </tr>
+    <tr>
+      <th scope="row">OS, Kernel &amp; Bootloader</th>
+      <td>Debian 13 (trixie), Linux <code>7.0.14-couchmix-opi6</code>, SPI UEFI firmware (<code>OPI6BiosV0.8</code>, ACPI mode) + ARM64 UEFI GRUB A/B slots, read-only root</td>
+    </tr>
+  </tbody>
+</table>
+<p>We verified controller-first TV setup, 5 GHz Wi-Fi and Bluetooth on the Intel AX210, 60 fps hardware-accelerated <code>labwc</code> and launcher compositing, HDMI stereo audio, cold-boot persistence, and 30-second concurrent OpenGL ES 3.1 and Vulkan 1.4 GPU stress at 1000 MHz (36 °C peak, zero frame drops or kernel errors). Physical Ethernet, NVMe, and fresh-card signed OTA updates on the board still need separate hardware checks.</p>
+<p class="manual-credit">Product image from Orange Pi (<code>orangepi.org</code>).</p>
+{% endblock %}
