@@ -19,6 +19,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - name: Check generated website
         run: |
@@ -27,6 +29,10 @@ jobs:
           "$RUNNER_TEMP/website-venv/bin/python" -m unittest discover -s sites/couchmix.gg -p 'test_*.py'
           "$RUNNER_TEMP/website-venv/bin/python" sites/couchmix.gg/build.py
           "$RUNNER_TEMP/website-venv/bin/python" sites/couchmix.gg/build.py --check
+      - name: Validate schemas, example projects and JSON in the guides
+        run: |
+          "$RUNNER_TEMP/website-venv/bin/pip" install 'jsonschema>=4.18,<5'
+          "$RUNNER_TEMP/website-venv/bin/python" dev/tests/check_schemas.py
       - uses: actions/setup-node@v4
         with:
           node-version: 24
@@ -49,6 +55,8 @@ jobs:
           npm ci
           npm run build
           python3 check_site.py
+      - name: Check links between sites
+        run: python3 -B sites/test_discovery.py
 
   unit-and-shim:
     runs-on: ubuntu-24.04

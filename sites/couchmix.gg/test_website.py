@@ -1,5 +1,6 @@
 """Unit tests for the website catalog, offer refresher, and static build."""
 
+from datetime import date
 import html as html_lib
 import json
 import os
@@ -10,6 +11,8 @@ import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlsplit
+from urllib.robotparser import RobotFileParser
 
 WEBSITE_DEV = Path(__file__).resolve().parent
 if str(WEBSITE_DEV) not in sys.path:
@@ -261,10 +264,12 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertEqual(re.findall(links, devices), [
                 (root + "devices/shop/", "Shop devices"),
                 (root + "devices/guides/", "Setup guides"),
+                (root + "compare/", "Compare consoles"),
                 (root + "first-time-setup/#pair-controller", "Pair a controller"),
             ])
             self.assertEqual(re.findall(links, project), [
                 ("https://developer.couchmix.gg/", "Developers"),
+                (root + "faq/", "FAQ"),
                 (root + "privacy/", "Privacy"),
                 (github + "/blob/main/LICENSE", "License"),
             ])
@@ -413,13 +418,16 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertIn('id="repair"', guide)
         tested = guide.split('<section id="tested"')[1]
         for slug, name in (("wo-we-h7", "wo-we H7"), ("minisforum-um780l-slim", "MINISFORUM UM780L Slim")):
-            self.assertIn(f'href="../../devices/shop/?device={slug}">{name}</a>', tested)
-            self.assertIn(f'href="devices/x86-64/">{name}</a>', home)
-            self.assertNotIn(build.DIST / f"devices/{slug}/index.html", pages)
+            self.assertIn(f'href="../../devices/{slug}/">{name}</a>', tested)
+            self.assertIn(f'href="devices/{slug}/">{name}</a>', home)
+            details = pages[build.DIST / f"devices/{slug}/index.html"]
+            self.assertIn(f"devices/{slug}/", pages[build.DIST / "sitemap.xml"])
+            self.assertIn(f'href="../../devices/shop/?device={slug}"', details)
+            self.assertIn('href="../../devices/x86-64/"', details)
+            self.assertNotIn("couchmix flash", details)
             self.assertNotIn(build.DIST / f"hardware/{slug}/index.html", pages)
-            for page in ("index.html", "devices/index.html", "devices/guides/index.html",
-                         "devices/shop/index.html", "sitemap.xml"):
-                self.assertNotIn(f"devices/{slug}/", pages[build.DIST / page])
+            directory = pages[build.DIST / "devices/guides/index.html"]
+            self.assertNotIn(f"devices/{slug}/", directory)
 
     def test_mini_pcs_have_their_own_shop_listings_and_tracked_offers(self):
         shop = build.render_pages()[build.DIST / "devices/shop/index.html"]
@@ -479,7 +487,9 @@ class SeoTests(unittest.TestCase):
     def _graph_by_type(payload):
         by_type = {}
         for node in payload["@graph"]:
-            by_type.setdefault(node["@type"], []).append(node)
+            types = node["@type"]
+            for name in types if isinstance(types, list) else [types]:
+                by_type.setdefault(name, []).append(node)
         return by_type
 
     def test_default_site_url_and_all_indexable_pages_head_metadata(self):
@@ -491,7 +501,9 @@ class SeoTests(unittest.TestCase):
             "image": "http://www.google.com/schemas/sitemap-image/1.1",
         }
         locs = [el.text for el in sitemap_root.findall("sm:url/sm:loc", ns)]
-        self.assertEqual(len(locs), 11)
+        self.assertEqual(len(locs), 15)
+        modified = {item.findtext("sm:loc", namespaces=ns): item.findtext("sm:lastmod", namespaces=ns)
+                    for item in sitemap_root.findall("sm:url", ns)}
 
         seen_titles = set()
         seen_descriptions = set()
@@ -532,6 +544,23 @@ class SeoTests(unittest.TestCase):
                 payload = self._extract_json_ld(head)
                 self.assertEqual(payload["@context"], "https://schema.org")
                 by_type = self._graph_by_type(payload)
+                for kind in ("WebPage", "CollectionPage", "HowTo", "TechArticle", "FAQPage"):
+                    for node in by_type.get(kind, []):
+                        self.assertEqual(node["dateModified"], modified[url])
+                        changed = date.fromisoformat(modified[url])
+                        if "datePublished" in node:
+                            self.assertLessEqual(date.fromisoformat(node["datePublished"]), changed)
+                for kind in ("Dataset", "SoftwareApplication"):
+                    for node in by_type.get(kind, []):
+                        self.assertEqual(node["dateModified"], modified[url])
+                # Every Product node (top-level or nested in ItemList) must carry verified offers.
+                for product in by_type.get("Product", []):
+                    self.assertIn("offers", product, url)
+                for item_list in by_type.get("ItemList", []):
+                    for entry in item_list.get("itemListElement", []):
+                        item = entry.get("item")
+                        if isinstance(item, dict) and item.get("@type") == "Product":
+                            self.assertIn("offers", item, url)
                 self.assertIn("Organization", by_type)
                 self.assertIn("WebSite", by_type)
                 self.assertTrue("WebPage" in by_type or "CollectionPage" in by_type)
@@ -549,6 +578,8 @@ class SeoTests(unittest.TestCase):
         payload = self._extract_json_ld(pages[build.DIST / "index.html"])
         by_type = self._graph_by_type(payload)
         software = by_type["SoftwareApplication"][0]
+        self.assertIs(software, by_type["SoftwareSourceCode"][0])
+        self.assertEqual(software["codeRepository"], "https://github.com/couchmix/couchmix")
         self.assertEqual(software["name"], "Couchmix")
         self.assertTrue(software["isAccessibleForFree"])
         self.assertEqual(software["offers"]["price"], "0")
@@ -602,9 +633,12 @@ class SeoTests(unittest.TestCase):
         self.assertEqual(catalog["numberOfItems"], shop_count)
         for entry in catalog["itemListElement"]:
             product = entry["item"]
-            self.assertEqual(product["@type"], "Product")
-            self.assertIn("brand", product)
+            self.assertIn(product["@type"], ("Product", "Thing"))
             self.assertTrue(product["image"].startswith(f"{self.SITE_URL}assets/"))
+            if product["@type"] == "Thing":
+                self.assertNotIn("offers", product)
+                continue
+            self.assertIn("brand", product)
             offers = product["offers"]
             self.assertIn(offers["@type"], ("Offer", "AggregateOffer"))
             if offers["@type"] == "AggregateOffer":
@@ -631,10 +665,124 @@ class SeoTests(unittest.TestCase):
         payload = self._extract_json_ld(html)
         by_type = self._graph_by_type(payload)
         howto = by_type["HowTo"][0]
+        question, = by_type["FAQPage"][0]["mainEntity"]
+        self.assertEqual(question["name"], "Starting a PC from USB?")
+        self.assertIn("leaves the internal drive untouched", question["acceptedAnswer"]["text"])
         self.assertEqual(len(howto["step"]), 4)
         self.assertEqual(len(howto["step"][0]["image"]), 3)
         for controller in ("Nintendo Switch Pro Controller", "Xbox Wireless Controller", "PlayStation DualSense"):
             self.assertRegex(html, rf'alt="[^"]*{re.escape(controller)}[^"]*"')
+
+    def test_mirrors_cover_the_sitemap_and_preserve_commands_and_test_results(self):
+        base = "https://example.org/preview/"
+        pages = build.render_pages(site_url=base)
+        index = pages[build.DIST / "llms.txt"]
+        full = pages[build.DIST / "llms-full.txt"]
+        self.assertLess(len(full.encode()), 192 * 1024)
+        sitemap = ET.fromstring(pages[build.DIST / "sitemap.xml"])
+        urls = [el.findtext("{*}loc") for el in sitemap]
+        for url in urls:
+            with self.subTest(url=url):
+                path = build.DIST / url.removeprefix(base)
+                mirror = pages[path / "index.md"]
+                self.assertIn(f'rel="alternate" type="text/markdown" href="{url}index.md"', pages[path / "index.html"])
+                self.assertIn(f"({url}index.md)", index)
+                self.assertIn(f"[Source]({url})", mirror)
+                self.assertEqual(full.count(mirror), 1)
+                self.assertNotRegex(mirror, r"<(?:script|svg|button|nav)\b")
+                for link in re.findall(r"\]\(([^\s)]+)\)", mirror):
+                    self.assertEqual(urlsplit(link).scheme, "https", link)
+                    if link.startswith(base):
+                        route = urlsplit(link.removeprefix(base)).path
+                        if route.endswith("/") or not route:
+                            target = pages[build.DIST / route / "index.html"]
+                            if anchor := urlsplit(link).fragment:
+                                self.assertIn(f'id="{anchor}"', target, link)
+        self.assertEqual(sum(path.suffix == ".md" for path in pages), len(urls))
+        # Every indexable page must be reachable from "/" via HTML <a> links (no orphan islands).
+        from urllib.parse import urljoin
+        reachable = {base}
+        queue = [base]
+        while queue:
+            current = queue.pop()
+            rel = current.removeprefix(base)
+            html = pages[build.DIST / rel / "index.html"]
+            for href in re.findall(r'<a\b[^>]*\bhref="([^"]+)"', html):
+                target = urljoin(current, href).split("#", 1)[0].split("?", 1)[0]
+                if target in urls and target not in reachable:
+                    reachable.add(target)
+                    queue.append(target)
+        self.assertEqual(reachable, set(urls), f"Unreachable orphan pages: {sorted(set(urls) - reachable)}")
+        self.assertNotIn("/report/", index + full)
+        pi = pages[build.DIST / "devices/raspberry-pi-5/index.md"]
+        for expected in ("## Tested hardware", "16 KiB kernel pages", "Vulkan 1.3", "## Troubleshooting",
+                         "Raspberry Pi Imager", "curl -fsSL https://couchmix.gg/install.sh | sh",
+                         "install.ps1\n.\\install.ps1", "couchmix flash --repair --board pi5"):
+            self.assertIn(expected, pi)
+        self.assertIn("| Single-board computer |", pages[build.DIST / "devices/guides/index.md"])
+        self.assertIn("| Handheld |", pages[build.DIST / "devices/guides/index.md"])
+        home_md = pages[build.DIST / "index.md"]
+        for expected in ("A modern, open console for players and builders.",
+                         "Bring your own device or find one that fits your budget.",
+                         f"[Find your device]({base}devices/)"):
+            self.assertIn(expected, home_md)
+        plain = build.PageContent(
+            '<html><head><title>T</title><meta name="description" content="D"></head>'
+            '<body><main><pre>bare</pre><pre><code>untyped</code></pre></main></body></html>',
+            "https://example.org/",
+        ).markdown()
+        self.assertIn("bare", plain)
+        self.assertIn("untyped", plain)
+
+    def test_faq_matches_disclosures_and_feeds_match_the_catalog(self):
+        pages = build.render_pages()
+        faq = pages[build.DIST / "faq/index.html"]
+        questions = self._graph_by_type(self._extract_json_ld(faq))["FAQPage"][0]["mainEntity"]
+        self.assertEqual([q["name"] for q in questions],
+                         [html_lib.unescape(q) for q in re.findall("<summary>(.*?)</summary>", faq)])
+        self.assertGreaterEqual(len(questions), 10)
+        for route, name in (("", "devices"), ("devices/shop/", "offers")):
+            nodes = self._graph_by_type(self._extract_json_ld(pages[build.DIST / route / "index.html"]))
+            self.assertEqual(nodes["Dataset"][0]["distribution"]["contentUrl"], f"{self.SITE_URL}data/{name}.json")
+        devices, offers = [json.loads(pages[build.DIST / "data" / f"{name}.json"]) for name in ("devices", "offers")]
+        targets = {item["slug"]: item for item in devices["devices"]}
+        self.assertEqual(set(targets), {d["slug"] for d in build.load_devices() if "guide_slug" in d})
+        self.assertTrue(all("guide_url" not in item for item in devices["comparison_only"]))
+        self.assertIn("16 KiB", targets["raspberry-pi-5"]["tested"]["SoC & CPU"])
+        self.assertEqual(targets["wo-we-h7"]["guide_url"], self.SITE_URL + "devices/x86-64/")
+        self.assertEqual(offers["checked_at"], build.load_offers()["updated_at"])
+        for feed in (devices, offers):
+            self.assertRegex(feed["updated_at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+        self.assertGreaterEqual(devices["updated_at"], offers["updated_at"])
+        self.assertTrue(offers["offers"])
+        self.assertTrue(all(r["device"] in targets and r["markets"] for r in offers["offers"]))
+        self.assertEqual(len(nodes.get("Product", [])), 0)
+        acc_list = next(n for n in nodes["ItemList"] if n["@id"].endswith("#accessories-catalog"))
+        self.assertEqual(acc_list["numberOfItems"], len(devices["accessories"]))
+        for accessory, entry in zip(devices["accessories"], acc_list["itemListElement"]):
+            item = entry["item"]
+            self.assertEqual(item["@type"], "Thing")
+            self.assertEqual(item["name"], accessory["name"])
+            for slug in accessory["devices"]:
+                self.assertIn(targets[slug]["name"], item["description"])
+        for slug in ("wo-we-h7", "minisforum-um780l-slim"):
+            dev_nodes = self._graph_by_type(self._extract_json_ld(pages[build.DIST / f"devices/{slug}/index.html"]))
+            self.assertIn("TechArticle", dev_nodes)
+            self.assertNotIn("Product", dev_nodes)
+
+    def test_an_unavailable_quote_does_not_turn_an_estimate_into_an_offer(self):
+        empty = build.load_offers()
+        empty.update(offers={}, updated_at=None)
+        with mock.patch.object(build, "load_offers", return_value=empty):
+            pages = build.render_pages()
+        shop = self._graph_by_type(self._extract_json_ld(pages[build.DIST / "devices/shop/index.html"]))
+        self.assertNotIn("Product", shop)
+        catalog = next(n for n in shop["ItemList"] if n["@id"].endswith("#device-catalog"))
+        for entry in catalog["itemListElement"]:
+            self.assertEqual(entry["item"]["@type"], "Thing")
+            self.assertNotIn("offers", entry["item"])
+        feed = json.loads(pages[build.DIST / "data/offers.json"])
+        self.assertTrue(all(item["price"] is None for item in feed["offers"]))
 
     def test_image_sitemap_llms_txt_and_web_manifest(self):
         pages = build.render_pages(site_url=self.SITE_URL)
@@ -656,6 +804,13 @@ class SeoTests(unittest.TestCase):
 
         robots = pages[build.DIST / "robots.txt"]
         self.assertIn(f"Sitemap: {self.SITE_URL}sitemap.xml", robots)
+        rules = RobotFileParser()
+        rules.parse(robots.splitlines())
+        for bot in ("Googlebot", "bingbot"):
+            self.assertTrue(rules.can_fetch(bot, self.SITE_URL + "report/"))
+        for bot in ("GenericBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "PerplexityBot"):
+            self.assertTrue(rules.can_fetch(bot, self.SITE_URL + "llms-full.txt"))
+            self.assertFalse(rules.can_fetch(bot, self.SITE_URL + "report/"))
 
         llms = pages[build.DIST / "llms.txt"]
         self.assertTrue(llms.startswith("# Couchmix\n"))

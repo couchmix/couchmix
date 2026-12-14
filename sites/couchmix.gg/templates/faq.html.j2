@@ -1,0 +1,80 @@
+{% extends "base.html.j2" %}
+{% set title = "Couchmix FAQ — Games, Hardware, Accounts & Offline Play" %}
+{% set description = "Find out what Couchmix costs, which hardware and controllers work, how to install games from GitHub and itch.io, and where your family’s saves live." %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
+{% endblock %}
+{% block content %}
+  <main class="container hw-main" id="faq" tabindex="-1">
+    <header class="hw-hero card--emerald">
+      <h1 class="hw-hero__title">Couchmix FAQ</h1>
+      <p class="hw-hero__lead">Couchmix turns a board, mini PC or handheld into a game console. You can play games from GitHub with a controller and use the same console to test games you make.</p>
+    </header>
+
+    <div class="manual-body">
+      <section id="basics">
+        <h2>Getting started</h2>
+        <details class="manual-disclosure" id="what-is-couchmix" open>
+          <summary>What is Couchmix?</summary>
+          <p>Couchmix is a free, open-source game console operating system built on Debian 13 Linux. It runs on <a href="{{ guides_url }}">supported ARM64 devices and x86-64 PCs</a>. You install it on your own hardware, connect a controller and choose games from the launcher. The <a href="{{ github_url }}">Couchmix source code</a> is available under the MIT license.</p>
+        </details>
+        <details class="manual-disclosure" id="cost">
+          <summary>How much does Couchmix cost? Do I need an account?</summary>
+          <p>Couchmix costs nothing to download or use. You don’t need a Couchmix account, a subscription or a GitHub login to play public GitHub releases. Each player creates a <a href="{{ root }}privacy/">local profile</a>. Games sold through itch.io have their own prices and may require an itch.io account.</p>
+        </details>
+        <details class="manual-disclosure" id="budget">
+          <summary>What’s the cheapest way to try Couchmix?</summary>
+          <p>If you already have a <a href="{{ devices_url }}x86-64/">compatible PC</a>, try Couchmix from a spare USB stick of at least 16 GB. Writing the image erases the stick. Choose <strong>Try from USB</strong> to leave your internal drive untouched. If you’re buying a board, <a href="{{ shop_url }}">compare prices</a> with the power supply, storage, cables and controller included in your budget.</p>
+        </details>
+        <details class="manual-disclosure" id="boards">
+          <summary>Should I use a Raspberry Pi 5 or a ROCK 5C?</summary>
+          <p>The <a href="{{ devices_url }}raspberry-pi-5/#tested">Raspberry Pi 5</a> is a good starting point for 2D games. We tested the 4 GB model at 1080p and 60 Hz with a Bluetooth Switch Pro Controller. For light 3D games, consider the <a href="{{ devices_url }}rock-5c/">Radxa ROCK 5C</a> with a Mali-G610 GPU. The ROCK 5C Lite lacks that GPU.</p>
+        </details>
+        <details class="manual-disclosure" id="mini-pc">
+          <summary>Which mini PC or handheld should I choose?</summary>
+          <p>For a TV, consider the <a href="{{ devices_url }}wo-we-h7/">wo-we H7</a> for 2D and light 3D games or the <a href="{{ devices_url }}minisforum-um780l-slim/">MINISFORUM UM780L Slim</a> for more demanding 3D games. For portable play, we tested the 7-inch OLED <a href="{{ devices_url }}ayn-odin-2-portal/">AYN Odin 2 Portal</a>. The first installation erases Android data even if you choose dual boot.</p>
+        </details>
+        <details class="manual-disclosure" id="controllers">
+          <summary>Which controllers work with Couchmix?</summary>
+          <p>Use a USB controller or pair a Nintendo Switch Pro Controller, Xbox Wireless Controller, PlayStation DualSense or DualShock 4 over Bluetooth. During setup, Couchmix looks for controllers in pairing mode. The <a href="{{ root }}first-time-setup/#pair-controller">pairing guide</a> shows which buttons to hold. The Odin 2 Portal has built-in controls.</p>
+        </details>
+      </section>
+
+      <section id="games">
+        <h2>Finding and playing games</h2>
+        <details class="manual-disclosure" id="github">
+          <summary>How do I install a game from GitHub?</summary>
+          <p>Open <strong>Discover</strong> to browse the catalog, or enter <code>owner/repo</code> in <strong>Search</strong>. To find one game in a repository, enter <code>owner/repo/slug</code>. The developer needs to publish a <a href="{{ developer_url }}docs/publish/package/">Couchmix package</a> compatible with your device. Choose <strong>Install</strong>, then open the game from <strong>Library</strong>.</p>
+        </details>
+        <details class="manual-disclosure" id="itch">
+          <summary>Can I play games I own on itch.io?</summary>
+          <p>Yes, if the creator offers a downloadable Couchmix build and your console has itch.io sign-in enabled. Search for a project using an address like <code>itch:alice/star-hop</code> and <a href="{{ developer_url }}docs/publish/itch-play/">connect your itch.io account</a>. Some preview builds only let you browse. Buying new games requires checkout support on your console.</p>
+        </details>
+        <details class="manual-disclosure" id="libraries">
+          <summary>Can I import my Steam library or retro game ROMs?</summary>
+          <p>Couchmix doesn’t import your Steam library or scan folders of ROMs. It launches games and apps packaged for Couchmix. To use an emulator, you’ll need a compatible build of that emulator. If you already have a game collection, <a href="{{ root }}compare/">compare console systems by game library</a>.</p>
+        </details>
+        <details class="manual-disclosure" id="offline">
+          <summary>Can I play offline? Where are my saves?</summary>
+          <p>You can launch installed games offline. Players share the installation, and each profile keeps its own saves on the console. Downloads, updates and a game’s online features need a connection. Before going offline, open any <a href="{{ developer_url }}docs/build/web/#first-launch-and-offline-play">web games</a> once so Couchmix can download the shared browser runtime if needed.</p>
+        </details>
+        <details class="manual-disclosure" id="parents">
+          <summary>How do parental controls work?</summary>
+          <p>Set a PIN in <strong>Settings → Parental controls</strong>. You can approve an installed game for everyone and decide whether it can use the internet. <strong>Play once</strong> allows a single offline session. Review the content rating and internet request again when you install an update or replace a demo with the full game.</p>
+        </details>
+      </section>
+
+      <section id="creators">
+        <h2>Making and supporting games</h2>
+        <details class="manual-disclosure" id="tips">
+          <summary>How can I tip a developer?</summary>
+          <p>On a GitHub game’s page, choose <strong>Support developer</strong> if it’s available. Check the destination on the TV and scan the QR code with your phone to visit the creator’s funding page. Tips are optional. Developers can <a href="{{ developer_url }}docs/publish/discovery/#offer-developer-support">enable support for individual games</a>.</p>
+        </details>
+        <details class="manual-disclosure" id="dev-kit">
+          <summary>Can I use my console as a dev kit?</summary>
+          <p>Yes. <a href="{{ developer_url }}docs/start/install/">Install the free dev kit</a> on your computer and <a href="{{ developer_url }}docs/start/pair/">pair it with your console</a>. Run <code>couchmix dev</code> in your game project to playtest over your local network. Save a change on your computer and try it on the TV before publishing anything.</p>
+        </details>
+      </section>
+    </div>
+  </main>
+{% endblock %}

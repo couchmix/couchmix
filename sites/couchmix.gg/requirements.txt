@@ -1,2 +1,4 @@
 Jinja2>=3.1.6,<4
 Pygments==2.21.0
+beautifulsoup4>=4.13,<5
+markdownify==1.2.4

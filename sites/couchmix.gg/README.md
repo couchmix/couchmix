@@ -111,6 +111,29 @@ conversion, feedback attachments and failed delivery.
   disclosure. End the device instructions when Couchmix boots. The layout links
   to `templates/first-time-setup.html.j2` for pairing, TV setup and the first game.
 
+## Markdown and data
+
+The public index is `/llms.txt`. Each canonical page has an `index.md` in
+the same directory, and `/llms-full.txt` combines the mirrors. The build
+reads the rendered page once for both JSON-LD and Markdown, including
+closed disclosures, platform tabs, shell commands and tested hardware.
+Redirects and problem reports stay out of these files.
+
+Edit the FAQ, comparison and x86-64 model profiles in `templates/faq.html.j2`,
+`templates/compare.html.j2` and `templates/device.html.j2`. The profiles link to
+the shared PC guide. New pages are listed in the sitemap and Markdown index.
+
+- `/data/devices.json` separates devices with guides from comparison-only
+  hardware. It includes setup requirements, test results, shop estimates
+  and accessories. Hardware comparison metrics include estimates.
+- `/data/offers.json` lists storefronts, variants, markets, prices and stock.
+  Missing quotes have null prices. Use each listing's `checked_at` for its
+  age because a failed refresh can keep an older quote.
+- Use a full Git checkout for publication and modification dates and
+  stable release tags. Source archives fall back to file timestamps.
+
+See [discovery checks](../discovery.md) for cross-site checks and the monthly review.
+
 ## Build and test
 
 Run these commands from the repository root with the preview environment active.

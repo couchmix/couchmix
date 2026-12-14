@@ -1,0 +1,51 @@
+{% extends "base.html.j2" %}
+{% set title = device.name ~ " Linux Game Console — Couchmix" %}
+{% set description = "Run Couchmix on the " ~ device.name ~ " mini PC. See the tested configuration, try a game from a USB stick and check your hardware before installing." %}
+{% set guide_url = devices_url ~ device.guide_slug ~ "/" %}
+{% set photo = device.shop.photo %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
+{% endblock %}
+{% block content %}
+  <main class="container hw-main" id="device" tabindex="-1">
+    <header class="manual-intro">
+      <div>
+        <h1 class="hw-hero__title">Couchmix on the {{ device.name }}</h1>
+        <p>The {{ device.name }} runs Couchmix using the standard <code>{{ device.arch }}</code> PC image. {{ device.shop.install_note | default("") }}</p>
+        <dl class="manual-facts">
+          <div><dt>Best for</dt><dd>{{ device.tier }}</dd></div>
+          <div><dt>Boot method</dt><dd>UEFI USB</dd></div>
+        </dl>
+      </div>
+      <img src="{{ root }}{{ asset('assets/' ~ photo.file) }}" width="{{ photo.width }}" height="{{ photo.height }}" alt="{{ photo.alt }}" fetchpriority="high">
+    </header>
+
+    <div class="manual-body">
+      <section id="tested">
+        <h2>Which configuration did we test?</h2>
+        <p><strong>{{ device.shop.configuration }}</strong></p>
+        {% if device.slug == "wo-we-h7" %}
+        <p>{{ device.specs.bw.note }} If you plan to play more demanding 3D games, also consider the <a href="{{ devices_url }}minisforum-um780l-slim/">MINISFORUM UM780L Slim</a>.</p>
+        <p>If the H7 can’t find Wi-Fi networks, check the age of your USB image. The MediaTek MT7902 adapter needs a driver from Linux 7.1 or later. See the <a href="{{ guide_url }}#troubleshooting">PC troubleshooting guide</a>.</p>
+        {% elif device.slug == "minisforum-um780l-slim" %}
+        <p>The <a href="{{ photo.source }}">UM780L Slim</a> pairs Radeon 780M graphics with LPDDR5X memory. Its two M.2 slots can hold separate drives. If you have two SSDs installed, check the model and capacity of the target drive before you confirm installation.</p>
+        <p>If you mainly play 2D and light 3D games, compare the <a href="{{ devices_url }}wo-we-h7/">wo-we H7</a>. Both mini PCs use the same Couchmix image and game packages.</p>
+        {% endif %}
+        <p><a href="{{ shop_url }}?device={{ device.slug }}">Check {{ device.name }} prices and stock</a> or <a href="{{ root }}#hardware">compare hardware specifications</a>.{% if photo.credit is defined %} Photo by <a href="{{ photo.source }}">{{ photo.credit }}</a>.{% endif %}</p>
+      </section>
+
+      <section id="try">
+        <h2>Can I try Couchmix and keep Windows?</h2>
+        <p>Yes. Choose <strong>Try from USB</strong> to run Couchmix from the stick and leave the internal drive alone. Allow 15–20 minutes and have a keyboard and controller handy.</p>
+        <ol>
+          <li><a href="{{ guide_url }}#write-usb">Write the PC image</a> to a spare USB stick of at least 16 GB. Writing the image erases the stick.</li>
+          <li>Connect the TV and keyboard. Open the <a href="{{ guide_url }}#boot-usb">one-time boot menu</a>, select the UEFI entry for the stick and choose <strong>Try from USB</strong> when Couchmix starts.</li>
+          <li><a href="{{ root }}first-time-setup/">Connect a controller and install a game</a>. Check the TV picture, sound, network and controls while you play.</li>
+        </ol>
+        <p>To return to Windows, shut down, remove the stick and start the PC again. Games and saves from the USB session won’t transfer to an internal installation.</p>
+        <p><strong>Installing to the internal drive erases everything on the selected drive, including Windows.</strong> Back up your files first. Keep the USB stick for <a href="{{ guide_url }}#repair">repairs</a>.</p>
+        <a class="manual-next" href="{{ guide_url }}">Open the x86-64 setup guide <span aria-hidden="true">→</span></a>
+      </section>
+    </div>
+  </main>
+{% endblock %}

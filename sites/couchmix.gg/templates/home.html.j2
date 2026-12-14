@@ -3,7 +3,7 @@
 {% set description = "Turn a Raspberry Pi 5, mini PC, or handheld into a free, open-source Linux game console. Play games from GitHub and itch.io, or build with Godot and Unity." %}
 {% macro device_name(device, link_class) -%}
   {%- if device.guide_slug is defined -%}
-    <a class="{{ link_class }}" href="{{ devices_url }}{{ device.guide_slug }}/">{{ device.name }}</a>
+    <a class="{{ link_class }}" href="{{ devices_url }}{{ device.slug }}/">{{ device.name }}</a>
   {%- else -%}
     {{ device.name }}
   {%- endif -%}

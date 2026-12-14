@@ -26,6 +26,7 @@ SOURCE = Path(__file__).resolve().parent
 if str(SOURCE) not in sys.path:
     sys.path.insert(0, str(SOURCE))
 
+from content import History, PageContent, render_feeds, stable_version
 from refresh_offers import DEFAULT_FX_RATES, OFFERS, iter_retailer_entries, load_offers, offer_key
 from seo import build_structured_data, render_llms_txt, render_sitemap
 
@@ -262,6 +263,10 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     ))
     pages = {}
     sitemap_entries = []
+    history = History()
+    version = stable_version()
+    tested = {}
+    markdown = []
 
     def redirect(old_route, new_route):
         root = "../" * len(Path(old_route).parts)
@@ -277,7 +282,8 @@ def render_pages(site_url=DEFAULT_SITE_URL):
         root = "../" * depth
         route = "" if depth == 0 else rel.parent.as_posix() + "/"
         canonical_url = site_url + route
-        sitemap_entries.append((canonical_url, sitemap_images))
+        dates = history.dates(page, template, offers_data.get("updated_at"))
+        sitemap_entries.append((canonical_url, sitemap_images, dates["dateModified"]))
         tmpl = env.get_template(template)
         render_ctx = dict(
             root=root, page=page,
@@ -291,10 +297,13 @@ def render_pages(site_url=DEFAULT_SITE_URL):
             brand_label="Couchmix home" if depth else "Couchmix",
             **context,
         )
-        initial_html = tmpl.render(json_ld="", **render_ctx)
+        extracted = PageContent(tmpl.render(json_ld="", **render_ctx), canonical_url)
         json_ld = build_structured_data(
             page=page,
-            html=initial_html,
+            extracted=extracted,
+            dates=dates,
+            version=version,
+            accessories=context.get("accessories", ()),
             site_url=site_url,
             canonical_url=canonical_url,
             developer_url=DEVELOPER_URL,
@@ -304,7 +313,12 @@ def render_pages(site_url=DEFAULT_SITE_URL):
             device=context.get("device"),
         )
         pages[DIST / path] = tmpl.render(json_ld=json_ld, **render_ctx)
-        if route.startswith("devices/"):
+        mirror = extracted.markdown()
+        pages[DIST / route / "index.md"] = mirror
+        markdown.append(mirror)
+        if page == "guide":
+            tested[context["device"]["slug"]] = extracted.tested
+        if route.startswith("devices/") and page != "device":
             redirect("hardware/" + route.removeprefix("devices/"), route)
 
     render("index.html", "home.html.j2", "home", "features", "features",
@@ -329,6 +343,8 @@ def render_pages(site_url=DEFAULT_SITE_URL):
                "assets/pairing-dualsense.webp",
            ))
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
+    render("faq/index.html", "faq.html.j2", "faq", "faq", "frequently asked questions")
+    render("compare/index.html", "compare.html.j2", "compare", "compare", "console comparison")
     redirect("developers/", DEVELOPER_URL + "docs/")
     # Inline the mark so the browser never waits for a logo download before redirecting.
     pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(
@@ -355,6 +371,18 @@ def render_pages(site_url=DEFAULT_SITE_URL):
                sitemap_images=(f"assets/{device['guide']['photo']['file']}",),
                device=device)
 
+    for slug, device in listings.items():
+        if device["guide_slug"] == "x86-64" and "guide" not in device:
+            render(f"devices/{slug}/index.html", "device.html.j2", "device", "device", "device details",
+                   sitemap_images=(f"assets/{device['shop']['photo']['file']}",), device=device)
+
+    guide_dates = [history.latest(f"templates/guides/{d['slug']}.html.j2") for d in guides]
+    catalog_updated = max(history.latest("devices.toml"), history.latest("shop.toml"),
+                          offers_data.get("updated_at") or "")
+    updated = {"offers": catalog_updated, "devices": max([catalog_updated, *guide_dates])}
+    for name, content in render_feeds(site_url, devices, shop, offers_data, tested, updated):
+        pages[DIST / name] = content
+    pages[DIST / "llms-full.txt"] = "\n---\n\n".join(markdown)
     pages[DIST / "sitemap.xml"] = render_sitemap(sitemap_entries, site_url)
     pages[DIST / "llms.txt"] = render_llms_txt(
         site_url=site_url,
@@ -365,7 +393,22 @@ def render_pages(site_url=DEFAULT_SITE_URL):
         accessories=shop["accessories"],
     )
     pages[DIST / "robots.txt"] = (
+        # Search crawlers must see the noindex directive on the problem report page.
+        "User-agent: Googlebot\n"
+        "User-agent: bingbot\n"
+        "Allow: /\n\n"
+        "User-agent: OAI-SearchBot\n"
+        "User-agent: ChatGPT-User\n"
+        "User-agent: GPTBot\n"
+        "User-agent: PerplexityBot\n"
+        "User-agent: Perplexity-User\n"
+        "User-agent: Claude-SearchBot\n"
+        "User-agent: Claude-User\n"
+        "User-agent: ClaudeBot\n"
+        "User-agent: Google-Extended\n"
+        "User-agent: Applebot-Extended\n"
         "User-agent: *\n"
+        "Disallow: /report/\n"
         "Allow: /\n\n"
         f"Sitemap: {site_url}sitemap.xml\n"
     )
