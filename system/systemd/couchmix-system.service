@@ -6,6 +6,7 @@ PartOf=couchmix.target
 Before=couchmix-launcher.service
 
 [Service]
+Environment=COUCHMIX_BOOT_ID=%b
 Type=notify
 NotifyAccess=main
 # Needs WAYLAND_DISPLAY (labwc's autostart imports it into the user manager

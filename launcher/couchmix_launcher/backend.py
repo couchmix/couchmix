@@ -434,8 +434,12 @@ class Backend(QObject):
                                  self.wrap(self.on_system),
                                  self.wrap(lambda: self.console.on_system_up()),
                                  self.wrap(lambda: self.console.on_system_down()), parent=self)
+        report_path = getattr(args, "report_socket", os.path.join(os.path.dirname(args.socket), "couchmix-reporter.sock"))
+        self.reporter = LineSocket(report_path, self.wrap(lambda m: self.console.on_report(m)),
+                                   self.wrap(lambda: self.reporter.send(cmd="status")),
+                                   self.wrap(lambda: self.console.report_down()), parent=self)
         self.console = LauncherMenus(self.sup, self.inp, self.bt, log, self.timer, system=self.system,
-                               place_path=args.state, boot_path=args.boot_mark)
+                                     place_path=args.state, boot_path=args.boot_mark, reporter=self.reporter)
         # The power button is watched from the first frame on (on_first_frame):
         # its scan, systemd-inhibit and python3-evdev's import are 0.15 s of a
         # cold start at boot, and nothing can show a press before then anyway.
@@ -468,7 +472,7 @@ class Backend(QObject):
         c = self.console
         action = msg.get("action")
         no_overlay = not (c.pmenu or c.opts or c.confirm or c.picker or c.power_menu
-                          or c.power_ask or c.prompt or c.pin or c.itch_flow)
+                          or c.power_ask or c.prompt or c.pin or c.itch_flow or c.current_report())
         nav_only = (msg.get("event") == "press" and no_overlay
                     and ((c.screen in ("home", "shelves", "all", "search") and action in NAV_ACTIONS)
                          or (c.screen == "settings" and action in ("up", "down"))))
@@ -512,7 +516,10 @@ class Backend(QObject):
         game_frozen = hidden and self.clear_drawn
         # A suspended view skips push(). Evict the one-use QR before freezing
         # so no hidden dialog survives a lock, a launch or a cancelled link.
-        if not c.itch_flow and self.views.get("dialog", {}).get("kind") == "itch":
+        dialog = self.views.get("dialog", {})
+        if ((not c.itch_flow and dialog.get("kind") == "itch")
+                or (dialog.get("kind") == "report" and dialog.get("qr")
+                    and (not c.manual_reports or not (c.report or {}).get("qr")))):
             self.views["dialog"] = {}
             self.dialogChanged.emit()
         # Dim or off: frozen too, once the veil's last frame
@@ -1034,7 +1041,7 @@ class Backend(QObject):
         if self.power is not None:
             self.power.close()
             self.power = None
-        for s in (self.sup, self.inp, self.bt, self.system):
+        for s in (self.sup, self.inp, self.bt, self.system, self.reporter):
             s.close()
         for t in (self.launch_timer, self.freeze_timer, self.nudge_timer, self.sleep_fade, self.toast_timer):
             t.stop()

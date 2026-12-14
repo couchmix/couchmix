@@ -93,7 +93,7 @@ trap 'docker volume rm -f "$VOL" > /dev/null 2>&1 || true' EXIT
 started=$(date +%s)
 git archive --format=tar "$TREE" "${SRC[@]}" | docker run -i --rm --privileged --platform "linux/$ARCH" --name "$VOL" \
   -v "$CACHE:/cache" -v "$OUT":/out -v "$VOL":/work \
-  "${ab_args[@]}" -e BOARD="$BOARD" -e REQUIRE_BSP_MIRROR="$require_mirror" \
+  "${ab_args[@]}" -e COUCHMIX_SENTRY_CONSOLE_DSN -e BOARD="$BOARD" -e REQUIRE_BSP_MIRROR="$require_mirror" \
   -e OUT_NAME="$NAME" -e CM_REVISION="$REV" -e SNAPSHOT="$SNAPSHOT" -e REFRESH_BASE="$REFRESH_BASE" \
   "$builder" bash -c 'mkdir -p /work/repo && tar -xf - -C /work/repo && exec /work/repo/image/mmdebstrap.sh' \
   2>&1 | tee "$OUT/$NAME.log"

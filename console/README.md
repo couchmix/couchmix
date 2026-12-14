@@ -360,3 +360,46 @@ shared approvals and cooldowns. It preserves profiles, saves, installed games,
 normal settings and paired computers. Set a new PIN in Settings and choose
 the shared games again. Without a computer that still has full access there
 is no PIN reset on the console.
+
+## Player-initiated reports
+
+The reporter runs alongside the other user services. The launcher asks
+`couchmix-reporter.sock` for status and sends a `report` request only when
+the player chooses to share diagnostics. A failure or a restart alone
+never authorizes an upload. The reply acknowledges local storage. A separate
+`delivery` event confirms acceptance by Sentry. The event ID in the optional
+phone link connects feedback to the same report. A four-character report
+code can collide, so confirm the event and timestamp before acting on it.
+
+The sampler retains two minutes in RAM. Only a typed subset of the local
+diagnostics can reach the queue. The local boot marker separates monotonic
+clocks across reboots. Previous-session reports contain only events with
+a matching marker, when available. An update attempt ID distinguishes two
+rollbacks of the same release. Neither identifier leaves the console.
+Approved reports persist under `~/couchmix/results/reporter/queue/` for up
+to 72 hours, at most ten reports or 3 MB, oldest discarded first. Exclude
+the reporter directory from exports and backups.
+
+Queue age uses time since boot, including suspend. The reporter saves
+these times under the user runtime directory so a service restart or
+network clock correction cannot prematurely expire a report. After a
+reboot it waits for clock synchronization before checking persisted
+reports for expiry and sending them. When a report is prepared before
+clock synchronization, Sentry assigns its receive time and the timeline
+retains relative timings.
+
+Both public Sentry destinations in the checkout are empty. Official builds
+use the Actions repository variables `COUCHMIX_SENTRY_CONSOLE_DSN` for the
+image and `COUCHMIX_SENTRY_WEB_DSN` for the [website](../sites/couchmix.gg/README.md).
+Supply two public client keys from the same project. Never put an account
+token in either variable. Keep IP and geographic scrubbing enabled and
+verify the site origin, attachment limits and [privacy disclosure](https://couchmix.gg/privacy/)
+before enabling reports. On a development console, explicitly set
+`COUCHMIX_REPORT_DSN` in the reporter's environment to use a test project.
+The default checkout, simulator and automated tests do not send reports.
+
+Search the private project for `report_ref:CM-XXXX`. Review linked feedback
+and the three attachments. When promoting a bug through Sentry's GitHub
+integration, write a public reproduction summary and omit private reports,
+attachments, email addresses and phone links. A reporter who supplied a
+GitHub handle for updates can be mentioned on the issue.

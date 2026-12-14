@@ -26,6 +26,8 @@ sys.path.insert(0, os.path.join(REPO, "launcher"))
 # parser, parser fn). couchmix-system's parser lives inside its main(), so
 # it isn't covered here.
 UNITS = {
+    "console/setup/systemd/couchmix-reporter.service":
+        ("reporter", "reporter.__main__", "arg_parser"),
     "console/setup/systemd/couchmix-supervisor.service":
         ("couchmix_supervisor.py", "supervisor.couchmix_supervisor", "arg_parser"),
     "console/setup/systemd/couchmix-input.service":

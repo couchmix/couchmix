@@ -3,6 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 test -f ../dist/link/itch/client.js
+test -f ../dist/report/config.js
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 OUTSIDE_NS=$(readlink /proc/self/ns/net)
 scratch=$(mktemp -d)
@@ -33,14 +34,14 @@ umask 077
         -addext basicConstraints=critical,CA:TRUE -addext keyUsage=critical,keyCertSign,cRLSign -keyout ca.key -out ca.pem 2>/dev/null
     openssl req -newkey rsa:2048 -noenc -subj /CN=couchmix.gg -keyout server.key -out site.csr 2>/dev/null
     openssl x509 -req -in site.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 1 -out site.pem \
-        -extfile <(echo 'subjectAltName=DNS:couchmix.gg,DNS:itch.io,DNS:api.itch.io')
+        -extfile <(echo 'subjectAltName=DNS:couchmix.gg,DNS:itch.io,DNS:api.itch.io,DNS:report.example,DNS:ingest.example')
     for dir in "$HOME/.pki/nssdb" "$XDG_DATA_HOME/pki/nssdb"; do
         mkdir -p "$dir"
         certutil -N --empty-password -d "sql:$dir"
         certutil -A -d "sql:$dir" -n test-ca -t 'C,,' -i ca.pem
     done
     cat >hosts <<'EOF'
-127.0.0.1 localhost
+127.0.0.1 localhost report.example ingest.example
 93.184.216.34 couchmix.gg
 93.184.216.35 itch.io
 93.184.216.36 api.itch.io
@@ -78,7 +79,7 @@ isolate=(unshare --user --map-root-user)
 if [[ ${GITHUB_ACTIONS:-} == true ]] && ! "${isolate[@]}" "${setup[@]}" true 2>/dev/null; then
     isolate=(sudo -n unshare)
 fi
-"${isolate[@]}" "${setup[@]}" node pairing.cjs &
+"${isolate[@]}" "${setup[@]}" bash -ec 'node pairing.cjs; exec node report.cjs' &
 child=$!
 wait "$child"
 child=

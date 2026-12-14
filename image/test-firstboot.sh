@@ -132,9 +132,9 @@ check "the time zone's never-chosen marker, the user's" \
 check "the factory time zone until it is looked up" 'readlink /etc/localtime | grep "/zoneinfo/"'
 check "no sudo for couchmix (developer mode, without system access)" '! runuser -u couchmix -- sudo -n true &&
    test ! -e /etc/sudoers.d/couchmix-dev'
-check "the user units there, couchmix.target wanting the five" \
+check "the user units there, couchmix.target wanting the six" \
   'u() { runuser -u couchmix -- env XDG_RUNTIME_DIR=/run/user/1000 systemctl --user "$@"; }
-   for s in couchmix-supervisor couchmix-input couchmix-launcher couchmix-bt couchmix-system; do
+   for s in couchmix-supervisor couchmix-input couchmix-launcher couchmix-bt couchmix-system couchmix-reporter; do
      test "$(u show -P LoadState $s.service)" = loaded || exit 1
      u show -P Wants couchmix.target | tr " " "\n" | grep -qx $s.service || exit 1
    done; u list-unit-files --no-legend "couchmix*"'

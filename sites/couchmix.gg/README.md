@@ -50,6 +50,27 @@ logs and artifacts. Before rollout, separately check the deployed callback,
 actual phone scanners, browser and app transitions, local-network prompts,
 login and live purchases.
 
+## Console report follow-up
+
+Serve `/report/` on HTTPS. The console puts its event ID in the URL fragment.
+The page clears the fragment, shows the matching short reference, and sends
+details directly to Sentry when the player submits. Keep this page free of
+analytics, third-party assets, service workers and redirects. The player can
+read [the disclosure](templates/privacy.html.j2) at `/privacy/`.
+
+Set the GitHub Actions repository variable `COUCHMIX_SENTRY_WEB_DSN` to the
+public web client DSN for the same Sentry project as the console. The official
+Pages workflow supplies it to [the build](build.py), which validates the DSN
+and derives both the envelope URL and the allowed connection origin. Leave it
+empty to disable submissions. The production project accepts browser requests
+from `couchmix.gg`. Keep IP and location scrubbing and the retention policy in
+sync with the disclosure.
+
+The phone tests above also run [the report form checks](pairing-tests/report.cjs).
+They use two local HTTPS origins inside the isolated namespace with a synthetic
+configuration. They exercise QR codes, validation, photo conversion, feedback
+attachments and failed delivery without contacting Sentry.
+
 ## Editing pages
 
 - Edit the head, navigation and footer in `templates/base.html.j2`.

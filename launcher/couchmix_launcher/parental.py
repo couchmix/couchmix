@@ -306,6 +306,7 @@ class Parental:
         self.quiet.clear()
         self.clear_discovery()
         self.clear_support()
+        self.clear_report()
         self.clear_itch()
         self.page_request += 1  # discard any adult preview still on its way
         self.place_pending = self.all_key = self.row_key = None

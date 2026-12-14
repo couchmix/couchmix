@@ -16,6 +16,7 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/netsetup.py` | Settings > Network, joining and forgetting Wi-Fi, and the first-time setup, with automatic/manual Wi-Fi country selection, mixed into the Console. |
 | `couchmix_launcher/parental.py` | Parent PIN entry, action-specific authorization, computer review, shared game permissions and Play once. |
 | `couchmix_launcher/itch_ui.py`, `qml/ItchDialog.qml` | Profile linking, account replacement, purchase QR, recovery and operation cancellation. |
+| `couchmix_launcher/report_ui.py`, `qml/ReportDialog.qml` | Failure prompts, manual reports, delivery status and optional QR follow-up. |
 | `couchmix_launcher/devmode.py` | Developer mode: Settings > About's row, its screen, and Turn off's question, mixed into the Console. |
 | `couchmix_launcher/timezone.py` | Settings > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
 | `couchmix_launcher/theme.py`, `covers.py` | Soft white and Midnight palettes and deterministic procedural game covers. |
@@ -150,6 +151,17 @@ A on an installed Home or Library tile starts the game. Options (+, Menu,
 Options or Start on the controller) opens the tile menu, which includes
 Game info. Home suspends a game and returns to the launcher. A or Home
 resumes it, and Options offers Close game.
+
+On consoles with reporting enabled, choose **Report a problem** in a game's
+Options or **Settings → About** to send recent diagnostics to Couchmix via
+Sentry. After a game failure or service reboot, press **Y** to send or **B**
+to dismiss. For a failed system update, use **Send report** in **Settings →
+Updates**. Reports saved offline can be retried for up to 72 hours.
+
+The confirmation shows a report reference. Scan the optional QR code to add
+a description, a photo or contact details. While restrictions are active,
+players can send diagnostics for a fault, and the launcher hides manual
+reporting and the QR code. See [what a report includes](https://couchmix.gg/privacy/).
 
 Up from the first Home or Library row focuses the current tab. Left and Right
 move between Home, Library, Search, Profile, and Settings. The current page

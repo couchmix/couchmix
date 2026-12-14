@@ -7,6 +7,7 @@ Inputs: couchmix-input for every pad action, Home and player slots (its
 socket, couchmix-input.sock); the supervisor for games and the library
 (couchmix.sock); couchmix-bt for pairing (couchmix-bt.sock);
 couchmix-system for Settings and the power menu (couchmix-system.sock);
+couchmix-reporter for diagnostic reports (couchmix-reporter.sock);
 the Pi's power button; a real keyboard for development. Every socket
 reconnects on its own, so the services can start and restart in any
 order. Home's place, appearance and background are kept in
@@ -67,6 +68,7 @@ def parse_args(argv=None):
     p.add_argument("--input-socket", default=os.path.join(rt, "couchmix-input.sock"))
     p.add_argument("--bt-socket", default=os.path.join(rt, "couchmix-bt.sock"))
     p.add_argument("--system-socket", default=os.path.join(rt, "couchmix-system.sock"))
+    p.add_argument("--report-socket", default=os.path.join(rt, "couchmix-reporter.sock"))
     p.add_argument("--state", default=os.path.expanduser("~/couchmix/launcher-state.json"),
                    help="where home's place, appearance and background are kept across restarts")
     p.add_argument("--boot-mark", default=os.path.join(rt, "couchmix-whos-playing"),
@@ -163,8 +165,8 @@ def main(argv=None):
         view.show()
     else:
         view.showFullScreen()  # before the first frame: no decorated flash
-    log("launcher_start", size=[view.width(), view.height()], platform=QGuiApplication.platformName(),
-        render_loop=os.environ.get("QSG_RENDER_LOOP", "default"), refresh_hz=round(hz, 2),
+    log("launcher_start", boot_id=os.environ.get("COUCHMIX_BOOT_ID"), size=[view.width(), view.height()],
+        platform=QGuiApplication.platformName(), render_loop=os.environ.get("QSG_RENDER_LOOP", "default"), refresh_hz=round(hz, 2),
         startup_s=round(time.monotonic() - STARTED, 3), pid=os.getpid())
     code = app.exec()
     log.close()  # what's queued, before os._exit takes its thread

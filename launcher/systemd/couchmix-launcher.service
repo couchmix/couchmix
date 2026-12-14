@@ -11,6 +11,7 @@ StartLimitBurst=5
 OnFailure=couchmix-reboot@%n.service
 
 [Service]
+Environment=COUCHMIX_BOOT_ID=%b
 # A local core file could contain the short-lived pairing QR.
 LimitCORE=0
 # Pads come from couchmix-input, which also sends Home to the supervisor;

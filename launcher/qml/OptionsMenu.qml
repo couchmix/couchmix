@@ -44,5 +44,19 @@ ModalPanel {
                 }
             }
         }
+
+        Text {
+            objectName: "optionNote"
+            visible: text !== ""
+            width: actions.width
+            topPadding: 12 * menu.u
+            text: backend.options.note || ""
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            color: Theme.muted
+            font.family: Theme.sans
+            font.weight: Theme.medium
+            font.pixelSize: 25 * menu.u
+        }
     }
 }

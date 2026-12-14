@@ -86,6 +86,7 @@ from . import profiles as prof
 from . import updates
 from .installation import InstallationScreens
 from .parental import KEY_COMMANDS, KEY_MODES, Parental
+from .report_ui import REPORT_DETAIL, Reports
 from . import timezone
 from .theme import THEMES
 
@@ -504,12 +505,13 @@ def write_boot_mark(path, text):
         os.close(fd)
 
 
-class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen, timezone.TimeZoneScreens, InstallationScreens):
+class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen,
+              timezone.TimeZoneScreens, InstallationScreens):
     NO_SYSTEM = NO_SYSTEM
     safe_text = staticmethod(safe)
 
     def __init__(self, sup, inp, bt, log, timer, clock=time.monotonic, system=None, place_path=None,
-                 boot_path=None, wall_clock=time.time):
+                 boot_path=None, wall_clock=time.time, reporter=None):
         self.sup, self.inp, self.bt = sup, inp, bt
         self.log = log
         self.timer = timer
@@ -592,7 +594,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.all_key = None  # All games' focused tile
         self.all_idx = 0
         self.all_row = 0  # All games' first row in view
-        self.opts = None  # the Options menu: {"key", "on": "home"|"all", "idx"}
+        self.opts = None  # the Options menu: {"key", "on": "home"|"all", "cmd"}
         self.page = None  # Game info's game
         self.page_rec = None
         self.page_identity = None  # expected GitHub identity for a catalog selection
@@ -709,6 +711,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.boot_checked = False
         self.places = {}  # profile -> home's place, for the profiles not in use
         self.init_itch()
+        self.init_reports(reporter or NoSocket())
         self.init_parental()
         self.init_installation()
         self.init_netsetup()
@@ -936,6 +939,9 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             return ("itch", self.itch_flow)
         if self.support_open and self.at_screens():
             return ("support", self.page)
+        report = self.current_report()
+        if report:
+            return ("report", report)
         return None
 
     def dialog_focus(self):
@@ -958,6 +964,12 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             self.dlg_focus = "no" if risky else "yes"
             if key[0] == "devpair":
                 self.devpair_since = self.clock()  # no A taken for a moment (devmode.py)
+        if key[0] == "report":
+            buttons = self.report_buttons(key[1])
+            if not buttons:
+                self.dlg_focus = None  # Preparing a report. Ignore presses until there's a result.
+            elif not same or self.dlg_focus not in (k for k, _ in buttons):
+                self.dlg_focus = buttons[-1][0]  # Dismiss, or Done. Y is always the send shortcut.
         return self.dlg_focus
 
     def press_dialog(self, action):
@@ -967,6 +979,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         key = self.dlg
         if focus is None:
             return
+        if key[0] == "report":
+            return self.press_report(key[1], action)
         if key[0] == "itch":
             if action in ("left", "right") and self.itch_flow.get("button"):
                 self.dlg_focus = "yes" if action == "left" else "no"
@@ -1114,6 +1128,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
                     self.confirm = None
                     self.opts = None
                     self.support_open = False
+                    self.clear_report()
                     self.cancel_itch()
                 elif self.state == "paused" and self.resume_locked and not self.quitting():
                     self.resume(f"pad{slot}")  # show why Home couldn't resume
@@ -1285,6 +1300,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
     def close_screens(self):
         """Every screen and menu closed, for home or Who's playing."""
         self.close_parent()
+        self.clear_report()
         self.opts = None
         self.confirm = None
         self.picker = None
@@ -1395,6 +1411,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.confirm = None
         self.opts = None
         self.support_open = False
+        self.clear_report()
         self.cancel_itch()
         # Clear at once: the game is in front again before the next frame.
         self.resume_pending = True
@@ -1512,6 +1529,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             return []
         rec = self.game_rec(key[1]) or {}
         choices = [("Game info", "info")]
+        if self.manual_reports:
+            choices.append(("Report a problem", "report"))
         if self.unlocked and key[1].startswith(("github:", "itch:")) and rec.get("state") == "installed" and not rec.get("approved"):
             choices.append(("Allow for everyone", "allow"))
         if key == self.paused_key():
@@ -1524,7 +1543,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         ]
 
     def open_options(self, key, on):
-        if key[0] != "game" or not self.option_items(key):
+        items = self.option_items(key)
+        if not items:
             return
         if on == "home":
             self.row_key = key
@@ -1533,7 +1553,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         elif on == "all":
             self.all_key = key
             self.all_index()
-        self.opts = {"key": key, "on": on, "idx": 0}
+        self.opts = {"key": key, "on": on, "cmd": items[0][1]}
         self.log("options_open", key=list(key), on=on)
 
     def drop_stale_options(self):
@@ -1547,8 +1567,13 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             self.opts = None
 
     def options_index(self, items):
-        self.opts["idx"] = max(0, min(self.opts["idx"], len(items) - 1))
-        return self.opts["idx"]
+        # A reporter reconnect must never turn the next A into an upload.
+        # If the selected row goes away, fall back to the harmless Game info.
+        for index, (_, cmd) in enumerate(items):
+            if cmd == self.opts["cmd"]:
+                return index
+        self.opts["cmd"] = "info"
+        return items.index(("Game info", "info"))
 
     def press_options(self, action):
         o = self.opts
@@ -1560,7 +1585,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if action in ("up", "down"):
             j = max(0, min(len(items) - 1, i + (1 if action == "down" else -1)))
             if j != i:
-                o["idx"] = j
+                o["cmd"] = items[j][1]
                 self.log("focus_moved", screen="options", **{"from": i, "to": j})
         elif action in ("back", "start"):
             self.opts = None
@@ -1574,6 +1599,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
                 self.close_suspended("options")
             elif cmd == "info":
                 self.open_game(key[1])
+            elif cmd == "report":
+                self.send_report("manual", game=key[1])
             elif cmd == "allow":
                 self.open_review("allow", game=self.game_rec(key[1]))
             elif cmd == "download":
@@ -2037,6 +2064,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         menu, Who's playing, a new profile): home, from the start of the
         row unless that profile was somewhere."""
         self.clear_itch()
+        self.clear_report()
         if self.page and self.page.startswith("itch:"):
             self.page_request += 1
             self.to_home()
@@ -2981,6 +3009,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         self.sup.send(cmd="profiles")
 
     def on_sup_down(self):
+        self.report_policy_known = False
+        self.clear_report()
         self.close_parent()
         self.parent_pending.clear()
         self.lock_pending = 0
@@ -3037,6 +3067,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             self.closing = False  # gone (or, from elsewhere, resumed)
         if state in GAME_FRONT:
             self.close_parent()
+            self.clear_report()
             self.switch = None  # a game started meanwhile, from somewhere else
             self.opts = None
             self.pmenu = None
@@ -3167,6 +3198,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         elif ev == "saved":
             self.on_saved(msg)
         elif rt == "status" and msg.get("ok"):
+            self.report_policy_known = True
             self.set_state(msg, False)
             if "update" in msg:
                 self.update_message(msg)
@@ -3222,12 +3254,13 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         reason = string(msg.get("reason"))
         if reason == "repeated_failures" and string(msg.get("game")):
             self.blocked.add(msg["game"])
-            self.say(f"{self.title_of(msg)} keeps failing. Choose Play anyway to try again.")
-        elif reason not in QUIET_ENDS:
+            text = f"{self.title_of(msg)} keeps failing. Choose Play anyway to try again."
+        else:
             text = f"{self.title_of(msg)} {REASONS.get(reason, reason or 'stopped')}."
+        if reason not in QUIET_ENDS and not self.report_failure(msg, text):
             if reason == "data_too_large" and msg.get("game"):
                 text += " Choose Clear downloaded data in Game info to free space."
-            if msg.get("detail") and reason != "web_runtime_offline":
+            if msg.get("detail") and reason not in ("web_runtime_offline", "repeated_failures"):
                 text += f" ({safe(msg['detail'], 120)})"
             self.say(text)
         if msg.get("event") == "rejected":
@@ -3522,8 +3555,12 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         keys = [k for k, _ in (self.row_items() if o["on"] == "home" else self.all_items())]
         if not items or o["key"] not in keys:
             return {}
-        return {"on": o["on"], "index": keys.index(o["key"]), "items": [label for label, _ in items],
-                "focus": self.options_index(items)}
+        focus = self.options_index(items)
+        view = {"on": o["on"], "index": keys.index(o["key"]), "items": [label for label, _ in items],
+                "focus": focus}
+        if items[focus][1] == "report":
+            view["note"] = REPORT_DETAIL + ". Details at couchmix.gg/privacy."
+        return view
 
     def theme_view(self):
         mode = self.background
@@ -3741,7 +3778,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         what stands for it, at the right) and which has the focus."""
         d = self.dialog_words()
         if d:
-            d["focus"] = self.dialog_focus() or "yes"
+            d["focus"] = self.dialog_focus()
         return d
 
     def dialog_words(self):
@@ -3795,6 +3832,9 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if self.support_open and self.at_screens():
             return {"kind": "support", "title": safe(lib.display_name(self.page_rec), 256),
                     "host": self.page_support["host"], "qr": self.page_support["qr"]}
+        report = self.current_report()
+        if report:
+            return self.report_dialog(report)
         return {}
 
     def pad_layout(self):
@@ -3923,7 +3963,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             self.idle_since = now
             self.idle_power_sent = False
         dim, off = self.sleep_times()
-        if self.itch_flow:
+        if self.itch_flow or (self.report or {}).get("qr"):
             # The next input comes from the phone. Keep the QR legible until
             # its own timeout or the configured display-off time.
             dim = None
@@ -3974,6 +4014,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if old == "awake":
             self.inp.send(cmd="screen", asleep=True)  # Home mustn't resume a suspended game
         if level == "off":
+            self.clear_report()
             self.clear_itch(keep_download=not self.controls)
             self.lock_parental("screen_off")
         if level == "off" and self.screen == "padtest" and self.test:
@@ -4201,6 +4242,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         """The console woke from real suspend: clear Going to sleep, reset the
         idle timer, and wake the UI without popping up the Power menu."""
         self.clear_itch()
+        self.clear_report()
         self.lock_parental("sleep")
         if self.powering == "suspend":
             self.powering = None
@@ -4493,6 +4535,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         if self.powering == action:
             return
         self.clear_itch()
+        self.clear_report()
         self.powering, self.power_seen = action, False
         self.power_menu, self.power_ask = False, None
         self.power_n += 1
@@ -4637,6 +4680,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         return True
 
     def press_settings(self, action):
+        if action == "y" and self.section() == "updates" and self.rollback_report():
+            return self.setting_do(("report_rollback",))
         acts = self.setting_acts()
         if self.pane and acts:
             return self.press_pane(action, acts)
@@ -4686,7 +4731,12 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
 
     def setting_do(self, act):
         what = act[0]
-        if what == "itch_account":
+        if what == "report":
+            self.send_report("manual")
+        elif what == "report_rollback":
+            if version := self.rollback_report():
+                self.send_report("rollback", failed_version=version)
+        elif what == "itch_account":
             self.ask_itch_account()
         elif what in ("itch_connect", "itch_disconnect"):
             self.start_itch(what[5:])
@@ -5221,8 +5271,9 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
 
     def about_groups(self):
         R, G = self.setting_row, self.setting_group
+        report = [R("action", "Report a problem", REPORT_DETAIL, ("report",))] if self.manual_reports else []
         if not self.system.up:
-            return [G(note=NO_SYSTEM, tone="bad")]
+            return [G(rows=report, note=NO_SYSTEM, tone="bad")]
         i = self.sys_info or {}
         v = i.get("versions") if isinstance(i.get("versions"), dict) else {}
         temp = number(i.get("temperature_c"))
@@ -5248,7 +5299,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         # and ID.
         dev = R("action", devmode.TITLE, "On" if self.dev.get("on") else "Off", act=("devmode",), icon="code")
         ident = [R("info", k, val, tone="" if known else "muted") for k, val, known in self.identity_rows()]
-        return [G(rows=[dev]),
+        return [G(rows=[dev, *report]),
                 G(rows=ident + [R("info", k, safe(val, 200) if isinstance(val, str) and val else "Not known",
                                   tone="" if isinstance(val, str) and val else "muted") for k, val in facts])]
 

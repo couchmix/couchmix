@@ -7,6 +7,7 @@ StartLimitBurst=5
 OnFailure=couchmix-reboot@%n.service
 
 [Service]
+Environment=COUCHMIX_BOOT_ID=%b
 Type=notify
 NotifyAccess=main
 # A local core file could contain a player's OAuth credentials.

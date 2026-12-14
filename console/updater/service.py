@@ -114,7 +114,7 @@ class UpdateService:
                 # must not prevent publishing the worker's state or error.
                 seen = False
             rollback = {"failed_version": root.get("failed_version"), "rolled_back_to": self.release.get("VERSION"),
-                        "reason": root.get("reason"), "seen": seen}
+                        "reason": root.get("reason"), "seen": seen, "attempt": root.get("attempt")}
         return {"eligible": disabled is None, "reason": disabled, "board": self.release.get("BOARD"),
                 "current_version": self.release.get("VERSION"), "active_slot": self.release.get("SLOT"),
                 "channel": self.channel, "state": state, "available": self.available,

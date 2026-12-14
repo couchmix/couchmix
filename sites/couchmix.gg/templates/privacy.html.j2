@@ -1,0 +1,32 @@
+{% extends "base.html.j2" %}
+{% set title = "Report privacy — Couchmix" %}
+{% set description = "What your console shares when you report a problem, how we use those details and how to request deletion." %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
+{% endblock %}
+{% block content %}
+  <main class="container hw-main first-setup" id="privacy" tabindex="-1">
+    <header class="hw-hero card--emerald">
+      <h1 class="hw-hero__title">Report privacy</h1>
+      <p class="hw-hero__lead">You decide when to send a report. Couchmix uses the details you share to investigate problems and follow up with you.</p>
+    </header>
+    <div class="manual-body">
+      <section>
+        <h2>What your console sends</h2>
+        <p>When you choose <strong>Send report</strong> or <strong>Report a problem</strong>, your console shares its hardware and software versions, the affected game and any error codes. It includes up to two minutes of readings and events, such as temperature, memory use and controller disconnects. It can also report a service restart or a failed update.</p>
+        <p>Diagnostics exclude Wi-Fi names and passwords, MAC and IP addresses, device identifiers, saves, account details, profile names, PINs, individual button presses, screenshots and game output.</p>
+        <p>If your console is offline, it saves the report locally and retries for up to 72 hours. With parental restrictions active, players can still send diagnostics after a failure. The console hides manual reporting and the phone link.</p>
+      </section>
+      <section>
+        <h2>What you can add by phone</h2>
+        <p>The QR code links your note to the console report. You can include a photo. Your browser removes the original file name and camera metadata, including GPS coordinates, before sending it. Check for personal information visible in the picture or written in your note.</p>
+        <p>If you want updates, you can leave an email address or GitHub username. We may mention your username on a public GitHub issue about the bug. Choose email if you prefer a private reply.</p>
+      </section>
+      <section>
+        <h2>Storage and deletion</h2>
+        <p>We use Sentry to receive reports and phone submissions. Sentry processes your IP address to receive each submission. We configure it to remove IP addresses and inferred locations from stored events. Sentry keeps reports for 30 days.</p>
+        <p>To request deletion, send a private message to a moderator on <a href="{{ discord_url }}">Couchmix Discord</a>. Include the report code shown on your console and the contact information you provided, if any. Keep these details out of public channels.</p>
+      </section>
+    </div>
+  </main>
+{% endblock %}

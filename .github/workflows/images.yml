@@ -6,6 +6,7 @@ on:
       - 'image/**'
       - 'console/setup/**'
       - 'console/supervisor/itch_config.py'
+      - 'console/reporter/**'
       - 'launcher/systemd/**'
       - 'launcher/packages.txt'
       - 'console/updater/**'
@@ -185,6 +186,8 @@ jobs:
           fi
 
       - name: Build ${{ matrix.board }} image
+        env:
+          COUCHMIX_SENTRY_CONSOLE_DSN: ${{ github.repository == 'couchmix/couchmix' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main') && !inputs.ab_candidate && vars.COUCHMIX_SENTRY_CONSOLE_DSN || '' }}
         run: |
           args=()
           if [[ $RELEASE_IMAGES == 1 ]]; then args+=(--require-mirror); fi

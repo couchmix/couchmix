@@ -1163,6 +1163,14 @@ class JsonLog:
                     pass
                 self.f = open(self.path, "a", buffering=1)
                 self.size = os.fstat(self.f.fileno()).st_size
+            # Keep a boot boundary within the reporter's bounded log tail,
+            # including after rotation. The marker never leaves the console.
+            if not self.size or self.size // 262144 != (self.size + len(line)) // 262144:
+                boot = os.environ.get("COUCHMIX_BOOT_ID")
+                if boot:
+                    marker = json.dumps({"kind": "log_boot", "boot_id": boot, "t": time.monotonic()}) + "\n"
+                    self.f.write(marker)
+                    self.size += len(marker)
             self.f.write(line)
             self.size += len(line)
         except (OSError, ValueError):
@@ -2250,6 +2258,7 @@ class Service:
     def run(self):
         try:
             self.listen()
+            self.log("input_starting", boot_id=os.environ.get("COUCHMIX_BOOT_ID"))
             if self.sdl:
                 self.start_sdl()
             self.log("input_start", pads=len(self.pads), pid=os.getpid())

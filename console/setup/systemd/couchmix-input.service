@@ -4,6 +4,7 @@ PartOf=couchmix.target
 After=couchmix-supervisor.service
 
 [Service]
+Environment=COUCHMIX_BOOT_ID=%b
 # No window: SDL's joystick and game controller subsystems only, with SDL's
 # own mappings, as the games have. It reconnects to the supervisor by itself, and the launcher to it.
 ExecStart=/usr/bin/python3 %h/couchmix-console/input/couchmix_input.py \

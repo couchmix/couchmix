@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'sites/couchmix.gg/**'
+      - 'console/reporter/config.py'
       - 'console/supervisor/itch_config.py'
       - '.github/workflows/pages.yml'
   schedule:
@@ -53,6 +54,7 @@ jobs:
       - name: Build website for Pages
         env:
           PAGES_BASE_URL: ${{ steps.pages.outputs.base_url }}
+          COUCHMIX_SENTRY_WEB_DSN: ${{ github.repository == 'couchmix/couchmix' && vars.COUCHMIX_SENTRY_WEB_DSN || '' }}
         run: |
           args=()
           if [ -n "$PAGES_BASE_URL" ]; then

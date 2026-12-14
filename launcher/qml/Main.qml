@@ -31,7 +31,8 @@ Item {
     // Something to choose is on screen: dialogs, the power menu and toasts
     // go only over it.
     readonly property bool screens: look === "content"
-    readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || itch.visible || power.visible || parentPanel.visible
+    readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || itch.visible
+                                      || report.visible || power.visible || parentPanel.visible
     readonly property bool shelfHome: screen === "home" && !profilePage
     readonly property bool browsePage: shelfHome || ["shelves", "search"].includes(root.screen)
     readonly property bool profilePage: screen === "home" && (backend.pmenu.rows || []).length > 0
@@ -105,7 +106,8 @@ Item {
     Dialog {
         id: dialog
         anchors.fill: parent
-        shown: root.screens && backend.dialog.kind !== undefined && backend.dialog.kind !== "support" && backend.dialog.kind !== "itch"
+        shown: root.screens && backend.dialog.kind !== undefined
+               && !["support", "itch", "report"].includes(backend.dialog.kind)
     }
 
     SupportDialog {
@@ -120,6 +122,12 @@ Item {
         visible: root.screens && backend.dialog.kind === "itch" && !power.visible && !root.asleep
     }
 
+    ReportDialog {
+        id: report
+        anchors.fill: parent
+        visible: root.screens && backend.dialog.kind === "report" && !power.visible && !root.asleep
+    }
+
     Rectangle {
         id: connected
         objectName: "itchNotice"
@@ -129,7 +137,7 @@ Item {
         readonly property real leftLimit: itch.visible ? root.pageMargin : toast.leftLimit
         readonly property real rightLimit: itch.visible ? root.width - root.pageMargin : toast.rightLimit
         visible: root.screens && !root.asleep && !power.visible && !picker.visible && !dialog.visible
-                 && !support.visible && !parentPanel.visible && connection.text !== ""
+                 && !support.visible && !report.visible && !parentPanel.visible && connection.text !== ""
         x: Math.max(leftLimit, Math.min((root.width - width) / 2, rightLimit - width))
         y: itch.visible ? Math.max(0, Math.min(24 * root.u, (itch.panelTop - height) / 2))
            : atBottom ? root.height - height - 44 * root.u : 80 * root.u - height / 2
@@ -166,7 +174,7 @@ Item {
         atBottom: root.tabFocus !== ""
         leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
         rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
-        shown: root.screens && !itch.visible && !connected.visible
+        shown: root.screens && !itch.visible && !report.visible && !connected.visible
     }
 
     ParentPanel {

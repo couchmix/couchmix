@@ -393,6 +393,14 @@ class JsonLog:
                     pass
                 self.f = open(self.path, "a", buffering=1)
                 self.size = os.fstat(self.f.fileno()).st_size
+            # Keep a boot boundary within the reporter's bounded log tail,
+            # including after rotation. The marker never leaves the console.
+            if not self.size or self.size // 262144 != (self.size + len(line)) // 262144:
+                boot = os.environ.get("COUCHMIX_BOOT_ID")
+                if boot:
+                    marker = json.dumps({"kind": "log_boot", "boot_id": boot, "t": time.monotonic()}) + "\n"
+                    self.f.write(marker)
+                    self.size += len(marker)
             self.f.write(line)
             self.size += len(line)
         except (OSError, ValueError):
@@ -1649,8 +1657,8 @@ class Service:
         self.versions = info.versions({"launcher": self.args.launcher_dir, "console": self.args.console_dir,
                                        "system": here}, self.args.runner_stamp, self.run)
         self.device = hardware.snapshot(self.profile, self.versions["model"], info.throttled(self.run) is not None)
-        self.log("system_start", pid=os.getpid(), versions=self.versions, settings=self.settings.data,
-                 dry_run=self.args.power_dry_run)
+        self.log("system_start", boot_id=os.environ.get("COUCHMIX_BOOT_ID"), pid=os.getpid(), versions=self.versions,
+                 settings=self.settings.data, dry_run=self.args.power_dry_run)
         # The mode first: the launcher's unit waits for READY (Before=), so
         # its first frame is already in the right mode.
         self.display_poll()

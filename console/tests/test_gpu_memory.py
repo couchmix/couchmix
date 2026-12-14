@@ -146,7 +146,7 @@ class SupervisorTests(unittest.TestCase):
              mock.patch.object(sup, "probe_hardware", return_value=recovered), \
              mock.patch.object(sup, "broadcast") as broadcast:
             sup.retry_hardware_probe()
-            broadcast.assert_called_once_with({"event": "hardware_changed"})
+            broadcast.assert_called_once_with({"event": "hardware_changed", "hardware": recovered})
             self.assertEqual(sup.hardware_profile, recovered)
 
     def test_spawn_game_passes_vram_budget_respects_game_env_and_sets_oom_score_adj(self):

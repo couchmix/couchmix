@@ -416,6 +416,14 @@ class JsonLog:
                     pass
                 self.f = open(self.path, "a", buffering=1)
                 self.size = os.fstat(self.f.fileno()).st_size
+            # Keep a boot boundary within the reporter's bounded log tail,
+            # including after rotation. The marker never leaves the console.
+            if not self.size or self.size // 262144 != (self.size + len(line)) // 262144:
+                boot = os.environ.get("COUCHMIX_BOOT_ID")
+                if boot:
+                    marker = json.dumps({"kind": "log_boot", "boot_id": boot, "t": time.monotonic()}) + "\n"
+                    self.f.write(marker)
+                    self.size += len(marker)
             self.f.write(line)
             self.size += len(line)
         except (OSError, ValueError):
@@ -467,6 +475,7 @@ class Game:
         self.adult_run = True
         self.play_once_request = self.play_once = False
         self.release_identity = None
+        self.release_channel = None
         self.dev_credential = self.dev_watch = None
         self.dev_expired = False
         self.quit_after_discovery = False
@@ -549,6 +558,14 @@ class Game:
         self.pending = False
         self.played_before = None  # mark_played's: the profile's history before this launch, for a cancel
         self.front_since = None  # running in front since then, its playtime not yet added
+
+    def launch_metadata(self):
+        fields = {"launch_id": self.launch_id}
+        if self.release_identity:
+            fields.update(game_version=self.release_identity[0], game_channel=self.release_channel)
+        if self.man:
+            fields["game_runtime"] = "web" if self.man.arch == "web" else "native"
+        return fields
 
     def start(self, proc, unit, oom_base=0, tasks_where=None, tasks_base=0):
         self.proc, self.pid, self.unit = proc, proc.pid, unit
@@ -732,7 +749,7 @@ class Supervisor:
                         return
                     self.hardware_profile = profile
                     self.events.write("hardware_probe_recovered")
-                    self.broadcast({"event": "hardware_changed"})
+                    self.broadcast({"event": "hardware_changed", "hardware": profile})
                 return
 
     def running_game_id(self):
@@ -839,7 +856,8 @@ class Supervisor:
         cart = self.game.cart if self.game else None
         gid = self.game.game_id if self.game else None
         self.events.write("state", state=state, cart=cart, game=gid)
-        self.broadcast({"event": "state", "state": state, "cart": cart, "game": gid})
+        self.broadcast({"event": "state", "state": state, "cart": cart, "game": gid,
+                        **(self.game.launch_metadata() if self.game else {})})
 
     # ── focus ──
     def hold_raise(self):
@@ -936,7 +954,7 @@ class Supervisor:
         return None
 
     def reject(self, key, gid, reason, detail, **extra):
-        ev = {"event": "rejected", "cart": key, "game": gid, "reason": reason, "detail": detail}
+        ev = {"event": "rejected", "t": time.monotonic(), "cart": key, "game": gid, "reason": reason, "detail": detail}
         for k, v in extra.items():
             if v is not None:
                 ev[k] = v
@@ -1014,6 +1032,10 @@ class Supervisor:
             g.play_once_request = g.play_once = once is not None
             g.adult_run = not restricted
             g.release_identity = (rec.get("tag"), rec.get("asset_id"))
+            if game.startswith("github:"):
+                g.release_channel = "prerelease" if rec.get("prerelease") else "stable"
+            elif game.startswith("itch:"):
+                g.release_channel = rec["itch_release"]["channel"]
             g.initial_data = initial
             wait = self.pads_wait()
             # couchmix-input makes the game's pads on this, and says so.
@@ -1326,7 +1348,7 @@ class Supervisor:
         if self.game is game:
             self.game = None
         self.release_install(game)
-        return self.reject(game.cart, game.game_id, reason, detail)
+        return self.reject(game.cart, game.game_id, reason, detail, **game.launch_metadata())
 
     @staticmethod
     def release_install(game):
@@ -2160,7 +2182,7 @@ class Supervisor:
             self.add_playtime(game, self.behind(game))
             ran_s = time.monotonic() - game.started
             rec = self.events.write("terminated", cart=game.cart, game=game.game_id, rc=rc, reason=reason,
-                                    detail=detail, ran_s=ran_s, memory_peak=game.mem_peak,
+                                    detail=detail, ran_s=ran_s, memory_peak=game.mem_peak, **game.launch_metadata(),
                                     tasks_peak=game.tasks_peak, tasks_refused=game.tasks_refused,
                                     **({"after": after} if after else {}),
                                     **({} if game.proc else {"started": False}),
@@ -2178,8 +2200,9 @@ class Supervisor:
                 game.rumble_muted = False
             self.write_pidfile()
             self.broadcast({"event": "terminated", "cart": rec["cart"], "game": game.game_id,
-                            "reason": reason, "detail": detail, "launch_id": game.launch_id,
-                            "memory_peak": game.mem_peak,
+                            "reason": reason, "detail": detail, **game.launch_metadata(),
+                            **{k: rec[k] for k in ("t", "rc", "ran_s", "memory_peak", "tasks_peak",
+                                                  "tasks_refused", "consecutive_failures")},
                             **({"run": game.stem} if (game.game_id or "").startswith("dev:") and game.stem else {}),
                             **({"backtrace": game.crash_frames} if reason == "crashed"
                                and getattr(game, "crash_frames", None) else {})})
@@ -2915,7 +2938,7 @@ class Supervisor:
                 "game_pid": g.game_pid if g else None,
                 "unit": g.unit if g else None,
                 "process_start_ticks": g.game_start_ticks if g else None,
-                "launch_id": g.launch_id if g else None,
+                **(g.launch_metadata() if g else {"launch_id": None}),
                 "launcher_source_sha256": source,
                 "slots": self.slots,
                 "later_slots": self.later_slots,
@@ -2982,7 +3005,8 @@ class Supervisor:
             if self.hardware_profile["graphics"] is None:
                 threading.Thread(target=self.retry_hardware_probe, daemon=True).start()
             threading.Thread(target=self.watchdog, daemon=True).start()
-            self.events.write("supervisor_start", pid=os.getpid(), args=vars(self.args))
+            self.events.write("supervisor_start", boot_id=os.environ.get("COUCHMIX_BOOT_ID"),
+                              pid=os.getpid(), args=vars(self.args))
             sd_notify("READY=1")
             print(f"couchmix-supervisor: listening on {path}", flush=True)
             while not self.stopping:

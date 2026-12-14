@@ -17,6 +17,6 @@ ExecStart=/bin/sh -c 'mkdir -p "$2/couchmix/results"; \
   elif [ -e "$2/.config/couchmix/reboot-dry-run" ]; then \
     echo "$(date -Is) would reboot: $1 failed repeatedly" >> "$2/couchmix/results/reboot.log"; \
   else \
-    echo "$(date -Is) rebooting: $1 failed repeatedly" >> "$2/couchmix/results/reboot.log"; \
+    echo "$(date -Is) rebooting: $1 failed repeatedly boot=%b" >> "$2/couchmix/results/reboot.log"; \
     systemctl reboot; \
   fi' _ "%i" "%h"

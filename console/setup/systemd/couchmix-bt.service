@@ -3,6 +3,7 @@ Description=Couchmix Launcher Bluetooth manager
 PartOf=couchmix.target
 
 [Service]
+Environment=COUCHMIX_BOOT_ID=%b
 Type=notify
 NotifyAccess=main
 # Needs python3-dbus-fast. It waits for bluetoothd by itself, so there's no

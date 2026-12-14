@@ -39,7 +39,7 @@ SEEDS = ("user-data", "meta-data", "network-config", "firstrun.sh", "userconf", 
          "armbian_first_run.txt", "armbian_first_run.txt.template")
 USER_UNITS = ("couchmix.target", "couchmix-supervisor.service", "couchmix-input.service",
               "couchmix-bt.service", "couchmix-launcher.service", "couchmix-system.service",
-              "couchmix-reboot@.service")
+              "couchmix-reporter.service", "couchmix-reboot@.service")
 UDEV_RULES = ("60-couchmix-uinput.rules", "61-couchmix-pad-touchpad.rules", "62-couchmix-pad-leds.rules",
               "63-couchmix-switch-hidraw.rules", "64-couchmix-aic8800-usb.rules", "71-couchmix-pads.rules",
               "72-couchmix-hidraw.rules")
@@ -385,6 +385,13 @@ def check_itch(img, repo):
 
 
 def check_code(img):
+    r = img.run("python3", "-I", "-B", "-c",
+                f"import sys; sys.path.insert(0, '{img.code('console')}'); "
+                "from reporter import config, service; "
+                "assert config.REPORT_URL == 'https://couchmix.gg/report/'; "
+                "assert config.WEB_DSN == ''; "
+                "assert config.CONSOLE_DSN == '' or config.parse_dsn(config.CONSOLE_DSN)")
+    check("reporter and public destinations", r.returncode == 0, r.stderr.strip()[-300:])
     revs = {}
     for d in ("couchmix-console", "couchmix-launcher", "couchmix-system"):
         revs[d] = img.read(f"{img.code(d.removeprefix('couchmix-'))}/REVISION", "").strip()

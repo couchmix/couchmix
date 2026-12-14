@@ -170,6 +170,29 @@ class Profiles(unittest.TestCase):
 
 
 class Build(unittest.TestCase):
+    def test_report_key_only_enters_the_staged_console(self):
+        from runpy import run_path
+
+        # Exercise the build step without contacting Sentry or building an OS.
+        script = read("image", "mmdebstrap.sh")
+        start = script.index('if [[ -n ${COUCHMIX_SENTRY_CONSOLE_DSN:-} ]]')
+        step = script[start:script.index("\nfi\n", start) + 3]
+        source = Path(REPO, "console/reporter/config.py")
+        dsn = "https://" + "a" * 32 + "@o123.ingest.us.sentry.io/456"
+        with tempfile.TemporaryDirectory() as app:
+            target = Path(app, "console/reporter/config.py")
+            target.parent.mkdir(parents=True)
+            for key in ("", dsn, dsn + "?private=data"):
+                with self.subTest(enabled=bool(key), valid=key in ("", dsn)):
+                    shutil.copyfile(source, target)
+                    result = subprocess.run(["bash", "-eu", "-c", step], capture_output=True,
+                                            env=dict(os.environ, app=app, COUCHMIX_SENTRY_CONSOLE_DSN=key))
+                    self.assertEqual(result.returncode == 0, key in ("", dsn), result.stderr)
+                    staged = run_path(str(target))
+                    self.assertEqual(staged["CONSOLE_DSN"], dsn if key == dsn else "")
+                    self.assertEqual(staged["WEB_DSN"], "")
+            self.assertEqual(run_path(str(source))["CONSOLE_DSN"], "")
+
     def test_only_gits_files_go_in(self):
         """Not the worktree: an untracked or ignored file lying in it (a key,
         a scratch file) would ship under a clean revision's name."""

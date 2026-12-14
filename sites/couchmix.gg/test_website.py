@@ -1,6 +1,7 @@
 """Unit tests for the website catalog, offer refresher, and static build."""
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -53,6 +54,50 @@ class LinkPageTests(unittest.TestCase):
                                                               return_value={"CLIENT_ID": value}):
                 with self.assertRaises(ValueError):
                     build.itch_client()
+
+
+class ReportPageTests(unittest.TestCase):
+    key = "0123456789abcdef0123456789abcdef"
+    origin = "https://o123.ingest.us.sentry.io"
+    dsn = f"https://{key}@o123.ingest.us.sentry.io/456"
+
+    def test_browser_has_only_the_web_endpoint_and_no_external_assets(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"), \
+                mock.patch.dict(os.environ, {"COUCHMIX_SENTRY_WEB_DSN": self.dsn}):
+            build.build(site_url="https://couchmix.gg/")
+            page = build.DIST / "report"
+            self.assertEqual({p.name for p in page.iterdir()}, {"report.js", "report.css", "config.js", "index.html"})
+            self.assertEqual((page / "config.js").read_text(),
+                             f'export const ENVELOPE_URL = "{self.origin}/api/456/envelope/'
+                             f'?sentry_key={self.key}&sentry_version=7";\n')
+            html = (page / "index.html").read_text()
+            head = html[:html.index("<script")]
+            self.assertIn("default-src 'none'; script-src 'self'; style-src 'self'; img-src blob:; "
+                          f"connect-src {self.origin}; base-uri 'none'; form-action 'none'", head)
+            self.assertIn('content="no-referrer"', head)
+            self.assertIn('content="noindex,nofollow"', head)
+            self.assertNotIn("capture=", html)
+            self.assertNotIn("https://", html.replace(self.origin, ""))
+            self.assertIn('href="../privacy/"', html)
+            sitemap = (build.DIST / "sitemap.xml").read_text()
+            self.assertNotIn("/report/", sitemap)
+            self.assertIn("https://couchmix.gg/privacy/", sitemap)
+            privacy = (build.DIST / "privacy/index.html").read_text()
+            for disclosure in ("Sentry", "30 days", "deletion", "GPS", "IP address", "PINs"):
+                self.assertIn(disclosure, privacy)
+
+            os.environ["COUCHMIX_SENTRY_WEB_DSN"] = ""
+            self.assertFalse(build.build(check=True, site_url="https://couchmix.gg/"))
+            build.build(site_url="https://couchmix.gg/")
+            self.assertIn("connect-src 'none'", (page / "index.html").read_text())
+            self.assertEqual((page / "config.js").read_text(), 'export const ENVELOPE_URL = "";\n')
+
+    def test_web_dsn_rejects_secrets_and_malformed_csp_sources(self):
+        for value in (self.dsn.replace("@", ":secret@"), self.dsn.replace("https:", "http:"),
+                      self.dsn + "#fragment", self.dsn.replace("sentry.io", "sentry.io; script-src *")):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {"COUCHMIX_SENTRY_WEB_DSN": value}):
+                with self.assertRaises(ValueError):
+                    build.report_client()
 
 
 class OfferExtractionTests(unittest.TestCase):

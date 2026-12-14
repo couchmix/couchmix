@@ -51,6 +51,21 @@ rsync -a --exclude results/ --exclude '__pycache__/' \
   --exclude 'test_*.py' --exclude /bt/Dockerfile.test --exclude /bt/run-tests.sh \
   --exclude 'runner/couchmix-shim.so' --exclude 'runner/couchmix-wlproxy' --exclude 'runner/couchmix-audio-fader' --exclude 'runner/libVkLayer_couchmix_vram.so' \
   "$repo/console/" "$app/console/"
+# Only modify the staged copy. The git archive and build revision stay clean.
+if [[ -n ${COUCHMIX_SENTRY_CONSOLE_DSN:-} ]]; then
+    python3 -IB - "$app/console/reporter/config.py" <<'PYTHON'
+import os
+from pathlib import Path
+import runpy
+import sys
+
+path = Path(sys.argv[1])
+dsn = os.environ["COUCHMIX_SENTRY_CONSOLE_DSN"]
+runpy.run_path(str(path))["parse_dsn"](dsn)
+path.write_text(path.read_text().replace('CONSOLE_DSN = ""', f'CONSOLE_DSN = {dsn!r}'))
+assert runpy.run_path(str(path))["CONSOLE_DSN"] == dsn
+PYTHON
+fi
 rsync -a --exclude results/ --exclude '__pycache__/' --exclude tests/ "$repo/launcher/" "$app/launcher/"
 rsync -a --exclude '__pycache__/' --exclude tests/ --exclude sim/ --exclude /pi/ "$repo/system/" "$app/system/"
 

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import runpy
 import sys
@@ -30,6 +31,7 @@ from refresh_offers import DEFAULT_FX_RATES, OFFERS, iter_retailer_entries, load
 
 PUBLIC = SOURCE / "public"
 ITCH_CONFIG = SOURCE.parents[1] / "console/supervisor/itch_config.py"
+REPORT_CONFIG = SOURCE.parents[1] / "console/reporter/config.py"
 CONCEPTS = SOURCE / "concepts"
 DIST = SOURCE / "dist"
 TEMPLATES = SOURCE / "templates"
@@ -297,6 +299,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     render("devices/guides/index.html", "directory.html.j2", "directory", "guides", "device guides",
            guides=guides, type_icons=TYPE_ICONS)
     render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
+    render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "report privacy")
     redirect("developers/", DEVELOPER_URL + "docs/")
     listings = {device["slug"]: device for device in devices if "shop" in device}
     with SHOP.open("rb") as source:
@@ -348,14 +351,31 @@ def itch_client():
                    for key in ("CLIENT_ID", "REDIRECT_URI", "SCOPES"))
 
 
+def report_client():
+    """Use one validated DSN for the browser endpoint and its CSP permission."""
+    config = runpy.run_path(str(REPORT_CONFIG))
+    dsn = os.environ.get("COUCHMIX_SENTRY_WEB_DSN", config["WEB_DSN"])
+    endpoint, origin = "", "'none'"
+    if dsn:
+        host, project, key = config["parse_dsn"](dsn)
+        origin = f"https://{host}"
+        endpoint = f"{origin}/api/{project}/envelope/?sentry_key={key}&sentry_version=7"
+    return f"export const ENVELOPE_URL = {json.dumps(endpoint)};\n", origin
+
+
 def build(check=False, site_url=DEFAULT_SITE_URL, preview=False):
     # Read all inputs first so a failed render leaves the preview usable.
     files = {path: (text.encode(), 0o644) for path, text in render_pages(site_url).items()}
     files[DIST / "link/itch/client.js"] = (itch_client().encode(), 0o644)
+    report, origin = report_client()
+    files[DIST / "report/config.js"] = (report.encode(), 0o644)
     for source, path in static_files(preview):
         if path in files:
             raise ValueError(f"Static file overlaps a generated page: {source}")
-        files[path] = (source.read_bytes(), 0o755 if source.stat().st_mode & 0o111 else 0o644)
+        content = source.read_bytes()
+        if path == DIST / "report/index.html":
+            content = content.replace(b"connect-src 'none'", f"connect-src {origin}".encode())
+        files[path] = (content, 0o755 if source.stat().st_mode & 0o111 else 0o644)
 
     changed = []
     for path, (content, mode) in files.items():
@@ -386,7 +406,7 @@ def build(check=False, site_url=DEFAULT_SITE_URL, preview=False):
 
 
 def inputs():
-    paths = [CATALOG, SHOP, ITCH_CONFIG, *TEMPLATES.rglob("*.j2")]
+    paths = [CATALOG, SHOP, ITCH_CONFIG, REPORT_CONFIG, *TEMPLATES.rglob("*.j2")]
     paths.extend(source for source, _ in static_files(preview=True))
     if OFFERS.exists():
         paths.append(OFFERS)

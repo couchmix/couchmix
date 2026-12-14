@@ -1,0 +1,12 @@
+[Unit]
+Description=Couchmix diagnostic reports
+PartOf=couchmix.target
+
+[Service]
+Environment=PYTHONPATH=%h/couchmix-console
+ExecStart=/usr/bin/python3 -m reporter --results %h/couchmix/results
+Restart=always
+RestartSec=2
+CPUWeight=20
+LimitCORE=0
+UMask=0077

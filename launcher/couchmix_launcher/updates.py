@@ -1,6 +1,8 @@
 """Controller-driven console update rows, notices and dialogs."""
 import datetime
 
+from .report_ui import REPORT_DETAIL
+
 BUSY = {"installing": "Installing update", "rebooting": "Rebooting to update…",
         "verifying": "Finishing update…"}
 
@@ -92,8 +94,10 @@ class Updates:
             groups.append(g(rows=[r("action", f"Roll back to v{previous['version']}", act=("update_rollback",))]))
         rollback = update.get("rollback")
         if rollback and not rollback.get("seen"):
-            groups.append(g(rows=[r("action", "Dismiss notice", act=("update_ack_rollback",))],
-                            note=self.rollback_text(rollback), tone="bad"))
+            actions = [r("action", "Dismiss notice", act=("update_ack_rollback",))]
+            if self.rollback_report():
+                actions.append(r("action", "Send report", f"{self.glyph('Y')} · {REPORT_DETAIL}", ("report_rollback",)))
+            groups.append(g(rows=actions, note=self.rollback_text(rollback), tone="bad"))
         return groups
 
     def update_dialog(self, cmd):
