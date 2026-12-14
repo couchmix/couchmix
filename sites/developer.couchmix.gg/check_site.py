@@ -50,6 +50,8 @@ def check():
     home = pages["/"]
     assert not home.body_stylesheets, f"Stylesheets interrupt landing page rendering: {home.body_stylesheets}"
     assert "/docs/" in pages and "/docs/" in home.links
+    assert "https://couchmix.gg/privacy/" in home.links, "Missing Privacy link on landing page"
+    assert "https://couchmix.gg/privacy/" in pages["/docs/"].links, "Missing Privacy link in docs footer"
     assert "curl -fsSL https://couchmix.gg/install.sh | sh" in home.commands, "Missing install command"
     assert {"prompt", "copy-prompt"} <= home.ids, "Missing copyable AI prompt"
     assert (DIST / "pagefind/pagefind-entry.json").is_file(), "Search index missing"

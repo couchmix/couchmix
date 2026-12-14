@@ -171,6 +171,7 @@ jobs:
           docker buildx imagetools create \
             --annotation "index:org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
             --annotation "index:org.opencontainers.image.description=Build, check and release native Linux arm64 and amd64 games for Couchmix (v1 runtime, Debian trixie)" \
+            --annotation "index:org.opencontainers.image.vendor=Weldloop LLC" \
             --annotation "index:org.opencontainers.image.licenses=MIT" \
             --annotation "index:org.opencontainers.image.revision=${GITHUB_SHA}" \
             -t "$IMAGE:v1" -t "$IMAGE:v1-${GITHUB_SHA::12}" "${refs[@]}"

@@ -161,7 +161,7 @@ Source:
 Files: *
 Copyright: 1991-2026 Linus Torvalds and Linux kernel contributors
            2024-2026 Cix Technology Group Co., Ltd.
-           2026 Couchmix contributors
+           2026 Weldloop LLC
 License: GPL-2.0-only WITH Linux-syscall-note
  On Debian systems, the complete text of the GNU General Public License
  version 2 can be found in /usr/share/common-licenses/GPL-2.

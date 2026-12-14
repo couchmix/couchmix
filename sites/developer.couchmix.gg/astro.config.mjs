@@ -33,6 +33,7 @@ export default defineConfig({
       ],
       customCss: ['./src/styles/docs.css', './src/styles/code.css'],
       components: {
+        Footer: './src/components/Footer.astro',
         SiteTitle: './src/components/SiteTitle.astro',
         SocialIcons: './src/components/SocialIcons.astro',
       },

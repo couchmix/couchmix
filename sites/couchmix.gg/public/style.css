@@ -1116,6 +1116,13 @@ details[open] > summary::before {
   background: var(--surface);
 }
 
+.footer-legal {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.4;
+}
+
 .footer-nav {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1249,10 +1256,17 @@ details[open] > summary::before {
   .footer-brand {
     grid-row: 2;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
+    row-gap: 6px;
     border-top: 1px solid color-mix(in srgb, var(--ink) 14%, transparent);
     padding-top: 14px;
+  }
+
+  .footer-legal {
+    flex: 1 0 100%;
+    margin-top: 2px;
   }
 
   .footer-brand .brand {

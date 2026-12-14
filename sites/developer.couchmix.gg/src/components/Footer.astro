@@ -1,0 +1,51 @@
+---
+import EditLink from '@astrojs/starlight/components/EditLink.astro';
+import LastUpdated from '@astrojs/starlight/components/LastUpdated.astro';
+import Pagination from '@astrojs/starlight/components/Pagination.astro';
+---
+
+<footer class="sl-flex">
+  <div class="meta sl-flex">
+    <EditLink />
+    <LastUpdated />
+  </div>
+  <Pagination />
+  <p class="legal">
+    © 2026 Weldloop LLC · <a href="https://couchmix.gg/privacy/">Privacy</a>
+  </p>
+</footer>
+
+<style>
+  @layer starlight.core {
+    footer {
+      flex-direction: column;
+      gap: 1.5rem;
+    }
+    .meta {
+      gap: 0.75rem 3rem;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      margin-top: 3rem;
+      font-size: var(--sl-text-sm);
+      color: var(--sl-color-gray-3);
+    }
+    .meta > :global(p:only-child) {
+      margin-inline-start: auto;
+    }
+    .legal {
+      margin: 0;
+      padding-top: 1.25rem;
+      border-top: 1px solid var(--sl-color-hairline);
+      font-size: var(--sl-text-xs);
+      color: var(--sl-color-gray-3);
+    }
+    .legal a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 0.2em;
+    }
+    .legal a:hover {
+      color: var(--sl-color-white);
+    }
+  }
+</style>

@@ -34,4 +34,4 @@ Get started at [developer.couchmix.gg](https://developer.couchmix.gg/).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Couchmix and the Couchmix logo are trademarks of Weldloop LLC.

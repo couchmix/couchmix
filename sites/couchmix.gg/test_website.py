@@ -101,14 +101,16 @@ class PrivacyPageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
             build.build(site_url="https://couchmix.gg/")
             home = (build.DIST / "index.html").read_text()
-            self.assertIn('href="privacy/">Privacy</a>', home.split("<footer", 1)[1])
+            footer = home.split("<footer", 1)[1]
+            self.assertIn('href="privacy/">Privacy</a>', footer)
+            self.assertIn("© 2026 Weldloop LLC", footer)
             self.assertIn("https://couchmix.gg/privacy/", (build.DIST / "sitemap.xml").read_text())
             privacy = (build.DIST / "privacy/index.html").read_text()
             self.assertIn("<title>Privacy — Couchmix</title>", privacy)
             statement = privacy.split("<main", 1)[1].split("</main>", 1)[0]
             for disclosure in ("play history", "GeoJS", "itch.io", "GitHub Pages", "dev kit", "analytics",
                                "Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS", "IP address", "PINs",
-                               "optional crash tracing", "software library name"):
+                               "optional crash tracing", "software library name", "Weldloop LLC"):
                 self.assertIn(disclosure, statement)
 
 

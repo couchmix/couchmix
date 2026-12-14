@@ -20,6 +20,7 @@ FROM ${DEBIAN} AS tools
 LABEL org.opencontainers.image.title="Couchmix SDK" \
       org.opencontainers.image.description="Build, check and release native Linux arm64 and amd64 games for Couchmix (v1 runtime, Debian trixie)" \
       org.opencontainers.image.source="https://github.com/couchmix/couchmix" \
+      org.opencontainers.image.vendor="Weldloop LLC" \
       org.opencontainers.image.licenses="MIT"
 ENV DEBIAN_FRONTEND=noninteractive \
     LANG=C.UTF-8
