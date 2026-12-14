@@ -260,7 +260,8 @@ class Init(unittest.TestCase):
         self.check_workflow(workflow)
         self.assertIn(SDK_JOB, workflow)
         self.assertIn("run: |\n          make console\n", workflow)
-        self.assertEqual(json.loads((root / "couchmix-dev.json").read_text()), {"build": "make console"})
+        self.assertEqual(json.loads((root / "couchmix-dev.json").read_text()),
+                         {"$schema": scaffold.CONFIG_SCHEMA, "build": "make console"})
 
     def test_existing_files_are_kept_unless_forced(self):
         root = self.project(PROJECTS["cmake"][0])
@@ -281,7 +282,19 @@ class Init(unittest.TestCase):
         self.assertEqual(json.loads((root / "couchmix.json").read_text())["games"]["moon-race"]["title"], "Other")
         self.assertIn("add_executable", (root / "CMakeLists.txt").read_text())
         self.assertIn("cmake --build", (root / ".github/workflows/release.yml").read_text())
-        self.assertEqual(json.loads((root / "couchmix-dev.json").read_text()), {"name": "Other"})
+        self.assertEqual(json.loads((root / "couchmix-dev.json").read_text()),
+                         {"$schema": scaffold.CONFIG_SCHEMA, "name": "Other"})
+
+    def test_editing_a_catalog_keeps_custom_schema_and_metadata(self):
+        original = {"$schema": "./custom.json", "extension": {"example": 1},
+                    "games": {"one": {"entry": "index.html"}}}
+        root = self.project({"couchmix.json": json.dumps(original)})
+        subprocess.run(["git", "init", "-q", root], check=True)
+        write(root / "two/index.html", "<canvas>")
+        self.init(root / "two")
+        edited = json.loads((root / "couchmix.json").read_text())
+        self.assertEqual(edited["games"].pop("two")["entry"], "index.html")
+        self.assertEqual(edited, original)
 
     def test_force_can_replace_a_flat_object_but_never_a_damaged_catalog(self):
         root = self.project({"bin/game": elf()})

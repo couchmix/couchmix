@@ -55,7 +55,8 @@ class NativeCLI(unittest.TestCase):
         (project / "bin/game").chmod(0o755)
         command = [sys.executable, "-I", app, "init", "--agents"]
         subprocess.run(command, cwd=project, check=True, capture_output=True)
-        self.assertEqual(json.loads((project / "couchmix-dev.json").read_text()), {})
+        self.assertEqual(json.loads((project / "couchmix-dev.json").read_text()),
+                         {"$schema": "https://developer.couchmix.gg/schemas/couchmix-dev.schema.json"})
         report = subprocess.check_output([sys.executable, "-I", app, "check", "--json"], cwd=project)
         self.assertEqual(json.loads(report)["path"], "bin/game")
         self.assertIn("couchmix dev", (project / "AGENTS.md").read_text())

@@ -1142,7 +1142,7 @@ def cmd_init(args):
         entry = {"title": clean_text(title, 128), "description": "", "players": 1, **launch}
         scaffold.write(layout.repo / "couchmix.json", layout.merged(entry), force=True)
         wrote.append("couchmix.json")
-    config = json.dumps(settings, indent=2) + "\n"
+    config = json.dumps({"$schema": scaffold.CONFIG_SCHEMA, **settings}, indent=2) + "\n"
     (wrote if scaffold.write(path, config, args.force) else kept).append(path.relative_to(layout.repo).as_posix())
     if not args.no_workflow:
         changed = scaffold.write(layout.repo / layout.workflow, plan.workflow, args.force)
@@ -3244,10 +3244,18 @@ AGENTS_END = "<!-- couchmix-dev agents: end -->"
 
 
 def agents_block():
+    from kit import scaffold
     return f"""{AGENTS_BEGIN}
+Use the [Couchmix docs index](https://developer.couchmix.gg/llms.txt) and
+[playtest workflow](https://developer.couchmix.gg/skill.md).
+When editing the [game manifest](https://developer.couchmix.gg/docs/reference/manifest.md),
+check the schemas for [couchmix.json]({scaffold.MANIFEST_SCHEMA}) and
+[couchmix-dev.json]({scaffold.CONFIG_SCHEMA}).
+
 Run `couchmix check` to validate this game's launch action locally.
 Run `couchmix dev` in this directory to sync edits to the paired TV and restart the game.
-Use `couchmix input`, `couchmix screenshot`, `couchmix logs` and `couchmix stats` to playtest.
+Inspect the playtest with `couchmix logs` and `couchmix stats`.
+`couchmix input` and `couchmix screenshot` require full console access.
 Run `couchmix push` to keep a copy in the console's library.
 {AGENTS_END}
 """

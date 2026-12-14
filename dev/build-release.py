@@ -96,7 +96,10 @@ def publish(tag, dist, repository=REPO, *, images_dir=None, sha=None, ota=False)
     hashes = dict(kit_hashes)
     identity = hashlib.sha256(json.dumps(kit_hashes, sort_keys=True).encode()).hexdigest()
     kit_notes = f"Couchmix development kit {tag}\n\nKit SHA-256: {identity}"
-    notes = kit_notes
+    notes = (kit_notes + "\n\n## Getting started\n\n"
+             "- [Install the dev kit](https://developer.couchmix.gg/docs/start/install/) on macOS, Linux or Windows.\n"
+             f"- Run `couchmix --version` to check for `{version(tag)}`. "
+             "[Create and playtest a game](https://developer.couchmix.gg/docs/start/first-game/).")
     if images_dir is not None:
         if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
             raise ValueError("a 40-character commit SHA is required when publishing board images")
@@ -114,15 +117,18 @@ def publish(tag, dist, repository=REPO, *, images_dir=None, sha=None, ota=False)
                 files[record.name] = record
                 hashes[record.name] = sha256(record)
                 image_lines.extend((f"{name}  {image_digests[name]}", f"{record.name}  sha256:{hashes[record.name]}"))
-        notes += ("\n\n" + image_publish.THIRD_PARTY_NOTICE + "\n\nEach image's .records.zip lists the installed "
+        notes += ("\n- [Choose a console image](https://couchmix.gg/devices/guides/) for your board or x86-64 PC.\n\n"
+                  f"## Console images\n\n[Source revision](https://github.com/{REPO}/commit/{sha})\n\n"
+                  + image_publish.THIRD_PARTY_NOTICE + "\n\nEach image's .records.zip lists the installed "
                   "packages, versions and APT sources. ARM archives also identify the board inputs and their upstream sources.")
-        notes += "\n\nVerified board images and build records\n" + "\n".join(image_lines)
+        notes += "\n\n### Verified images and build records (SHA-256)\n\n```text\n" + "\n".join(image_lines) + "\n```"
     if ota:
         sys.path.insert(0, str(DEV.parent / "console"))
         from updater.artifacts import manifest_name, production_keys, verify_bundle, verify_manifest
         if repository != REPO or images_dir is None:
             raise ValueError("Signed OTA publication requires the official release repository and all board images")
         production_keys(SIGNERS)
+        notes += "\n\n### Signed updates\n"
         for board in image_publish.PUBLIC_BOARDS:
             manifests = list(images_dir.rglob(manifest_name(board, tag)))
             if len(manifests) != 1:
@@ -137,7 +143,7 @@ def publish(tag, dist, repository=REPO, *, images_dir=None, sha=None, ota=False)
             for asset in (path, sig, bundle):
                 files[asset.name] = asset
                 hashes[asset.name] = doc["sha256"] if asset == bundle else sha256(asset)
-            notes += f"\n{board} OTA SHA-256: {doc['sha256']}"
+            notes += f"\n- {board} OTA SHA-256: {doc['sha256']}"
     names = set(files)
     # The source repository already has the triggering git tag. A dedicated
     # artifacts repository gets its release tag on its own default branch.

@@ -1,4 +1,5 @@
 {
+  "$schema": "https://developer.couchmix.gg/schemas/couchmix-dev.schema.json",
   "build": "python3 build.py",
   "watch": ["src/**/*", "assets/**/*", "couchmix.json", "cover.*", "build.py"]
 }

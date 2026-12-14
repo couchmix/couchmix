@@ -269,6 +269,9 @@ class Consoles(unittest.TestCase):
         self.assertTrue(first.endswith(cmdev.AGENTS_END + "\n"))
         for words in ("couchmix check", "couchmix dev", "couchmix input", "couchmix push"):
             self.assertIn(words, first)
+        for path in ("llms.txt", "skill.md", "docs/reference/manifest.md",
+                     "schemas/couchmix.schema.json", "schemas/couchmix-dev.schema.json"):
+            self.assertIn("https://developer.couchmix.gg/" + path, first)
         # Again: the same file, project file or not.
         rc, said = self.run_tool("init", "--agents", cwd=d)
         self.assertEqual(rc, 0, said)

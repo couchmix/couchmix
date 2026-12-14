@@ -25,6 +25,8 @@ LABELS = {
     "web": "a web game", "generic": "a game folder",
 }
 WORKFLOW = Path(".github") / "workflows" / "release.yml"
+MANIFEST_SCHEMA = "https://developer.couchmix.gg/schemas/couchmix.schema.json"
+CONFIG_SCHEMA = "https://developer.couchmix.gg/schemas/couchmix-dev.schema.json"
 ACTION = "couchmix/release-action@v1"
 SDK = "ghcr.io/couchmix/sdk:v1"
 PAGES = "-Wl,-z,max-page-size=${{ matrix.page_size }}"
@@ -504,6 +506,7 @@ class Layout:
     subdir: str | None
     slug: str
     games: dict
+    metadata: dict
 
     @property
     def workflow(self):
@@ -513,9 +516,9 @@ class Layout:
         if self.subdir:
             entry["path"] = self.subdir
         games = {**self.games, self.slug: entry}
-        data = catalog.encode(games, pretty=True)
+        data = catalog.encode(games, metadata=self.metadata, pretty=True)
         if len(data) > manifest.MANIFEST_MAX:
-            data = catalog.encode(games)
+            data = catalog.encode(games, metadata=self.metadata)
         try:
             manifest.games(data)
         except manifest.Refused as error:
@@ -529,7 +532,10 @@ def layout(root, *, force=False):
     subdir = root.relative_to(repo).as_posix() if root != repo else None
     if subdir and ("${{" in subdir or not subdir.isprintable() or not manifest.path_inside(subdir)):
         raise Fail("Choose a portable game folder name without GitHub Actions expressions.")
-    games = catalog.read(repo, replace_flat=force) if (repo / "couchmix.json").exists() else {}
+    metadata = {"$schema": MANIFEST_SCHEMA}
+    games = {}
+    if (repo / "couchmix.json").exists():
+        games = catalog.read(repo, replace_flat=force, metadata=metadata)
     matches = [name for name, entry in games.items() if entry.get("path", ".") == (subdir or ".")]
     name = matches[0] if len(matches) == 1 else slug(root.name)
     if subdir and (".." in name or name.endswith(".lock")):
@@ -542,7 +548,7 @@ def layout(root, *, force=False):
         raise Fail(f"Game {name!r} already names a different folder in couchmix.json.")
     if len(matches) > 1 and name not in matches:
         raise Fail(f"Multiple games use this folder ({', '.join(matches)}). Edit couchmix.json directly.")
-    return Layout(repo, subdir, name, games)
+    return Layout(repo, subdir, name, games, metadata)
 
 
 def write(path, text, force):

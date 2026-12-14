@@ -253,6 +253,9 @@ class Release(unittest.TestCase):
         self.assertEqual(self.writes, ["create", "upload", "edit"])
         uploaded_names = {a["name"] for a in self.remote["assets"]}
         self.assertEqual(uploaded_names, {"couchmix.pyz", "install.sh", "install.ps1", *self.asset_files})
+        self.assertIn("https://developer.couchmix.gg/docs/start/install/", self.remote["body"])
+        self.assertIn("https://couchmix.gg/devices/guides/", self.remote["body"])
+        self.assertIn(f"https://github.com/{release.REPO}/commit/{sha}", self.remote["body"])
         for img_name in expected_images:
             self.assertIn(img_name, self.remote["body"])
             archive = self.asset_files[img_name.removesuffix(".img.xz") + ".records.zip"]

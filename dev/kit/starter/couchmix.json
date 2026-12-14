@@ -1,4 +1,5 @@
 {
+  "$schema": "https://developer.couchmix.gg/schemas/couchmix.schema.json",
   "games": {
     "game": {
       "title": "Hello, Couch!",

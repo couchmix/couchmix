@@ -38,13 +38,18 @@ def read_bytes(repo):
         return source.read(manifest.MANIFEST_MAX + 1)
 
 
-def read(repo, *, replace_flat=False):
+def read(repo, *, replace_flat=False, metadata=None):
+    """Read the games and optionally retain repository metadata for an edit."""
     data = read_bytes(repo)
     try:
         # Only init --force may discard a flat object. Never discard a
         # damaged multi-game catalog, which could lose sibling entries.
-        if replace_flat and "games" not in manifest.loads(data):
-            return {}
+        if metadata is not None or replace_flat:
+            document = manifest.loads(data)
+            if replace_flat and "games" not in document:
+                return {}
+            if metadata is not None:
+                metadata.update({k: v for k, v in document.items() if k != "games"})
         return manifest.games(data)
     except manifest.Refused as error:
         raise Fail(f"{repo / 'couchmix.json'}: {error}") from error
@@ -101,9 +106,10 @@ def choose(start, game, repo, games):
     return name
 
 
-def encode(games, *, pretty=False):
+def encode(games, *, pretty=False, metadata=None):
     """Serialize the same schema in a repo and in the one-game archive."""
-    data = json.dumps({"games": games}, ensure_ascii=False, allow_nan=False, indent=2 if pretty else None,
+    document = {**(metadata or {}), "games": games}
+    data = json.dumps(document, ensure_ascii=False, allow_nan=False, indent=2 if pretty else None,
                       separators=None if pretty else (",", ":"))
     return (data + ("\n" if pretty else "")).encode("utf-8")
 
