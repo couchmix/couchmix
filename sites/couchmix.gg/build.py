@@ -13,7 +13,6 @@ from datetime import datetime
 from functools import cache, partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from xml.sax.saxutils import escape as xml_escape
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError
 from markupsafe import Markup
@@ -28,6 +27,7 @@ if str(SOURCE) not in sys.path:
     sys.path.insert(0, str(SOURCE))
 
 from refresh_offers import DEFAULT_FX_RATES, OFFERS, iter_retailer_entries, load_offers, offer_key
+from seo import build_structured_data, render_llms_txt, render_sitemap
 
 PUBLIC = SOURCE / "public"
 ITCH_CONFIG = SOURCE.parents[1] / "console/supervisor/itch_config.py"
@@ -58,7 +58,7 @@ AVAILABILITY_LABELS = {
     "backorder": "Backorder",
     "out_of_stock": "Out of stock",
 }
-DEFAULT_SITE_URL = "https://couchmix.github.io/couchmix/"
+DEFAULT_SITE_URL = "https://couchmix.gg/"
 DEVELOPER_URL = "https://developer.couchmix.gg/"
 DISCORD_INVITE_URL = "https://discord.gg/yQrHM7BPfd"
 
@@ -262,7 +262,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
         d["comparison"]["group"] == "console", d["specs"]["gpu"]["value"]
     ))
     pages = {}
-    page_urls = []
+    sitemap_entries = []
 
     def redirect(old_route, new_route):
         root = "../" * len(Path(old_route).parts)
@@ -272,14 +272,15 @@ def render_pages(site_url=DEFAULT_SITE_URL):
             canonical_url=new_route if external else site_url + new_route,
         )
 
-    def render(path, template, page, skip_id, skip_label, **context):
+    def render(path, template, page, skip_id, skip_label, sitemap_images=(), **context):
         rel = Path(path)
         depth = len(rel.parts) - 1
         root = "../" * depth
         route = "" if depth == 0 else rel.parent.as_posix() + "/"
         canonical_url = site_url + route
-        page_urls.append(canonical_url)
-        pages[DIST / path] = env.get_template(template).render(
+        sitemap_entries.append((canonical_url, sitemap_images))
+        tmpl = env.get_template(template)
+        render_ctx = dict(
             root=root, page=page,
             skip_id=skip_id, skip_label=skip_label,
             site_url=site_url, canonical_url=canonical_url,
@@ -292,15 +293,43 @@ def render_pages(site_url=DEFAULT_SITE_URL):
             brand_label="Couchmix home" if depth else "Couchmix",
             **context,
         )
+        initial_html = tmpl.render(json_ld="", **render_ctx)
+        json_ld = build_structured_data(
+            page=page,
+            html=initial_html,
+            site_url=site_url,
+            canonical_url=canonical_url,
+            developer_url=DEVELOPER_URL,
+            discord_invite_url=DISCORD_INVITE_URL,
+            guides=context.get("guides"),
+            listings=context.get("listings"),
+            device=context.get("device"),
+        )
+        pages[DIST / path] = tmpl.render(json_ld=json_ld, **render_ctx)
         if route.startswith("devices/"):
             redirect("hardware/" + route.removeprefix("devices/"), route)
 
     render("index.html", "home.html.j2", "home", "features", "features",
+           sitemap_images=(
+               "assets/og-card.png",
+               "assets/hero-console.svg",
+               "assets/setup-accessories.svg",
+               "assets/controllers.webp",
+               "assets/creator-support.svg",
+           ),
            guides=guides, chart_devices=chart, spec_devices=specs)
-    render("devices/index.html", "devices.html.j2", "devices", "devices", "device options", guides=guides)
+    render("devices/index.html", "devices.html.j2", "devices", "devices", "device options",
+           sitemap_images=("assets/hardware-clay.webp", "assets/shop-device-box.webp"),
+           guides=guides)
     render("devices/guides/index.html", "directory.html.j2", "directory", "guides", "device guides",
+           sitemap_images=("assets/hardware-clay.webp",),
            guides=guides, type_icons=TYPE_ICONS)
-    render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
+    render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup",
+           sitemap_images=(
+               "assets/pairing-switch-pro.webp",
+               "assets/pairing-xbox-wireless.webp",
+               "assets/pairing-dualsense.webp",
+           ))
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
     redirect("developers/", DEVELOPER_URL + "docs/")
     # Inline the mark so the browser never waits for a logo download before redirecting.
@@ -313,6 +342,10 @@ def render_pages(site_url=DEFAULT_SITE_URL):
         shop = tomllib.load(source)
     prepare_shop_devices(listings, offers_map)
     render(SHOP_ROUTE + "index.html", "shop.html.j2", "shop", "shop", "devices",
+           sitemap_images=(
+               "assets/shop-device-box.webp",
+               *(f"assets/{device['shop']['photo']['file']}" for device in listings.values()),
+           ),
            listings=listings, type_icons=TYPE_ICONS, countries=shop["countries"], stores=shop["stores"],
            rates=DEFAULT_FX_RATES | offers_data["fx_usd"]["rates"],
            accessories=shop["accessories"], offers_updated_label=offers_updated_label)
@@ -320,16 +353,18 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     for device in guides:
         slug = device["slug"]
         render(f"devices/{slug}/index.html", f"guides/{slug}.html.j2", "guide",
-               "guide", "setup guide", device=device)
+               "guide", "setup guide",
+               sitemap_images=(f"assets/{device['guide']['photo']['file']}",),
+               device=device)
 
-    sitemap_entries = "\n".join(
-        f"  <url><loc>{xml_escape(url)}</loc></url>" for url in page_urls
-    )
-    pages[DIST / "sitemap.xml"] = (
-        '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
-        f"{sitemap_entries}\n"
-        "</urlset>\n"
+    pages[DIST / "sitemap.xml"] = render_sitemap(sitemap_entries, site_url)
+    pages[DIST / "llms.txt"] = render_llms_txt(
+        site_url=site_url,
+        developer_url=DEVELOPER_URL,
+        guides=guides,
+        listings=listings,
+        chart=chart,
+        accessories=shop["accessories"],
     )
     pages[DIST / "robots.txt"] = (
         "User-agent: *\n"

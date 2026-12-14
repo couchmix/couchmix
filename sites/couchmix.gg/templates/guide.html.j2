@@ -1,7 +1,10 @@
 {% extends "base.html.j2" %}
-{% set title = device.full_name ~ " Setup Guide — Couchmix" %}
+{% set title = device.guide.seo_title | default(device.full_name ~ " Setup Guide — Couchmix") %}
 {% set description = device.guide.description %}
 {% set device_shop_url = shop_url ~ "?device=" ~ device.slug %}
+{% block head_extra %}
+  <link rel="preload" as="image" href="{{ root }}{{ asset('assets/' ~ device.guide.photo.file) }}" fetchpriority="high">
+{% endblock %}
 {% macro copy_button(label='command') -%}
 <button class="copy-btn" type="button" aria-label="Copy {{ label }}" title="Copy {{ label }}">
   <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -58,7 +61,7 @@
   <main class="container hw-main manual" id="guide" tabindex="-1">
     <header class="manual-intro">
       <div>
-        <h1 id="device-title">Set up your<br>{{ device.full_name }}</h1>
+        <h1 id="device-title">Set up your <br>{{ device.full_name }}</h1>
         <p>{{ device.guide.intro }}</p>
         <dl class="manual-facts">
           <div><dt>Setup time</dt><dd>{{ device.guide.setup_time }}</dd></div>

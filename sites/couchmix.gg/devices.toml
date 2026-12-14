@@ -1,5 +1,6 @@
 [raspberry-pi-5]
 name = "Raspberry Pi 5"
+brand = "Raspberry Pi"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Emulators"
@@ -37,10 +38,12 @@ intro = "Turn your Pi into a TV console for 2D games and retro emulators. You ca
 photo = { file = "raspberry-pi-5.webp", width = 900, height = 600, alt = "Raspberry Pi 5 with the USB-C power port and two micro-HDMI sockets along the near edge." }
 board = "pi5"
 setup_cost = "$95–$130"
-description = "Complete Couchmix setup guide for Raspberry Pi 5: where to buy, required accessories, estimated time, step-by-step flashing instructions, and tested hardware details."
+seo_title = "Raspberry Pi 5 Linux Game Console Setup Guide — Couchmix"
+description = "Turn a Raspberry Pi 5 into a Linux TV game console in 15–20 minutes. Parts list, Couchmix CLI and Raspberry Pi Imager flashing steps, and troubleshooting."
 
 [rock-5c]
 name = "Radxa ROCK 5C"
+brand = "Radxa"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Light 3D"
@@ -74,10 +77,12 @@ intro = "Use a card reader to write Couchmix to a microSD card. To install on th
 photo = { file = "rock-5c.webp", width = 900, height = 600, alt = "Radxa ROCK 5C viewed from above, with the Ethernet and USB sockets along the right edge." }
 board = "rock5c"
 setup_cost = "$85–$145"
-description = "Complete Couchmix setup guide for Radxa ROCK 5C: where to buy, required accessories, estimated time, step-by-step microSD and eMMC flashing instructions, and tested hardware details."
+seo_title = "Radxa ROCK 5C Linux Game Console Setup Guide — Couchmix"
+description = "Install Couchmix on a Radxa ROCK 5C (RK3588S2) in 15–25 minutes. Required parts, microSD and MaskROM eMMC flashing steps, troubleshooting, and tested specs."
 
 [orange-pi-5b]
 name = "Orange Pi 5B"
+brand = "Orange Pi"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Light 3D"
@@ -105,7 +110,8 @@ intro = "Use the MaskROM button and a USB-C cable to replace Android with Couchm
 photo = { file = "orange-pi-5b.webp", width = 900, height = 600, alt = "Orange Pi 5B with its USB and Ethernet ports at one end and two wireless antennas attached." }
 board = "opi5b"
 setup_cost = "$110–$170"
-description = "Complete Couchmix setup guide for Orange Pi 5B: where to buy, required accessories, estimated time, instructions for writing to onboard storage over USB-C, and tested hardware details."
+seo_title = "Orange Pi 5B Linux Game Console Setup Guide — Couchmix"
+description = "Install Couchmix on an Orange Pi 5B (RK3588S) in 15–20 minutes. Flash onboard eMMC via USB-C MaskROM or microSD, plus parts list and troubleshooting guide."
 
 [x86-64]
 name = "x86-64 PC"
@@ -123,10 +129,12 @@ intro = "Choose the USB stick in your PC’s boot menu. Play a game and check th
 photo = { file = "developer-laptop.webp", width = 960, height = 640, alt = "A laptop running a platform game with a controller beside the keyboard." }
 board = "x86_64"
 setup_cost = "Varies"
-description = "Check your PC’s graphics and UEFI support, make a Couchmix USB stick, and try games before installing Couchmix on an internal drive."
+seo_title = "x86-64 PC & Mini PC Game Console Setup Guide — Couchmix"
+description = "Turn an AMD or Intel x86-64 PC or mini PC into a Linux game console. Try Couchmix live from a UEFI USB stick or install to your internal NVMe or SATA drive."
 
 [wo-we-h7]
 name = "wo-we H7"
+brand = "wo-we"
 type = "Mini PC"
 arch = "x86_64"
 tier = "2D & Light 3D"
@@ -149,7 +157,7 @@ price_usd = 240 # Fallback estimate for 8 GB / 256 GB
 title = "wo-we H7 Mini PC (Ryzen 3 3200G)"
 configuration = "Ryzen 3 3200G · 8 GB RAM · 256 GB SSD"
 primary_variant = "8 GB / 256 GB"
-photo = { file = "wo-we-h7.webp", width = 900, height = 600, credit = "Starry Hope", source = "https://www.starryhope.com/minipcs/models/wo-we-h7/" }
+photo = { file = "wo-we-h7.webp", width = 900, height = 600, alt = "wo-we H7 Mini PC with AMD Ryzen 3 3200G processor.", credit = "Starry Hope", source = "https://www.starryhope.com/minipcs/models/wo-we-h7/" }
 install_note = "Tap F7 at startup to choose the Couchmix USB stick."
 
 [wo-we-h7.shop.retailers]
@@ -158,6 +166,7 @@ install_note = "Tap F7 at startup to choose the Couchmix USB stick."
 
 [ayn-odin-2-portal]
 name = "AYN Odin 2 Portal"
+brand = "AYN"
 type = "Handheld"
 arch = "ARM64"
 tier = "Modern 3D"
@@ -196,7 +205,8 @@ intro = "Installing Couchmix on the 7-inch OLED Odin 2 Portal replaces the bootl
 photo = { file = "ayn-odin-2-portal.webp", width = 900, height = 600, alt = "Black AYN Odin 2 Portal handheld viewed from the front, showing the 7-inch screen, thumbsticks with illuminated rings, D-pad and ABXY buttons." }
 board = "odin2portal"
 setup_cost = "$260–$345"
-description = "Complete Couchmix setup guide for the AYN Odin 2 Portal: where to buy, required accessories, estimated time, step-by-step USB-C Fastboot flashing instructions, and tested hardware details."
+seo_title = "AYN Odin 2 Portal Linux & Dual-Boot Setup Guide — Couchmix"
+description = "Install Couchmix Linux on the 7-inch OLED AYN Odin 2 Portal in 15–25 minutes. USB-C Fastboot and OpenABL flashing steps for Android dual-boot or standalone."
 
 [playstation-5-pro]
 name = "PlayStation 5 Pro"
@@ -251,6 +261,7 @@ group = "console"
 
 [minisforum-um780l-slim]
 name = "MINISFORUM UM780L Slim"
+brand = "MINISFORUM"
 type = "Mini PC"
 arch = "x86_64"
 tier = "Modern 3D"
@@ -272,7 +283,7 @@ reference_offer = { retailer = "MINISFORUM US", variant = "16 GB / 500 GB" }
 price_usd = 479
 configuration = "Ryzen 7 7840HS · 16 GB RAM · 500 GB SSD"
 primary_variant = "16 GB / 500 GB"
-photo = { file = "minisforum-um780l-slim.webp", width = 900, height = 600, credit = "MINISFORUM", source = "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc" }
+photo = { file = "minisforum-um780l-slim.webp", width = 900, height = 600, alt = "MINISFORUM UM780L Slim Mini PC with AMD Ryzen 7 7840HS processor.", credit = "MINISFORUM", source = "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc" }
 install_note = "Boot from the Couchmix USB stick to try games without changing the internal SSD."
 
 [minisforum-um780l-slim.shop.retailers]

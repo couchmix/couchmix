@@ -1,6 +1,9 @@
 {% extends "base.html.j2" %}
-{% set title = "Shop devices and accessories — Couchmix" %}
-{% set description = "Compare device retailers and find compatible accessories on Google Shopping." %}
+{% set title = "Shop Tested Devices & Compare Retailer Prices — Couchmix" %}
+{% set description = "Compare live prices and stock across global retailers for Raspberry Pi 5, Radxa ROCK 5C, Orange Pi 5B, mini PCs, AYN Odin 2 Portal, and console accessories." %}
+{% block head_extra %}
+  <link rel="preload" as="image" href="{{ root }}{{ asset('assets/shop-device-box.webp') }}" fetchpriority="high">
+{% endblock %}
 {% block page_styles %}
   <link rel="stylesheet" href="{{ root }}{{ asset('shop.css') }}">
 {% endblock %}
@@ -176,7 +179,7 @@
         {% for slug, device in listings.items() %}
         <article class="shop-product" data-models="{{ slug }}" data-price="{{ device.shop.effective_price_usd }}">
           <div class="shop-photo">
-            <img src="{{ root }}{{ asset('assets/' ~ device.shop.photo.file) }}" width="{{ device.shop.photo.width }}" height="{{ device.shop.photo.height }}" alt="">
+            <img src="{{ root }}{{ asset('assets/' ~ device.shop.photo.file) }}" width="{{ device.shop.photo.width }}" height="{{ device.shop.photo.height }}" alt="{{ device.shop.photo.alt | default(device.full_name) }}" decoding="async">
           </div>
           <div class="shop-product-heading">
             <h2>{{ device.shop.title | default(device.full_name) }}</h2>

@@ -1,6 +1,6 @@
 {% extends "base.html.j2" %}
-{% set title = "Couchmix — A modern, open game console" %}
-{% set description = "A modern, open console for players and builders. Play on your TV or handheld, build games in the engine you love, and support your favorite creators directly." %}
+{% set title = "Couchmix — Open-Source Linux Game Console for TV & Handhelds" %}
+{% set description = "Turn a Raspberry Pi 5, mini PC, or handheld into a free, open-source Linux game console. Play games from GitHub and itch.io, or build with Godot and Unity." %}
 {% macro device_name(device, link_class) -%}
   {%- if device.guide_slug is defined -%}
     <a class="{{ link_class }}" href="{{ devices_url }}{{ device.guide_slug }}/">{{ device.name }}</a>
@@ -8,7 +8,7 @@
     {{ device.name }}
   {%- endif -%}
   {%- if device.type == "Handheld" -%}
-    &nbsp;<img class="hardware-icon" src="assets/handheld.svg" width="18" height="12" alt="Handheld" title="Handheld">
+    &nbsp;<img class="hardware-icon" src="{{ asset('assets/handheld.svg') }}" width="18" height="12" alt="Handheld" title="Handheld">
   {%- endif -%}
 {%- endmacro %}
 {% block content %}
@@ -42,6 +42,7 @@
               alt="A USB flash drive, a full-size SD card, and a blue USB-C plug"
               width="520"
               height="204"
+              decoding="async"
             >
           </div>
           <h2 class="card__title" id="setup-title">Set up your couchmix console in minutes.</h2>
@@ -147,7 +148,7 @@
         <div class="byoh-legend" role="group" aria-label="Filter hardware by category">
           <button type="button" class="legend-item" data-filter="couchmix" aria-pressed="false" aria-controls="hw-chart hw-specs"><span class="legend-swatch legend-swatch--couchmix"></span>Couchmix (BYOH)</button>
           <button type="button" class="legend-item" data-filter="console" aria-pressed="false" aria-controls="hw-chart hw-specs"><span class="legend-swatch legend-swatch--console"></span>Consoles</button>
-          <button type="button" class="legend-item" data-filter="handheld" aria-pressed="false" aria-controls="hw-chart hw-specs"><img class="hardware-icon" src="assets/handheld.svg" width="18" height="12" alt="">Handheld</button>
+          <button type="button" class="legend-item" data-filter="handheld" aria-pressed="false" aria-controls="hw-chart hw-specs"><img class="hardware-icon" src="{{ asset('assets/handheld.svg') }}" width="18" height="12" alt="">Handheld</button>
           <button type="button" class="legend-item" data-filter="split" aria-pressed="false" aria-controls="hw-chart hw-specs" id="split-legend"><span class="legend-swatch legend-swatch--split"></span><span id="split-legend-label">Undocked / Docked</span></button>
         </div>
 
@@ -277,7 +278,7 @@
             <g transform="translate(0 64)">
               <use href="#stack-edge" fill="#827bb8"/>
               <use href="#stack-tile" fill="#d9d4fa"/>
-              <image href="assets/debian-swirl.webp" x="-20" y="-25" width="40" height="50"
+              <image href="{{ asset('assets/debian-swirl.webp') }}" x="-20" y="-25" width="40" height="50"
                      transform="matrix(.9 -.33 .9 .33 98 34.5)"/>
             </g>
             <!-- Launcher: the same sofa mark used in the navigation. -->

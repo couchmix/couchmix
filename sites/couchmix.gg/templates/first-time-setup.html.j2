@@ -1,6 +1,9 @@
 {% extends "base.html.j2" %}
-{% set title = "First-time setup — Couchmix" %}
-{% set description = "Finish setup on your TV or handheld and install your first Couchmix game." %}
+{% set title = "First-Time Setup: Pair Controllers & Play Games — Couchmix" %}
+{% set description = "Pair Switch Pro, Xbox Wireless, or PlayStation DualSense controllers, configure TV display and Wi-Fi, create player profiles, and install your first game." %}
+{% block head_extra %}
+  <link rel="preload" as="image" href="{{ root }}{{ asset('assets/pairing-switch-pro.webp') }}" fetchpriority="high">
+{% endblock %}
 {% block page_styles %}
   <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
 {% endblock %}
@@ -18,15 +21,15 @@
         <p>Plug a USB controller into the console, or put your wireless controller in pairing mode. Couchmix looks for it automatically.</p>
         <div class="pairing-controllers">
           <figure>
-            <img src="{{ root }}{{ asset('assets/pairing-switch-pro.webp') }}" width="900" height="600" alt="The Sync button is circled beside the USB-C port.">
+            <img src="{{ root }}{{ asset('assets/pairing-switch-pro.webp') }}" width="900" height="600" fetchpriority="high" decoding="async" alt="Nintendo Switch Pro Controller pairing: the Sync button is circled beside the USB-C port.">
             <figcaption><strong>Nintendo Switch Pro Controller</strong>Hold the small Sync button beside the USB-C port until the player lights flash.</figcaption>
           </figure>
           <figure>
-            <img src="{{ root }}{{ asset('assets/pairing-xbox-wireless.webp') }}" width="900" height="600" loading="lazy" alt="The Pair button is circled on the top edge of the controller.">
+            <img src="{{ root }}{{ asset('assets/pairing-xbox-wireless.webp') }}" width="900" height="600" loading="lazy" decoding="async" alt="Xbox Wireless Controller pairing: the Pair button is circled on the top edge of the controller.">
             <figcaption><strong>Xbox Wireless Controller</strong>Turn it on, then hold the Pair button on top until the Xbox button flashes.</figcaption>
           </figure>
           <figure>
-            <img src="{{ root }}{{ asset('assets/pairing-dualsense.webp') }}" width="900" height="600" loading="lazy" alt="Create is circled beside the touchpad and PS is circled between the sticks.">
+            <img src="{{ root }}{{ asset('assets/pairing-dualsense.webp') }}" width="900" height="600" loading="lazy" decoding="async" alt="PlayStation DualSense controller pairing: Create is circled beside the touchpad and PS is circled between the sticks.">
             <figcaption><strong>PlayStation DualSense</strong>With the controller off, hold Create and PS together until the light bar blinks.</figcaption>
           </figure>
         </div>

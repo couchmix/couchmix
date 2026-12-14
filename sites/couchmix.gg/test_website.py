@@ -1,11 +1,13 @@
 """Unit tests for the website catalog, offer refresher, and static build."""
 
+import html as html_lib
 import json
 import os
 import re
 import sys
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from runpy import run_path
 from unittest import mock
@@ -480,6 +482,218 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertEqual(guide.count('id="first-game"'), 1)
         self.assertIn('href="../../first-time-setup/#network"', guide)
         self.assertIn('id="network"', pages[build.DIST / "first-time-setup/index.html"])
+
+
+class SeoTests(unittest.TestCase):
+    SITE_URL = "https://couchmix.gg/"
+
+    @staticmethod
+    def _extract_json_ld(html):
+        match = re.search(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+        assert match is not None, "Missing JSON-LD script block"
+        return json.loads(match.group(1))
+
+    @staticmethod
+    def _graph_by_type(payload):
+        by_type = {}
+        for node in payload["@graph"]:
+            by_type.setdefault(node["@type"], []).append(node)
+        return by_type
+
+    def test_default_site_url_and_all_indexable_pages_head_metadata(self):
+        self.assertEqual(build.DEFAULT_SITE_URL, self.SITE_URL)
+        pages = build.render_pages(site_url=self.SITE_URL)
+        sitemap_root = ET.fromstring(pages[build.DIST / "sitemap.xml"])
+        ns = {
+            "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
+            "image": "http://www.google.com/schemas/sitemap-image/1.1",
+        }
+        locs = [el.text for el in sitemap_root.findall("sm:url/sm:loc", ns)]
+        self.assertEqual(len(locs), 11)
+
+        seen_titles = set()
+        seen_descriptions = set()
+        for url in locs:
+            rel = url.removeprefix(self.SITE_URL)
+            html_path = build.DIST / (rel + "index.html")
+            html = pages[html_path]
+            with self.subTest(url=url):
+                self.assertTrue(html.startswith("<!doctype html>"))
+                head = html.split("</head>", 1)[0]
+                title = html_lib.unescape(re.search(r"<title>(.*?)</title>", head).group(1))
+                desc = html_lib.unescape(re.search(r'<meta name="description" content="(.*?)">', head).group(1))
+                self.assertLessEqual(len(title), 60, title)
+                self.assertGreaterEqual(len(desc), 120, desc)
+                self.assertLessEqual(len(desc), 160, desc)
+                self.assertNotIn(title, seen_titles)
+                self.assertNotIn(desc, seen_descriptions)
+                seen_titles.add(title)
+                seen_descriptions.add(desc)
+
+                for required in (
+                    f'<link rel="canonical" href="{url}">',
+                    '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">',
+                    '<meta name="author" content="Weldloop LLC">',
+                    '<meta name="application-name" content="Couchmix">',
+                    'rel="manifest"',
+                    'type="text/plain"',
+                    'llms.txt',
+                    '<meta property="og:site_name" content="Couchmix">',
+                    '<meta property="og:locale" content="en_US">',
+                    f'<meta property="og:url" content="{url}">',
+                    '<meta property="og:image:type" content="image/png">',
+                    '<meta name="twitter:card" content="summary_large_image">',
+                    '<meta name="twitter:image:alt" content="Couchmix — A modern, open console for players and builders.">',
+                ):
+                    self.assertIn(required, head)
+
+                payload = self._extract_json_ld(head)
+                self.assertEqual(payload["@context"], "https://schema.org")
+                by_type = self._graph_by_type(payload)
+                self.assertIn("Organization", by_type)
+                self.assertIn("WebSite", by_type)
+                self.assertTrue("WebPage" in by_type or "CollectionPage" in by_type)
+                org = by_type["Organization"][0]
+                self.assertEqual(org["legalName"], "Weldloop LLC")
+                self.assertEqual(org["logo"]["url"], f"{self.SITE_URL}assets/apple-touch-icon.png")
+                if url != self.SITE_URL:
+                    self.assertIn("BreadcrumbList", by_type)
+                    crumbs = by_type["BreadcrumbList"][0]["itemListElement"]
+                    self.assertEqual(crumbs[0]["item"], self.SITE_URL)
+                    self.assertEqual(crumbs[-1]["item"], url)
+
+    def test_homepage_software_application_schema(self):
+        pages = build.render_pages(site_url=self.SITE_URL)
+        payload = self._extract_json_ld(pages[build.DIST / "index.html"])
+        by_type = self._graph_by_type(payload)
+        software = by_type["SoftwareApplication"][0]
+        self.assertEqual(software["name"], "Couchmix")
+        self.assertTrue(software["isAccessibleForFree"])
+        self.assertEqual(software["offers"]["price"], "0")
+        self.assertEqual(software["offers"]["priceCurrency"], "USD")
+        self.assertIn("Debian Linux", software["operatingSystem"])
+        self.assertEqual(software["license"], "https://github.com/couchmix/couchmix/blob/main/LICENSE")
+        self.assertGreaterEqual(len(software["featureList"]), 6)
+        self.assertEqual(by_type["ItemList"][0]["numberOfItems"], 5)
+
+    def test_guide_pages_emit_tech_article_howto_and_faq_schema(self):
+        pages = build.render_pages(site_url=self.SITE_URL)
+        for device in build.load_devices():
+            if "guide" not in device:
+                continue
+            slug = device["slug"]
+            html = pages[build.DIST / f"devices/{slug}/index.html"]
+            with self.subTest(slug=slug):
+                self.assertIn(f'Set up your <br>{device["full_name"]}', html)
+                self.assertIn('<meta property="article:section" content="Setup Guides">', html)
+                payload = self._extract_json_ld(html)
+                by_type = self._graph_by_type(payload)
+                self.assertIn("TechArticle", by_type)
+                howto = by_type["HowTo"][0]
+                self.assertRegex(howto["totalTime"], r"^PT\d+M$")
+                self.assertGreaterEqual(len(howto["supply"]), 4)
+                tools = [t["name"] for t in howto["tool"]]
+                self.assertIn("Couchmix CLI", tools)
+                self.assertGreaterEqual(len(howto["step"]), 3)
+                for step in howto["step"]:
+                    self.assertIn("#", step["url"])
+                    anchor = step["url"].split("#", 1)[1]
+                    self.assertIn(f'id="{anchor}"', html)
+                    self.assertNotIn("https:// couchmix", step["text"])
+                    self.assertNotIn("install.ps1.\\", step["text"])
+                faq = by_type["FAQPage"][0]
+                self.assertGreaterEqual(len(faq["mainEntity"]), 3)
+                if slug == "x86-64":
+                    self.assertNotIn("estimatedCost", howto)
+                    questions = [q["name"] for q in faq["mainEntity"]]
+                    self.assertIn("How do I check my PC in Windows?", questions)
+                else:
+                    self.assertEqual(howto["estimatedCost"]["currency"], "USD")
+
+    def test_shop_products_schema_and_descriptive_product_alt_text(self):
+        pages = build.render_pages(site_url=self.SITE_URL)
+        shop_html = pages[build.DIST / "devices/shop/index.html"]
+        payload = self._extract_json_ld(shop_html)
+        by_type = self._graph_by_type(payload)
+        shop_count = sum(1 for d in build.load_devices() if "shop" in d)
+        catalog = by_type["ItemList"][0]
+        self.assertEqual(catalog["numberOfItems"], shop_count)
+        for entry in catalog["itemListElement"]:
+            product = entry["item"]
+            self.assertEqual(product["@type"], "Product")
+            self.assertIn("brand", product)
+            self.assertTrue(product["image"].startswith(f"{self.SITE_URL}assets/"))
+            offers = product["offers"]
+            self.assertIn(offers["@type"], ("Offer", "AggregateOffer"))
+            if offers["@type"] == "AggregateOffer":
+                self.assertLessEqual(offers["lowPrice"], offers["highPrice"])
+                for sub in offers["offers"]:
+                    self.assertIn("price", sub)
+                    self.assertIn("priceCurrency", sub)
+                    if "availability" in sub:
+                        self.assertTrue(sub["availability"].startswith("https://schema.org/"))
+            else:
+                self.assertIn("price", offers)
+                self.assertIn("priceCurrency", offers)
+
+        product_imgs = re.findall(r'<div class="shop-photo">\s*<img\s+([^>]+)>', shop_html)
+        self.assertEqual(len(product_imgs), shop_count)
+        for attrs in product_imgs:
+            alt = re.search(r'alt="([^"]*)"', attrs)
+            self.assertIsNotNone(alt)
+            self.assertTrue(alt.group(1).strip(), f"Empty shop photo alt: {attrs}")
+
+    def test_first_time_setup_schema_and_controller_alts(self):
+        pages = build.render_pages(site_url=self.SITE_URL)
+        html = pages[build.DIST / "first-time-setup/index.html"]
+        payload = self._extract_json_ld(html)
+        by_type = self._graph_by_type(payload)
+        howto = by_type["HowTo"][0]
+        self.assertEqual(len(howto["step"]), 4)
+        self.assertEqual(len(howto["step"][0]["image"]), 3)
+        for controller in ("Nintendo Switch Pro Controller", "Xbox Wireless Controller", "PlayStation DualSense"):
+            self.assertRegex(html, rf'alt="[^"]*{re.escape(controller)}[^"]*"')
+
+    def test_image_sitemap_llms_txt_and_web_manifest(self):
+        pages = build.render_pages(site_url=self.SITE_URL)
+        sitemap = pages[build.DIST / "sitemap.xml"]
+        root = ET.fromstring(sitemap)
+        ns = {
+            "sm": "http://www.sitemaps.org/schemas/sitemap/0.9",
+            "image": "http://www.google.com/schemas/sitemap-image/1.1",
+        }
+        image_locs = [el.text for el in root.findall("sm:url/image:image/image:loc", ns)]
+        self.assertGreaterEqual(len(image_locs), 15)
+        for img_url in image_locs:
+            self.assertTrue(img_url.startswith(self.SITE_URL))
+            rel = img_url.removeprefix(self.SITE_URL)
+            self.assertTrue((build.PUBLIC / rel).is_file(), f"Missing sitemap image: {rel}")
+
+        for excluded in ("/discord/", "/link/itch/", "/report/", "/developers/", "/hardware/"):
+            self.assertNotIn(excluded, sitemap)
+
+        robots = pages[build.DIST / "robots.txt"]
+        self.assertIn(f"Sitemap: {self.SITE_URL}sitemap.xml", robots)
+
+        llms = pages[build.DIST / "llms.txt"]
+        self.assertTrue(llms.startswith("# Couchmix\n"))
+        for expected in (
+            f"{self.SITE_URL}devices/raspberry-pi-5/",
+            f"{self.SITE_URL}devices/rock-5c/",
+            f"{self.SITE_URL}devices/orange-pi-5b/",
+            f"{self.SITE_URL}devices/x86-64/",
+            f"{self.SITE_URL}devices/ayn-odin-2-portal/",
+            f"{self.SITE_URL}devices/shop/",
+            f"{self.SITE_URL}first-time-setup/",
+            "https://developer.couchmix.gg/docs/",
+            "Godot",
+        ):
+            self.assertIn(expected, llms)
+
+        manifest = json.loads((build.PUBLIC / "site.webmanifest").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "Couchmix")
+        for icon in manifest["icons"]:
+            self.assertTrue((build.PUBLIC / icon["src"]).is_file(), f"Missing manifest icon: {icon['src']}")
 
 
 if __name__ == "__main__":

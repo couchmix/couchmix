@@ -1,6 +1,9 @@
 {% extends "base.html.j2" %}
-{% set title = "Devices — Couchmix" %}
-{% set description = "Find a device tested with Couchmix or set up one you already own." %}
+{% set title = "Supported Devices: SBCs, Mini PCs & Handhelds — Couchmix" %}
+{% set description = "Find tested Couchmix hardware or turn a device you already own into a Linux game console. Compare Raspberry Pi 5, ROCK 5C, Orange Pi 5B, mini PCs, and more." %}
+{% block head_extra %}
+  <link rel="preload" as="image" href="{{ root }}{{ asset('assets/hardware-clay.webp') }}" fetchpriority="high">
+{% endblock %}
 {% block page_styles %}
   <link rel="stylesheet" href="{{ root }}{{ asset('hardware/devices.css') }}">
 {% endblock %}
@@ -19,7 +22,7 @@
           <h2 class="hw-section__title" id="device-shop-title">I need a device</h2>
           <p class="hw-section__desc">Compare tested models and find a retailer.</p>
         </div>
-        <img class="device-shop__image" src="{{ root }}{{ asset('assets/shop-device-box.webp') }}" width="960" height="640" alt="">
+        <img class="device-shop__image" src="{{ root }}{{ asset('assets/shop-device-box.webp') }}" width="960" height="640" alt="" decoding="async">
         <a class="btn btn--dark" href="{{ shop_url }}">Browse the shop <span class="arrow" aria-hidden="true">→</span></a>
       </section>
       <section class="device-guides card--pink" aria-labelledby="device-guides-title">
