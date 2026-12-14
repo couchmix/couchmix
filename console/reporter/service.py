@@ -75,7 +75,8 @@ class Reporter:
             self.info.update(select(msg, ("versions", "device", "throttled", "temperature_c", "uptime_s")))
         if msg.get("event") == "system":
             self.system = select(msg, ("device", "display", "sound", "network"))
-            online = (msg.get("network") or {}).get("connectivity") == "full"
+            net = msg.get("network")
+            online = isinstance(net, dict) and net.get("connectivity") == "full"
             if online and not self.online:
                 self.outbox.reconnect()
             self.online = online
@@ -84,7 +85,8 @@ class Reporter:
         event = msg.get("event")
         status = msg.get("reply_to") == "status" and msg.get("ok")
         if status or event == "system_update":
-            self.update = msg.get("update") or {}
+            upd = msg.get("update")
+            self.update = upd if isinstance(upd, dict) else {}
             before = self.faults.rollback
             self.faults.update(self.update)
             if self.faults.rollback != before:
@@ -113,7 +115,7 @@ class Reporter:
                 writer.write(sentry.encode({"cmd": cmd}) + b"\n")
                 async for msg in messages(reader):
                     receive(msg)
-            except (OSError, ValueError, RecursionError):
+            except (OSError, ValueError, TypeError, KeyError, RecursionError):
                 pass
             finally:
                 if writer:
@@ -188,7 +190,7 @@ class Reporter:
                 reply.update(ok=True, state="queued", offline=self.online is False,
                              event_id=event_id, ref=sentry.reference(event_id),
                              qr_url=None if restricted else config.REPORT_URL + "#id=" + event_id)
-        except (OSError, ValueError, TypeError, RecursionError):
+        except (OSError, ValueError, TypeError, KeyError, RecursionError):
             ack = None
         writer.write(sentry.encode(reply) + b"\n")
         if ack:

@@ -157,6 +157,7 @@ class Outbox:
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.restored = False
+        self.in_flight = None
 
     def reconnect(self):
         self.restored = True
@@ -178,10 +179,11 @@ class Outbox:
                     # Previous boots are always older than any new entry.
                     # A stale clock cannot tell how long the power was off.
                     age = max(up, now - st.st_mtime) if synced else up
-                entries.append((path != newest, age, -st.st_mtime_ns, path, st))
+                entries.append((path not in (newest, self.in_flight), age, -st.st_mtime_ns, path, st))
         kept, dropped, size = [], [], 0
         for _, age, _, path, st in sorted(entries):
-            if (not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= MAX_BYTES - size
+            if path != self.in_flight and (
+                    not stat.S_ISREG(st.st_mode) or not 0 < st.st_size <= MAX_BYTES - size
                     or age >= TTL or len(kept) >= MAX_FILES):
                 path.unlink(missing_ok=True)
                 dropped.append(path.name[:-7])
@@ -223,16 +225,22 @@ class Outbox:
             if path is None:
                 return "retry"
             payload = await asyncio.to_thread(path.read_bytes)
+            self.in_flight = path
         event_id = path.name[:-7]
-        result = await asyncio.to_thread(self.send, self.dsn, event_id, payload)
-        if result == "retry":
-            self.notify(event_id, "retry")
-        else:
-            async with self.lock:
-                await asyncio.to_thread(path.unlink, missing_ok=True)
-                self.times.pop(path.name, None)
-                self.notify(event_id, result)
-        return result
+        try:
+            result = await asyncio.to_thread(self.send, self.dsn, event_id, payload)
+            if result == "retry":
+                self.notify(event_id, "retry")
+            else:
+                async with self.lock:
+                    await asyncio.to_thread(path.unlink, missing_ok=True)
+                    self.times.pop(path.name, None)
+                    self.in_flight = None
+                    self.notify(event_id, result)
+            return result
+        finally:
+            if self.in_flight == path:
+                self.in_flight = None
 
     async def run(self):
         retries = 0

@@ -78,6 +78,7 @@ function envelope(id, feedback, tags, jpeg) {
   const event = new Blob([JSON.stringify({
     event_id: id, timestamp: sent_at, platform: "javascript", level: "info",
     type: "feedback", tags, contexts: {feedback},
+    sdk: {name: "couchmix.report", version: "1", settings: {infer_ip: "never"}},
   })]);
   const parts = [
     JSON.stringify({event_id: id, sent_at}), "\n",

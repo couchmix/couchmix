@@ -73,8 +73,14 @@ class Samples(Files):
             row = self.rec.snapshot()[0]
             self.assertEqual(row["throttle"], {"now": ["under-voltage"], "since_boot": ["under-voltage", "throttled"]})
             self.assertTrue({"cpu_pct", "ram_available", "temperature_c", "uptime_s"}.isdisjoint(row))
-            run.side_effect = OSError
+            self.now += 1
             self.rec.sample()
+            self.assertEqual(run.call_count, 1)  # cached between 5 s polls
+            self.assertEqual(self.rec.snapshot()[-1]["throttle"], row["throttle"])
+            run.side_effect = OSError
+            self.now += recorder.PI_THROTTLE_INTERVAL
+            self.rec.sample()
+            self.assertEqual(run.call_count, 2)
             self.assertNotIn("throttle", self.rec.snapshot()[-1])
 
 
@@ -281,14 +287,18 @@ class Bundle(Files):
         self.assertEqual(self.build()[1], [])
 
     def test_missing_broadcast_matches_only_the_exact_launch(self):
-        self.logs("events.jsonl", {"t": 122, "kind": "terminated", "game": self.game, "reason": "crashed",
-                                   "launch_id": self.launch, "rc": 139, "tasks_peak": 7, "detail": "private"},
+        self.logs("events.jsonl", {"t": 110, "kind": "launch"},
+                  {"t": 122, "kind": "terminated", "game": self.game, "reason": "crashed",
+                   "launch_id": self.launch, "rc": 139, "tasks_peak": 7, "detail": "private"},
                   {"t": 181, "kind": "terminated", "game": self.game, "reason": "crashed",
                    "launch_id": self.launch + "0", "rc": 1})
-        _, _, failure = self.build(trigger="game_failure", game=self.game, reason="crashed", launch_id=self.launch)
+        # Even when the player submits >2 minutes later, the window ends at the failure.
+        _, timeline, failure = self.build(trigger="game_failure", game=self.game, reason="crashed",
+                                          launch_id=self.launch, t=500.0)
         self.assertEqual(failure["rc"], 139)
         self.assertEqual(failure["tasks_peak"], 7)
         self.assertNotIn("detail", failure)
+        self.assertEqual([row["kind"] for row in timeline], ["launch", "terminated"])
         _, _, failure = self.build(trigger="game_failure", game=self.game, reason="crashed")
         self.assertNotIn("rc", failure)
 

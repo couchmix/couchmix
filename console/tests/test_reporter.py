@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
@@ -239,6 +240,31 @@ class OutboxTests(AsyncCase):
         self.assertEqual(await box._attempt(), "empty")
         self.assertEqual(self.sent, [(ID, "failed")])
 
+    async def test_in_flight_report_is_not_evicted_during_concurrent_save(self):
+        up = 10
+        started, release = asyncio.Event(), threading.Event()
+        loop = asyncio.get_running_loop()
+
+        def send(dsn, event_id, payload):
+            loop.call_soon_threadsafe(started.set)
+            release.wait(2)
+            return "sent"
+
+        box = sentry.Outbox(self.queue, DSN, lambda *args: self.sent.append(args),
+                            runtime=self.root, uptime=lambda: up, send=send)
+        for i in range(sentry.MAX_FILES):
+            await box.save(f"{i:032x}", b"queued")
+            up += 1
+        attempt = asyncio.create_task(box._attempt())
+        await asyncio.wait_for(started.wait(), 2)
+        await box.save(ID, b"newest")
+        release.set()
+        self.assertEqual(await attempt, "sent")
+        # 0x0000...0 was in-flight and delivered; 0x0000...1 (oldest idle) was evicted instead.
+        self.assertIn((f"{0:032x}", "sent"), self.sent)
+        self.assertNotIn((f"{0:032x}", "failed"), self.sent)
+        self.assertIn((f"{1:032x}", "failed"), self.sent)
+
 
 class ServiceTests(AsyncCase):
     async def connect(self, dsn=DSN, send=None):
@@ -411,3 +437,11 @@ class ServiceTests(AsyncCase):
             self.assertEqual(event["fingerprint"][-1], key)
             self.assertEqual("fault_lib" in event["tags"], key.endswith(offset))
             self.assertEqual("crash_offsets" in json.loads(files["failure.json"]), key != "139")
+
+    async def test_malformed_peer_fields_do_not_crash_handlers(self):
+        await self.connect()
+        self.service.on_system({"event": "system", "network": "offline"})
+        self.assertFalse(self.service.online)
+        self.service.on_supervisor({"event": "system_update", "update": ["bad"]})
+        self.assertEqual(self.service.update, {})
+        self.assertTrue((await self.call("status"))["ok"])

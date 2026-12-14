@@ -1029,6 +1029,13 @@ class Supervisor:
                     os.close(directory)
             if getattr(self.library, "itch", None):
                 self.library.itch.cancel(keep_download=True)
+            g.release_identity = (rec.get("tag"), rec.get("asset_id"))
+            if game.startswith("github:"):
+                g.release_channel = "prerelease" if rec.get("prerelease") else "stable"
+            elif game.startswith("itch:"):
+                itch_rel = rec.get("itch_release")
+                g.release_channel = itch_rel.get("channel") if isinstance(itch_rel, dict) else None
+            g.initial_data = initial
             self.game = g
             g.data_path = str(data_dir)
             g.internet = internet
@@ -1036,12 +1043,6 @@ class Supervisor:
             g.dev_watch = watch.identity if watch else None
             g.play_once_request = g.play_once = once is not None
             g.adult_run = not restricted
-            g.release_identity = (rec.get("tag"), rec.get("asset_id"))
-            if game.startswith("github:"):
-                g.release_channel = "prerelease" if rec.get("prerelease") else "stable"
-            elif game.startswith("itch:"):
-                g.release_channel = rec["itch_release"]["channel"]
-            g.initial_data = initial
             wait = self.pads_wait()
             # couchmix-input makes the game's pads on this, and says so.
             g.pads_due = time.monotonic() + wait if wait else 0.0

@@ -186,7 +186,7 @@ static void crash_trace(int signum, siginfo_t *info, void *context)
     /* The kernel validates the source address on write. A corrupt frame or
      * a module without frame pointers ends the walk without another fault. */
     int fds[2];
-    if (pipe(fds) == 0) {
+    if (pipe2(fds, O_CLOEXEC) == 0) {
         for (int i = 0; i < 24 && fp && fp >= sp && fp - sp < (32u << 20) &&
                                 fp % sizeof(uintptr_t) == 0; ++i) {
             uintptr_t frame[2];

@@ -393,6 +393,17 @@ def build(results, metrics, system, info, update, incident):
     end = _number(incident.get("t"))
     if end is None:
         end = time.monotonic()
+    # The reporter may have missed a broadcast while reconnecting. Match the
+    # exact launch before filtering services so a late report still captures
+    # the window ending at the failure rather than when the prompt was pressed.
+    if (not previous and incident.get("trigger") == "game_failure"
+            and "rc" not in incident and incident.get("launch_id")):
+        supervisor_tail = _log_tail(results, "supervisor", previous=False)
+        for row in _records(supervisor_tail, "supervisor", False, boot):
+            if (row["t"] <= end and row.get("kind") == "terminated"
+                    and all(row.get(k) == incident.get(k) for k in ("game", "reason", "launch_id"))):
+                incident = {**row, **incident, "t": row["t"]}
+                end = row["t"]
     timeline, pads = [], {}
     if boot or not previous:
         for service in SOURCES:
@@ -400,13 +411,6 @@ def build(results, metrics, system, info, update, incident):
             for row in _records(tail or _log_tail(results, service, previous), service, previous, boot):
                 if not previous and row["t"] > end:
                     continue
-                # The reporter may have missed a broadcast while reconnecting.
-                # Don't associate another launch of the same game by proximity.
-                if (service == "supervisor" and row.get("kind") == "terminated"
-                        and incident.get("trigger") == "game_failure" and incident.get("launch_id")
-                        and "rc" not in incident and all(row.get(k) == incident.get(k)
-                                                         for k in ("game", "reason", "launch_id"))):
-                    incident = {**row, **incident}
                 if service == "input":
                     key = row.get("key")
                     if row.get("kind") == "input_starting":

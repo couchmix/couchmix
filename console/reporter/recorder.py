@@ -10,6 +10,7 @@ import time
 
 
 WINDOW = 120
+PI_THROTTLE_INTERVAL = 5
 THROTTLE = ("under-voltage", "frequency capped", "throttled", "soft temperature limit")
 
 
@@ -75,6 +76,8 @@ class Recorder:
         self.temps = list(_sensors(sys))
         self.cooling = list(_cooling(sys))
         self.pi = os.access("/usr/bin/vcgencmd", os.X_OK)
+        self._pi_at = None
+        self._pi_flags = None
 
     def _cpu(self, row):
         # Guest time is already included in user/nice. Count iowait as idle.
@@ -91,7 +94,8 @@ class Recorder:
         self.ticks = total, idle
 
     def sample(self):
-        row = {"t": round(self.clock(), 6), **memory(self.proc)}
+        now = self.clock()
+        row = {"t": round(now, 6), **memory(self.proc)}
         self._cpu(row)
         uptime = re.match(r"[0-9]+(?:\.[0-9]+)?", read(self.proc / "uptime"))
         if uptime:
@@ -108,7 +112,12 @@ class Recorder:
             if -50000 <= temperature <= 200000:
                 row["temperature_c"] = round(temperature / 1000, 1)
                 break
-        flags = _pi_throttle() if self.pi else None
+        flags = None
+        if self.pi:
+            if self._pi_at is None or now - self._pi_at >= PI_THROTTLE_INTERVAL:
+                self._pi_at = now
+                self._pi_flags = _pi_throttle()
+            flags = self._pi_flags
         if flags is not None:
             row["throttle"] = flags
         else:

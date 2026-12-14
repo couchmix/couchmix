@@ -53,6 +53,7 @@ function parse(bytes) {
   assert.equal(event.type, "feedback");
   assert.equal(event.contexts.feedback.associated_event_id, id);
   assert.equal(event.tags.report_ref, "CM-73OL");
+  assert.equal(event.sdk.settings.infer_ip, "never");
   return {event, feedback: event.contexts.feedback, attachments: items.slice(1)};
 }
 
