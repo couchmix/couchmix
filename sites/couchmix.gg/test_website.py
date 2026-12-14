@@ -9,7 +9,6 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from runpy import run_path
 from unittest import mock
 
 WEBSITE_DEV = Path(__file__).resolve().parent
@@ -18,44 +17,6 @@ if str(WEBSITE_DEV) not in sys.path:
 
 import build
 import refresh_offers
-
-
-class LinkPageTests(unittest.TestCase):
-    def test_registration_and_static_callback_share_only_public_configuration(self):
-        public = run_path(str(WEBSITE_DEV.parents[1] / "console/supervisor/itch_config.py"))
-        self.assertEqual(public["REDIRECT_URI"], "https://couchmix.gg/link/itch/")
-        self.assertEqual(public["SCOPES"], "profile:me profile:owned game:view:uploads")
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
-            build.build()
-            callback = build.DIST / "link/itch"
-            self.assertEqual({p.name for p in callback.iterdir()}, {"client.js", "link.js", "link.css", "index.html"})
-            self.assertEqual((callback / "client.js").read_text(), "".join(
-                f"export const {key} = {json.dumps(public[key])};\n"
-                for key in ("CLIENT_ID", "REDIRECT_URI", "SCOPES")))
-            html = (callback / "index.html").read_text()
-            head = html[:html.index("<script")]
-            for required in ("default-src 'none'", "script-src 'self'", "style-src 'self'", "base-uri 'none'",
-                             "form-action 'none'", 'content="no-referrer"', 'content="noindex,nofollow"'):
-                self.assertIn(required, head)
-            self.assertNotIn("link/itch", (build.DIST / "sitemap.xml").read_text())
-            self.assertNotIn("https://", html)
-
-    def test_changed_public_registration_invalidates_site_build(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
-            build.build()
-            alternate = Path(tmp) / "registration.py"
-            alternate.write_text(build.ITCH_CONFIG.read_text() + '\nCLIENT_ID = "fixture-id"\n')
-            with mock.patch.object(build, "ITCH_CONFIG", alternate):
-                self.assertFalse(build.build(check=True))
-                build.build()
-                self.assertIn('"fixture-id"', (build.DIST / "link/itch/client.js").read_text())
-
-    def test_itch_client_id_validation(self):
-        for value in (True, None, 123, " ", "client\n", "\x00", "x" * 257):
-            with self.subTest(value=value), mock.patch.object(build.runpy, "run_path",
-                                                              return_value={"CLIENT_ID": value}):
-                with self.assertRaises(ValueError):
-                    build.itch_client()
 
 
 class ReportPageTests(unittest.TestCase):
@@ -110,9 +71,9 @@ class PrivacyPageTests(unittest.TestCase):
             privacy = (build.DIST / "privacy/index.html").read_text()
             self.assertIn("<title>Privacy — Couchmix</title>", privacy)
             statement = privacy.split("<main", 1)[1].split("</main>", 1)[0]
-            for disclosure in ("play history", "GeoJS", "itch.io", "GitHub Pages", "dev kit", "analytics",
-                               "Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS", "IP address", "PINs",
-                               "optional crash tracing", "software library name", "Weldloop LLC"):
+            for disclosure in ("play history", "GeoJS", "sign in directly on itch.io", "GitHub Pages", "dev kit",
+                               "analytics", "Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS",
+                               "IP address", "PINs", "optional crash tracing", "software library name", "Weldloop LLC"):
                 self.assertIn(disclosure, statement)
 
 
@@ -408,7 +369,7 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertTrue((build.DIST / "devices/x86-64/index.html").is_file())
             for name in ("install.sh", "install.ps1", "assets/couchmix.svg", "hardware/guide.js"):
                 self.assertEqual((build.DIST / name).read_bytes(), (build.PUBLIC / name).read_bytes())
-            for name in ("build.py", "templates", "offers.json"):
+            for name in ("build.py", "templates", "offers.json", "link"):
                 self.assertFalse((build.DIST / name).exists())
             self.assertTrue(build.build(check=True))
 
@@ -689,7 +650,7 @@ class SeoTests(unittest.TestCase):
             rel = img_url.removeprefix(self.SITE_URL)
             self.assertTrue((build.PUBLIC / rel).is_file(), f"Missing sitemap image: {rel}")
 
-        for excluded in ("/discord/", "/link/itch/", "/report/", "/developers/", "/hardware/"):
+        for excluded in ("/discord/", "/report/", "/developers/", "/hardware/"):
             self.assertNotIn(excluded, sitemap)
 
         robots = pages[build.DIST / "robots.txt"]

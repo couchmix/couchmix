@@ -50,8 +50,10 @@ when enforcing the limit. The out-of-memory event reports the GPU share.
 For searching, pairing, purchases and receipt recovery, see
 [Play an itch.io game](../sites/developer.couchmix.gg/src/content/docs/publish/itch-play.md).
 Public Search and installed play work without an OAuth client.
-Configuring `CLIENT_ID` in [itch_config.py](supervisor/itch_config.py)
-and deploying the matching callback enables linking and online installs.
+Set the approved device grant's public `CLIENT_ID` in
+[itch_config.py](supervisor/itch_config.py) to enable linking and online
+installs. Players scan a QR code, compare the code on itch.io with the TV
+and approve access. The console polls itch.io directly.
 `BUY_INSTALL` controls only new paid checkouts. With it off, linked
 players can still install authorized games, try demos, recover purchases
 and download updates.
@@ -81,9 +83,9 @@ to grant limited game development access through the installed agent.
 Plain `couchmix pair` grants a shell that can read profile credentials.
 Reserve full access for trusted administrators. Exclude the credential
 directory from backups, diagnostic archives and exports. Do not collect
-QR images, callback or handoff URLs, request bodies, signed storage
-locations or core dumps. After a restore without credential files,
-connect again from the affected profile.
+QR images, verification URLs, device or authorization codes, request
+bodies, signed storage locations or core dumps. After a restore without
+credential files, connect again from the affected profile.
 
 ## Failure evidence
 

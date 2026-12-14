@@ -3,14 +3,14 @@
 import math
 import re
 import secrets
+from urllib.parse import unquote
 
 from . import qr
 from . import library_ui as lib
 
 PROJECT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)/([a-z0-9_-]{1,128})")
-PAIRING = re.compile(
-    r"https://couchmix\.gg/link/itch/#v=1&sid=[\w-]{22}&ip=[0-9.]{7,15}&port=[0-9]{4,5}"
-    r"&challenge=[\w-]{43}&k=[\w-]{43}", re.ASCII)
+PAIRING = re.compile(r"https://itch\.io/user/oauth/device\?code=([A-Za-z0-9._~%-]+)")
+DEVICE_URL_LIMIT = 458  # Maximum byte payload of qr.encode. PAIRING admits only ASCII.
 ACCOUNT = re.compile(r"[A-Za-z0-9_-]{1,128}")
 PRICE = re.compile(r"(?:[$€£¥]|[A-Z]{3} )[0-9]{1,8}(?:[.,][0-9]{2})?")
 ERRORS = {
@@ -18,7 +18,6 @@ ERRORS = {
     "rate_limit": "itch.io is limiting requests. Wait a little before trying again.",
     "declined": "Account connection declined. Your previous connection is unchanged.",
     "expired": "This session expired. Start again for a new code.",
-    "unreachable": "Connect both devices to the same private network. Check guest Wi-Fi, VPNs and local access.",
     "itch_auth": "Reconnect this profile to itch.io to continue.",
     "itch_scope": "Connect again and allow access to your games.",
     "missing_key": "Claim the game from your receipt, then check again.",
@@ -26,7 +25,7 @@ ERRORS = {
     "catalog_expired": "Reconnect to the internet to refresh this listing before checkout.",
     "catalog_refresh": "The catalog was refreshed. Try again.",
     "itch_disabled": "itch.io installs are unavailable on this console.",
-    "itch_unavailable": "Connect your phone and console to the same private network and try again.",
+    "itch_unavailable": "Couldn't connect to itch.io right now. Try again later.",
     "wrong_account": "Use the account that owns the game. You can switch in Settings.",
     "pending": "Waiting for itch.io to confirm access. Check again without paying twice.",
     "denied": "This account cannot download the selected file. Check access on itch.io.",
@@ -57,6 +56,11 @@ def account(value):
 def destination(project):
     match = PROJECT.fullmatch(project) if isinstance(project, str) else None
     return f"https://{match[1]}.itch.io/{match[2]}" if match else ""
+
+
+def device_verification_url(url):
+    match = PAIRING.fullmatch(url) if isinstance(url, str) and len(url) <= DEVICE_URL_LIMIT else None
+    return bool(match and re.fullmatch(r"[A-Za-z0-9._~-]+", unquote(match[1])))
 
 
 def error_message(msg):
@@ -306,21 +310,24 @@ class ItchScreens:
             return
         url = msg.get("url")
         expires = msg.get("expires_at")
-        if state == "pairing" and isinstance(url, str) and PAIRING.fullmatch(url):
+        if state == "pairing":
             code = msg.get("comparison")
-            if not isinstance(code, str) or not re.fullmatch("[0-9]{6}", code):
-                return self.cancel_itch()
+            if (not device_verification_url(url) or not isinstance(code, str)
+                    or not re.fullmatch(r"[A-Za-z0-9-]{4,32}", code)):
+                self.cancel_itch()
+                self.say(ERRORS["itch_response"])
+                return
             free = msg.get("free")
             installing = flow["action"] == "install"
             title = "Connect your free itch.io account" if free or installing else "Connect itch.io"
-            body = "Scan on the same network. Check the code matches on your phone, then tap Finish on Couchmix."
+            body = "Scan with your phone, check that this code matches on itch.io, and approve access."
             if free in ("demo", "game"):
                 body = f"This {free} is free. You only need to connect once on this profile. " + body
             elif installing:
                 # A missing minimum price alone cannot establish that a file is free.
                 body = "Connect once on this profile so itch.io can check download access. " + body
-            flow.update(title=title, comparison=code, host="couchmix.gg", body=body,
-                        help="Can't connect? Use private Wi-Fi with IPv4 and local access. Check mobile data, guest Wi-Fi and VPNs.")
+            flow.update(title=title, comparison=code, host="itch.io", body=body,
+                        help="Your phone doesn't need to be on the same network. Cancel if the code doesn't match.")
         elif (state in ("checkout", "recovery") and gid and username and url
               and url == destination(self.page_rec.get("project"))):
             title = self.safe_text(msg.get("title") or lib.display_name(self.page_rec), 256)

@@ -19,13 +19,12 @@ update games they can access.
 Use the Couchmix profile you want to link. Go to **Settings → itch.io**
 or choose the connect action on the game's page.
 
-1. Join the same private network as the console. Scan the **Connect**
-   code with your phone. Check that the address starts with
-   `https://couchmix.gg/link/itch/` and compare the six digits with the TV.
-   Cancel if they differ.
-2. Keep the same browser tab open. Sign in on itch.io and review the
-   permissions. On returning to Couchmix, tap **Finish on Couchmix**.
-   Allow the phone to reach your console on the local network if prompted.
+1. Scan the **Connect** QR code on the TV with your phone. You can use
+   Wi-Fi or mobile data. Check that the page opens on `https://itch.io`
+   before signing in.
+2. Compare the code on itch.io with the one on the TV. Cancel if they
+   differ. If they match, review the permissions and approve access on
+   your phone. The console checks for approval automatically.
 3. Check the name on the TV. **✓ Connected as @bob** means that profile
    now uses Bob's account. The first connection and reconnecting the same
    account finish automatically. Replacing a different account requires
@@ -35,10 +34,8 @@ Connecting alone never buys or downloads anything. If you already asked
 to install a game, the console resumes that request. A free game or demo
 may require connecting a free account once per profile.
 
-If your phone can't reach the console, check that local IPv4 traffic is
-allowed. Guest Wi-Fi may isolate devices. Check VPN and mobile data settings.
-If you changed tabs or reloaded the page, go back on the TV and scan a new
-code. Keep pairing codes private.
+Keep both codes private. If the QR code expires, start again on the TV and
+scan the new one. The short code is only for comparison.
 
 ## Install or buy
 
@@ -56,7 +53,6 @@ access, use **Install full game** or **Already own it? Connect account**.
 For checkout, check the creator's domain on the TV and sign in on your
 phone **as the account shown on the TV**. Your browser might be using
 another account. itch.io shows the final amount and handles payment.
-Checkout can use mobile data once you've connected.
 
 Leave checkout open on the TV while the console checks access. It starts
 the requested download once itch.io grants access. Choose **Play** when

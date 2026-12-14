@@ -2,7 +2,6 @@
   "name": "couchmix-pairing-tests",
   "private": true,
   "devDependencies": {
-    "jsqr": "1.4.0",
     "playwright": "1.65.2"
   }
 }

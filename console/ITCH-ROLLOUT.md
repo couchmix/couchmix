@@ -1,8 +1,11 @@
 # itch.io pilot and verification
 
-Keep public checkout disabled until the live checks below pass. The regular
-OAuth client handles both account linking and download access. It needs no
-client secret, device grant, publisher API key on consoles or hosted relay.
+Keep `CLIENT_ID` empty and `BUY_INSTALL` off in public images until the
+corresponding live checks below pass. Couchmix uses itch.io's
+[device authorization grant with PKCE](https://itch.io/docs/api/oauth#qr-code-login-device-authorization-grant).
+The phone opens itch.io directly. The console polls for approval and
+exchanges the authorization code for a token. This works across networks
+without a console listener, hosted callback, client secret or publisher key.
 [Player instructions](../sites/developer.couchmix.gg/src/content/docs/publish/itch-play.md)
 and [creator instructions](../sites/developer.couchmix.gg/src/content/docs/publish/itch.md)
 cover the two sides of the pilot.
@@ -12,23 +15,15 @@ cover the two sides of the pilot.
 | Path | Evidence and limits |
 | --- | --- |
 | Publishing | The private workflow and local release tests stage two files per edition, exercise a fake Butler and verify the proposed catalog diff. The SDK smoke checks compile locally and cross-compile. Real Butler 15.32.0 was also checked against a local mock API for numeric project ID status, channel selection, `push-preview` and `push --dry-run`. No live upload took place. |
-| Linking | The browser suite runs the built site with a synthetic public client, simulated HTTPS login, PKCE exchange and an isolated IPv4 receiver. Chromium with Pixel 7 emulation and Linux WebKit with iPhone 14 emulation cover 12 scenarios each (24 runs). Neither engine uses a phone camera. |
+| Linking | The supervisor socket tests use a simulated itch.io API to check S256 PKCE, poll timing, rate limits, network interruptions, denial, expiry, cancellation and account replacement. Offscreen Qt tests decode the QR at 720p and 1080p and check that the comparison code fits. Real phones and the live API still need verification. |
 | File access | The socket fixture uses game `123456`, demo build `8203` and full build `8202`, both marked `v1.0.0`. A second full build `8204` exercises unchanged labels. The non-owner can install a demo. The full download waits through key visibility and file denial, then transfers once when authorized. |
 | Persistence | A failed replacement leaves the old grant and demo intact. After a successful upgrade the save survives, a fresh approval is needed and the installed game can be opened without a credential. Two successive library initializations check recovery. |
 | Platform | Fixtures cover native arm64, amd64 and web packages. Real ARM, phone, storage service, protected tag publishing and A/B hardware checks remain outstanding. |
 
-All nine suites passed in the development container. The host run skipped
-tests requiring disk and board image tools, PyYAML, Windows handles,
-PowerShell, fish, zsh, NetworkManager mocks, a systemd user manager,
-the graphical jail and compositor, or privileged Bluetooth and input
-devices. We reran the developer suite with PyYAML. A separate container
-ran the full image suite, game network isolation tests and all itch.io
-console tests without skips. The offscreen Qt run decoded the
-pairing and checkout QR codes and switched profiles after the demo upgrade.
-
 These identities are synthetic. Never use them in a live test. Run the
-following from the launcher checkout with Qt and the website dependencies
-installed. See the [browser setup](../sites/couchmix.gg/README.md) and
+following from the launcher checkout with PySide6, zxing-cpp and
+the website dependencies installed. The browser tests cover the console
+report form. See the [browser setup](../sites/couchmix.gg/README.md) and
 [companion validation](../dev/catalog/README.md) for prerequisites.
 
 ```sh
@@ -79,22 +74,24 @@ export CATALOG="$HOME/Code/catalog"
    the creator's permission, owned by someone other than the OAuth app
    owner. Keep initial uploads hidden. Verify the demo and full settings in
    the dashboard before exposing any files for player testing.
-3. Register a regular [itch.io OAuth app](https://itch.io/user/settings/oauth-apps)
-   with the exact callback `https://couchmix.gg/link/itch/`. Configure only
-   its public ID in [itch_config.py](supervisor/itch_config.py). Build the site
-   and image from that revision. Confirm the deployed callback serves HTTP
-   200 directly, preserves the query and loads the matching public ID.
-   Request only `profile:me profile:owned game:view:uploads`. Keep
-   `BUY_INSTALL = False` while testing real OAuth, demos, free installs,
-   existing purchase recovery and authorized downloads.
-4. Once linking and file access pass, set `BUY_INSTALL = True` in a
-   controlled pilot image for the checkout gate. Keep it off in public
-   builds until all gates pass.
+3. In [itch.io OAuth settings](https://itch.io/user/settings/oauth-apps),
+   set Couchmix Launcher's redirect URI to `urn:itchio:poll`. Confirm
+   itch.io has deployed device authorization for the approved public client
+   `52aefcf0ac545f58f5906298b2ce0a0c`. Set that `CLIENT_ID` in
+   [itch_config.py](supervisor/itch_config.py) for a controlled test image.
+   No website deployment is required. Request only
+   `profile:me profile:owned game:view:uploads`. Keep `BUY_INSTALL = False`
+   while testing linking, demos, free installs, existing purchase recovery
+   and authorized downloads.
+4. Once linking and file access pass, enable the public client ID in a
+   separate change. Set `BUY_INSTALL = True` in a controlled pilot image
+   for the checkout gate. Keep it off in public builds until all gates pass.
 5. Record the following evidence in a restricted release test report using
    build IDs, results and timings. Exclude account identifiers, tokens, QR
-   codes, callback queries, HTTP request targets and signed links. Keep
-   payment, publication and account changes under the respective owner's
-   control. Use the hardware claim procedure in the [console guide](README.md)
+   codes, verification URLs, OAuth codes, PKCE verifiers, HTTP request
+   targets and signed links. Keep payment, publication and account changes
+   under the respective owner's control. Use the hardware claim procedure
+   in the [console guide](README.md)
    on shared systems.
 
 ## Live gates
@@ -106,9 +103,9 @@ revision. Do not count a claimed key as a completed checkout.
 | --- | --- |
 | Creator, local Butler | Use the real service and Butler 15.32.0 to verify the numeric destination, upload full and demo builds, and match the returned channels and build IDs to the dashboard. Confirm new channels are hidden and existing visibility survives an update. Test pending builds, retry after partial publication and unchanged files. |
 | Creator, private Actions | Generate the workflow from a released kit or a public launcher commit. In a private non-fork repository, confirm an unprotected tag fails before publication. Push a protected game tag and verify native builds in the SDK and a separate HTML release on the host runner. Check the matrix, artifacts, uploads and report. Only the publisher's Butler step should receive `BUTLER_API_KEY`. Check logs and packages for leaks. |
-| Live OAuth callback | Sign in through the registered production callback with a real phone and an ordinary third-party account. Confirm the scopes, state and PKCE exchange, handoff and linked identity. Test denial, expiry and retry. Check that no token or callback query appears in logs. |
-| Physical Safari and Chrome | Scan at TV distance on iPhone and Android at 720p and 1080p. Exercise cold and warm login, GitHub sign-in, 2FA, scanner/app navigation and a lost tab. The first link and a reconnect finish after the phone tap. A different account requires one TV confirmation. |
-| Home networks | Try Wi-Fi to wired and wireless consoles, VPNs, multiple interfaces, guest isolation, browser HTTPS-only modes, local network prompt denial and retry. The receiver accepts just the intended LAN handoff. No inbound internet connection is needed. |
+| Device authorization | Confirm `/oauth/device` and `/oauth/device/poll` accept `Accept: application/vnd.itch.v2` and return snake_case fields. Use an ordinary third-party account. Check the requested scopes, S256 exchange with `urn:itchio:poll` and linked identity. Verify denial, expiry and cancel preserve the previous link and a fresh scan works. Confirm device codes, verification URLs, authorization codes, verifiers and tokens stay out of logs. |
+| Physical Safari and Chrome | Scan at TV distance on iPhone and Android at 720p and 1080p over Wi-Fi, cellular and a VPN. Confirm the QR opens itch.io and the displayed `user_code` matches the TV before approving. Exercise cold and warm login, GitHub sign-in and 2FA. The first link and a reconnect finish automatically. A different account requires one TV confirmation. |
+| Network interruptions | Try isolated guest Wi-Fi and a phone on a separate network. Verify the phone needs no access to the console. Interrupt the console connection briefly during polling and confirm the same QR still works until expiry. |
 | Checkout | Record two scans for first-time buyers, one for connected buyers, one for an unlinked owner and none for a connected owner. Test cellular checkout behind NAT, a guest receipt, account mismatch, delay after payment and cancel. Never prompt a second payment during recovery. |
 | Buyer and non-owner | Verify the granted scopes, filtered keys, uploads, session, probe, redirects and file access for a normal third-party buyer. Compare with the creator, a linked non-owner and anonymous requests. A non-owner cannot fetch paid bytes. Verify free and pay-what-you-want games, demos, bundles, tier restrictions, processing, 401, 403, refunds and disconnect. |
 | Download format | Verify the actual storage host against the narrow allowlist in [itch_player.py](library/itch_player.py). Check wire casing, demo flags, ready build identity, the two-file ZIP and archive SHA-256 on both CPUs and web. Repeat with a replacement push during transfer. Record how long access and builds take to appear. |
@@ -126,7 +123,7 @@ Keep execution, validation and staging under Couchmix control.
 Turn off `BUY_INSTALL` in the next image to stop new paid checkouts.
 With the public client ID configured, linking, authorized downloads,
 updates and purchase recovery remain available. To also disable new links
-and online installs, clear `CLIENT_ID` and rebuild both the image and site.
+and online installs, clear `CLIENT_ID` and rebuild the console image.
 Public Search and installed play work without a client ID. Withdraw a
 listing through catalog review or hide the affected upload on itch.io.
 Delisting stops discovery. It cannot recall a download or remove installed

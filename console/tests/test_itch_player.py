@@ -1,11 +1,13 @@
 """Synthetic buyer, creator, API, signed storage and two-file Butler packages."""
 
+import base64
 from contextlib import contextmanager
 import errno
 import hashlib
 import io
 import json
 from pathlib import Path
+import re
 import stat
 import struct
 import sys
@@ -28,6 +30,12 @@ PUBLIC = {"id": ID, "links": {"self": itch.project_url(PROJECT)}, "title": "Star
           "price": "$4.99", "suggested_price": "$8.99"}
 LINK = SimpleNamespace(token="test-bearer", account_id=71)
 SCOPES = "profile:me profile:owned game:view:uploads"
+PAIR = "https://itch.io/user/oauth/device?code=test-qr-secret"
+CODE = "KX7T-4MPB"
+AUTH_CODE = "test-auth-secret"
+# RFC 7636 Appendix B
+VERIFIER = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+CHALLENGE = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 SIGNED = "https://cdn.itch.zone/paid?signature=secret"
 
 
@@ -74,6 +82,12 @@ def upload(edition="full", arch=None, seq=1):
 class Provider:
     def __init__(self):
         self.calls = []
+        self.device = dict(device_code="test-device-secret", user_code=CODE, verification_uri_complete=PAIR,
+                           verification_uri="https://itch.io/user/oauth/device", interval=5, expires_in=600)
+        self.challenge = self.verifier = self.finish = None
+        self.polls = []
+        self.start_status = self.token_status = self.profile_status = 200
+        self.retry_after = "1"
         self.has_key = self.authorized = False
         self.username, self.account = "bob", 71
         self.full, self.demo = upload(), upload("demo")
@@ -87,27 +101,66 @@ class Provider:
                 url = itch.API + "/wharf/latest?game_id=123456&channel_name=" + itch.channel(target, edition)
                 self.public.routes[url] = {"latest": "v1.0.0" if target != "web" else None}
 
+    def _oauth(self, path, form):
+        assert form["client_id"] == ["test-public"]
+        if path == "/oauth/device":
+            self.challenge, = form["code_challenge"]
+            assert re.fullmatch(r"[A-Za-z0-9_-]{43}", self.challenge)
+            assert form == dict(client_id=["test-public"], scope=[SCOPES], code_challenge=[self.challenge],
+                                code_challenge_method=["S256"])
+            return self.start_status, self.device
+        if path == "/oauth/device/poll":
+            assert set(form) == {"client_id", "device_code"}
+            if form["device_code"] != [self.device["device_code"]]:
+                return 400, dict(error="invalid_grant")
+            if self.polls:
+                result = self.polls.pop(0)
+                if callable(result):
+                    result = result()
+            else:
+                result = "approved" if self.finish is None or self.finish.is_set() else "pending"
+            if isinstance(result, dict):
+                return 200, result
+            if isinstance(result, str):
+                return 200, dict(status=result, code=AUTH_CODE) if result == "approved" else dict(status=result)
+            return result, dict(error="invalid_grant")
+        assert path == "/oauth/token"
+        self.verifier, = form["code_verifier"]
+        assert form == dict(client_id=["test-public"], grant_type=["authorization_code"], code=[AUTH_CODE],
+                            code_verifier=[self.verifier], redirect_uri=["urn:itchio:poll"])
+        digest = hashlib.sha256(self.verifier.encode("ascii")).digest()
+        if base64.urlsafe_b64encode(digest).rstrip(b"=").decode() != self.challenge:
+            return 400, dict(error="invalid_grant")
+        assert re.fullmatch(r"[A-Za-z0-9_-]{43}", self.verifier)
+        return self.token_status, dict(token_type="bearer", access_token=LINK.token, scope=SCOPES)
+
     @contextmanager
     def request(self, method, url, headers, body):
         parts = urlsplit(url)
         path = parts.path
         query = parse_qs(parts.query)
-        form = parse_qs(body.decode()) if body else {}
+        form = parse_qs(body.decode(), keep_blank_values=True) if body else {}
         self.calls.append((method, path, query, form))
         status, data, reply = 200, {}, {}
         if url.startswith(SIGNED):
             assert set(headers) == {"User-Agent"}
             data = self.archives[int(url.split("=")[-1])]
-        elif path == "/oauth/token":
+        elif path.startswith("/oauth/"):
+            assert url == itch.API + path
             assert "Authorization" not in headers and method == "POST"
-            if form.get("code_verifier") != ["verifier"]:
-                status = 400
-            data = dict(token_type="bearer", access_token=LINK.token, scope=SCOPES)
+            assert headers["Content-Type"] == "application/x-www-form-urlencoded"
+            assert headers["Accept"] == "application/vnd.itch.v2"
+            status, data = self._oauth(path, form)
+            if isinstance(status, Exception):
+                raise status
+            if status == 429:
+                reply["Retry-After"] = self.retry_after
         else:
             assert parts.netloc == "api.itch.io" and headers["Authorization"] == "Bearer test-bearer"
             if path in self.denied:
                 status = 403
             elif path == "/profile":
+                status = self.profile_status
                 data = dict(user=dict(id=self.account, username=self.username))
             elif path == "/profile/owned-keys":
                 assert query["game_ids"] == ["123456"]
@@ -167,15 +220,98 @@ class PlayerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 source.latest(ID, self.channel)
 
-    def test_link_and_access(self):
-        for verifier in ("wrong", "verifier"):
-            try:
-                result = self.player.exchange("code", verifier, "client", "https://example.org/", SCOPES)
-            except ReleaseError:
-                self.assertEqual(verifier, "wrong")
-            else:
-                self.assertEqual(verifier, "verifier")
-                self.assertEqual((result["account_id"], result["username"]), (71, "bob"))
+    def start(self):
+        return self.player.device_start("test-public", SCOPES, CHALLENGE)
+
+    def test_device_to_profile_with_pkce(self):
+        auth = self.start()
+        self.assertEqual((auth.user_code, auth.expires_in, auth.interval), (CODE, 600, 5))
+        self.assertEqual(auth.verification_uri_complete, PAIR)
+        for private in (auth.device_code, PAIR, "test-qr-secret"):
+            self.assertNotIn(private, repr(auth))
+        self.fake.polls = ["pending", "approved"]
+        self.assertEqual(self.player.device_poll("test-public", auth.device_code), ("pending", None))
+        status, code = self.player.device_poll("test-public", auth.device_code)
+        self.assertEqual((status, code), ("approved", AUTH_CODE))
+        with self.assertRaises(ReleaseError) as cm:
+            self.player.exchange(code, "wrong", "test-public", "urn:itchio:poll", SCOPES)
+        self.assertEqual(cm.exception.kind, "itch_response")
+        result = self.player.exchange(code, VERIFIER, "test-public", "urn:itchio:poll", SCOPES)
+        self.assertEqual((result["account_id"], result["username"]), (71, "bob"))
+
+    def test_device_verification_url(self):
+        limit = PAIR.ljust(458, "a")
+        for url in (limit, PAIR + "%41._~-"):
+            self.fake.device["verification_uri_complete"] = url
+            self.assertEqual(self.start().verification_uri_complete, url)
+        for url in (None, 123, limit + "a", PAIR.replace("https:", "http:"), PAIR.replace("itch.io", "itch.io.evil"),
+                    PAIR.replace("itch.io", "user@itch.io"), PAIR.replace("itch.io", "itch.io:443"),
+                    PAIR.replace("itch.io", "[broken"), PAIR.replace("device?", "device/?"), PAIR.split("?")[0],
+                    PAIR.split("=")[0] + "=", PAIR.replace("?code=", "?other="), PAIR + "&code=other",
+                    PAIR + "&other=x", PAIR + "#", PAIR + "\\", PAIR + " ", PAIR + "\n", PAIR + "é",
+                    PAIR + "%", PAIR + "%G0", PAIR + "%0a", PAIR + "%26code%3Dother"):
+            with self.subTest(url=url), self.assertRaises(ReleaseError) as cm:
+                self.fake.device["verification_uri_complete"] = url
+                self.start()
+            self.assertEqual(cm.exception.kind, "itch_response")
+
+    def test_device_start_fields(self):
+        for expires, interval in ((1, 1), (3600, 60)):
+            self.fake.device.update(expires_in=expires, interval=interval)
+            auth = self.start()
+            self.assertEqual((auth.expires_in, auth.interval), (expires, interval))
+        for field, values in (("user_code", (None, True, "123", "A"*33, "123 4", "ABC_4", "123Å")),
+                              ("device_code", (None, True, "", "a"*1025, "ab c", "é", "abc\n")),
+                              ("interval", (None, 0, 61, True, 1.0, "1")),
+                              ("expires_in", (None, 0, 3601, True, 1.0, "1"))):
+            for value in values:
+                with self.subTest(field=field, value=value), patch.dict(self.fake.device, {field: value}):
+                    with self.assertRaises(ReleaseError) as cm:
+                        self.start()
+                    self.assertEqual(cm.exception.kind, "itch_response")
+
+    def test_device_poll_states_and_code(self):
+        auth = self.start()
+        for status in ("pending", "denied", "expired"):
+            self.fake.polls = [dict(status=status, code="ignore")]
+            self.assertEqual(self.player.device_poll("test-public", auth.device_code), (status, None))
+        code = "é"*512
+        self.fake.polls = [dict(status="approved", code=code)]
+        self.assertEqual(self.player.device_poll("test-public", auth.device_code), ("approved", code))
+        bad = [{}, dict(status="unknown"), dict(status=[]), dict(status="approved")]
+        bad.extend(dict(status="approved", code=c) for c in (None, True, "", "x\n", "\ud800", code+"a"))
+        for result in bad:
+            with self.subTest(result=result), self.assertRaises(ReleaseError) as cm:
+                self.fake.polls = [result]
+                self.player.device_poll("test-public", auth.device_code)
+            self.assertEqual(cm.exception.kind, "itch_response")
+
+    def test_device_http_errors(self):
+        auth = self.start()
+        with self.assertRaises(ReleaseError) as cm:
+            self.player.device_poll("test-public", "unknown")
+        self.assertEqual(cm.exception.kind, "itch_response")
+        for status, kind in ((400, "itch_response"), (401, "itch_response"), (403, "itch_unavailable"),
+                             (404, "itch_unavailable"), (500, "server"), (TimeoutError(), "offline"),
+                             (429, "rate_limit")):
+            self.fake.start_status = self.fake.token_status = status
+            self.fake.polls = [status]
+            for method in (self.start, lambda: self.player.device_poll("test-public", auth.device_code),
+                           lambda: self.player.exchange(AUTH_CODE, VERIFIER, "test-public", "urn:itchio:poll", SCOPES)):
+                with self.subTest(status=status, method=method), self.assertRaises(ReleaseError) as cm:
+                    self.player.retry_at = 0
+                    method()
+                self.assertEqual(cm.exception.kind, kind)
+            self.assertFalse(self.fake.polls)
+        self.fake.start_status = self.fake.token_status = 200
+        self.player.retry_at = 0
+        for status, kind in ((403, "itch_scope"), (404, "itch_unavailable")):
+            with self.subTest(profile_status=status), self.assertRaises(ReleaseError) as cm:
+                self.fake.profile_status = status
+                self.player.exchange(AUTH_CODE, VERIFIER, "test-public", "urn:itchio:poll", SCOPES)
+            self.assertEqual(cm.exception.kind, kind)
+
+    def test_access(self):
         self.assertFalse(self.player.access(LINK, ID, self.channel).build)
         self.fake.has_key = True
         access = self.player.access(LINK, ID, self.channel)

@@ -1,8 +1,11 @@
 """Connection-scoped itch transactions. Only public games cross the library boundary."""
 
+import base64
 from contextlib import closing
 from dataclasses import dataclass, field, replace
+import hashlib
 import re
+import secrets
 import threading
 import time
 
@@ -11,7 +14,7 @@ from library.github import ReleaseError
 from library.itch_player import Player, guarded
 from library.registry import parts
 from library.store import MissingGame
-from supervisor import itch_config, itch_pairing
+from supervisor import itch_config
 from supervisor.itch_credentials import Credentials
 from supervisor.parental import DENIED, identity
 
@@ -60,7 +63,6 @@ class Operation:
     name: str = ""
     state: str = "checking"
     signal: threading.Event = field(default_factory=threading.Event)
-    receiver: object = field(default=None, repr=False)
     deadline: float = 0
     purchasing: bool = False
     confirmed: bool = False
@@ -75,7 +77,7 @@ class ItchService:
         self.games = self.store.itch
         self.credentials = Credentials(self.store)
         self.player = Player()
-        self.receiver = itch_pairing.Receiver
+        self.device_poll_scale = 1
         self.active = None
         self.pages = {}
         self.checks = set()
@@ -168,8 +170,6 @@ class ItchService:
             self.pages.pop(conn, None)
         if op and (conn is None or op.conn is conn):
             self.active = None
-            if op.receiver:
-                op.receiver.cancel()
             op.signal.set()
 
     def close_page(self, conn):
@@ -569,22 +569,41 @@ class ItchService:
                 raise Canceled()
             op.signal.clear()
 
-    def _pair(self, op, free=None):
-        op.deadline = elapsed() + 300
-        try:
-            receiver = self.receiver(timeout=300)
+    def _poll_device(self, op, auth):
+        delay = auth.interval
+        while True:
+            # Start the interval after each response, even if the poll blocked.
+            wait = max(delay * self.device_poll_scale, self.player.retry_at - self.player.clock())
+            until = min(op.deadline, elapsed() + wait)
+            while elapsed() < until and not op.signal.wait(min(1, max(0, until - elapsed()))):
+                self._check(op)
+            self._check(op)
             try:
-                op.receiver = receiver
-                self._emit(op, "pairing", url=receiver.url, comparison=receiver.comparison,
-                           expires_at=int(time.time()+300), free=free)
-                code, verifier = receiver.wait()
-            finally:
-                receiver.cancel()
-                op.receiver = None
-        except (ValueError, OSError) as exc:
-            if isinstance(exc, (TimeoutError, ReleaseError)):
-                raise
-            raise ReleaseError("unreachable", "Connect your phone and console to the same home network.") from None
+                status, code = self.player.device_poll(itch_config.CLIENT_ID, auth.device_code)
+            except ReleaseError as exc:
+                if exc.kind == "rate_limit":
+                    # Keep the slower cadence for the remainder of this login.
+                    delay = min(60, delay * 2)
+                elif exc.kind not in ("offline", "server", "busy"):
+                    raise
+                continue
+            if status == "approved":
+                return code
+            if status == "denied":
+                raise ReleaseError("declined", "Account connection declined. Your previous connection is unchanged.")
+            if status == "expired":
+                raise ReleaseError("expired", "This request expired. Start again on the TV.")
+
+    def _pair(self, op, free=None):
+        verifier = secrets.token_urlsafe(32)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        challenge = base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+        auth = self.player.device_start(itch_config.CLIENT_ID, itch_config.SCOPES, challenge)
+        lifetime = min(300, auth.expires_in)
+        op.deadline = elapsed() + lifetime
+        self._emit(op, "pairing", url=auth.verification_uri_complete, comparison=auth.user_code,
+                   expires_at=int(time.time() + lifetime), free=free)
+        code = self._poll_device(op, auth)
         self._check(op)
         # An exchange failure can never invalidate the existing link.
         try:
@@ -598,6 +617,8 @@ class ItchService:
         old = self.credentials.get(op.profile, metadata_only=True)
         different = bool(old and old.account_id != new["account_id"])
         if different:
+            # The grant was redeemed in time. Give the TV confirmation its own window.
+            op.deadline = elapsed() + 300
             self._confirm(op, "replace", previous=old.username, username=new["username"])
         with self.sup.lock:
             self._check(op)

@@ -34,7 +34,7 @@ jobs:
           cache-dependency-path: |
             sites/developer.couchmix.gg/package-lock.json
             sites/couchmix.gg/pairing-tests/package-lock.json
-      - name: Test phone linking in isolated Chromium and WebKit
+      - name: Test phone report form in isolated Chromium and WebKit
         working-directory: sites/couchmix.gg/pairing-tests
         timeout-minutes: 12
         run: |

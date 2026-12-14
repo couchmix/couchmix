@@ -193,7 +193,7 @@ Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a 
 
 ## Publish on itch.io
 
-[Publish from a private checkout](https://developer.couchmix.gg/docs/publish/itch/) with a preview kit that includes `publish-target`. A local release uses Butler 15.32.0 or newer and needs no GitHub account. Public Search works on itch.io preview consoles without sign-in. Linking and online installs need the [configured OAuth client and callback](../console/ITCH-ROLLOUT.md). New paid checkouts require separate activation.
+[Publish from a private checkout](https://developer.couchmix.gg/docs/publish/itch/) with a preview kit that includes `publish-target`. A local release uses Butler 15.32.0 or newer and needs no GitHub account. Public Search works on itch.io preview consoles without sign-in. Linking and online installs need an [OAuth client approved for device authorization](../console/ITCH-ROLLOUT.md). New paid checkouts require separate activation.
 
 ```sh
 butler login

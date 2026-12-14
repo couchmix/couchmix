@@ -13,8 +13,8 @@ Use a kit that includes `couchmix publish-target`. Pilot distribution
 depends on live tests of local Butler uploads and protected GitHub Actions
 releases. Use a controlled project and keep uploads hidden while checking
 their access settings. Preview consoles support public Search. Linking
-and installs require the configured OAuth client and callback. New paid
-checkouts require separate activation.
+and installs require a console with itch.io device authorization enabled.
+New paid checkouts require separate activation.
 :::
 
 ## Set up the project

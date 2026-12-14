@@ -1,7 +1,6 @@
 """Pad-only navigation, account isolation and rendered Qt frames against the supervisor."""
 
 from contextlib import contextmanager
-import hashlib
 from pathlib import Path
 import threading
 import time
@@ -17,10 +16,8 @@ GAME = {"id": GID, "project": "alice/star-hop", "creator": "alice", "source": "i
         "state": "not_installed", "itch_actions": ["demo", "buy", "connect"], "price": "$4.99"}
 IDENTITY = {"project": "alice/star-hop", "game_id": 123456, "slug": "star-hop", "generation": 100}
 PROJECT = "https://alice.itch.io/star-hop"
-FRAGMENT = ("#v=1&sid=ICEiIyQlJicoKSorLC0uLw&ip=192.168.255.254&port=65535"
-            "&challenge=f83nC9hdXQsHEZE_8X6ONhcwXB2CfSt9S1XjhVCHGFo&k=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8")
-PAIR = "https://couchmix.gg/link/itch/" + FRAGMENT
-CODE = f"{int.from_bytes(hashlib.sha256(FRAGMENT.encode()).digest()[:4], 'big') % 1000000:06d}"
+PAIR = "https://itch.io/user/oauth/device?code=test-qr-secret"
+CODE = "KX7T-4MPB"
 
 
 class ItchController(Base):
@@ -125,6 +122,39 @@ class ItchController(Base):
         self.assertNotIn("download", self.sup.cmds())
         self.assertNotIn("update", self.sup.cmds())
 
+    def test_pairing_accepts_maximum_qr_payload_and_caps_countdown(self):
+        self.buy()
+        url = (PAIR + "%41").ljust(458, "x")
+        self.emit("pairing", comparison=CODE, url=url, expires_at=self.clock() + 3600)
+        dialog = self.c.dialog_view()
+        self.assertEqual(dialog["qr"], qr.encode(url))
+        self.assertEqual(dialog["host"], "itch.io")
+        self.assertEqual(dialog["countdown"], "5:00")
+        self.assertNotIn(url, repr((self.c.itch_flow, dialog, self.logged)))
+
+    def test_pairing_rejects_invalid_qr_urls_and_comparison_codes(self):
+        self.open_game()
+        urls = (PAIR.ljust(459, "x"), PAIR.replace("https:", "http:"), PAIR.replace("itch.io", "other.example"),
+                PAIR.replace("itch.io", "user@itch.io"), PAIR.replace("itch.io", "itch.io:443"),
+                PAIR.replace("device?", "other?"), PAIR.split("=")[0] + "=", PAIR + "&code=x",
+                PAIR + "#", PAIR + "\n", PAIR + "%", PAIR + "%0A", PAIR + "%26", None)
+        cases = [(url, CODE) for url in urls] + [(PAIR, code) for code in ("123", "X" * 33, "A/BC", "１２３４", 1234)]
+        for url, code in cases:
+            with self.subTest(url=url, code=code):
+                self.c.game_action("itch_buy")
+                self.op = self.c.itch_flow["operation"]
+                self.emit("pairing", comparison=code, url=url, expires_at=self.clock() + 600)
+                self.assertEqual(self.sup.last("itch_cancel")["operation"], self.op)
+                self.assertIsNone(self.c.itch_flow)
+                self.assertIn("Could not verify itch.io's response", self.c.toasts_said[-1])
+
+    def test_declined_pairing_closes_the_qr_and_reassures_the_player(self):
+        self.buy()
+        self.emit("pairing", comparison=CODE, url=PAIR, expires_at=self.clock() + 600)
+        self.emit("error", error="declined")
+        self.assertFalse(self.c.dialog_view())
+        self.assertEqual(self.c.toasts_said[-1], "Account connection declined. Your previous connection is unchanged.")
+
     def test_install_prompts_for_a_free_account_without_promising_access(self):
         self.open_game()
         self.c.page_rec["itch_actions"] = ["install"]
@@ -138,7 +168,8 @@ class ItchController(Base):
 
     def test_checkout_expires_and_rejects_wrong_origin(self):
         self.buy()
-        self.checkout()
+        self.emit("checkout", url=PROJECT, username="bob", expires_at=self.clock() + 600)
+        self.assertEqual(self.c.dialog_view()["countdown"], "5:00")
         self.advance(300)
         self.assertFalse(self.c.dialog_view())
         self.assertEqual(self.sup.last("itch_cancel")["operation"], self.op)
@@ -361,18 +392,8 @@ class ItchScreens(QtBase, unittest.TestCase):
         fixture.setUp()
         self.sock = str(fixture.home / "game.sock")
         self.finish = threading.Event()
-
-        class Phone(support.Receiver):
-            url, comparison = PAIR, CODE
-
-            def wait(receiver):
-                if not self.finish.wait(12):
-                    raise TimeoutError
-                return super().wait()
-
-        self.addCleanup(self.finish.set)
-        fixture.service.receiver = Phone
         self.provider = fixture.fake
+        self.provider.finish = self.finish
         c = self.launcher()
         self.assertTrue(self.pump(lambda: c.itch_enabled and c.has_profiles))
         self.offered_codes = []
@@ -392,6 +413,8 @@ class ItchScreens(QtBase, unittest.TestCase):
         self.assertTrue(self.item("itchQr").isVisible())
         self.assertFalse(self.item("repoQr").isVisible())
         self.assertEqual(self.backend.views["dialog"]["qr"], qr.encode(url))
+        if self.la.itch_flow["state"] == "pairing":
+            self.assertNotIn(url, repr(self.backend.views))
         self.assert_qr(url)
 
     def details(self, *, pad_only=False):
@@ -446,7 +469,27 @@ class ItchScreens(QtBase, unittest.TestCase):
         self.assertEqual(sum(path == "/paid" and "signature" in params
                              for _, path, params, _ in self.provider.calls), 1)
         self.assertNotIn(PAIR, repr(self.backend.views))
+        for log in self.launcher_logs:
+            log.flush()
         self.assertNotIn(PAIR, "\n".join(path.read_text() for path in Path(self.tmp).glob("*.jsonl")))
+
+    def test_long_pairing_code_fits_on_one_line(self):
+        c = self.live_console()
+        long_code = "W" * 32
+        url = PAIR.ljust(458, "X")
+        self.provider.device.update(user_code=long_code, verification_uri_complete=url)
+        self.backend.wrap(c.open_settings)("itch")
+        self.assertTrue(self.pump(lambda: c.itch_account))
+        self.tap("a", 2)
+        self.assertTrue(self.pump(lambda: c.dialog_view().get("state") == "pairing"))
+        for size in ((1280, 720), (1920, 1080)):
+            with self.subTest(size=size):
+                self.scan(url, size)
+                item = self.item("itchComparison")
+                self.assertEqual(item.property("text"), long_code)
+                self.assertFalse(item.property("truncated"))
+                self.assertEqual(item.property("lineCount"), 1)
+                self.assertLessEqual(item.property("contentWidth"), item.width())
 
     def test_unlinked_owner_buy_intent_needs_only_one_scan(self):
         c = self.details()

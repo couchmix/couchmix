@@ -14,26 +14,12 @@ from library import catalog, itch, itch_catalog, itch_directory
 from library.github import ReleaseError
 from library.itch_player import Player, guarded
 from library.store import Store, fsync_dir
-from supervisor import couchmix_supervisor, itch_config
+from supervisor import couchmix_supervisor, itch_config, itch_service
 from test_itch_directory import document, github_doc
-from test_itch_player import GID, ID, PROJECT, PUBLIC, Provider, LINK, package, upload
+from test_itch_player import AUTH_CODE, CODE, GID, ID, LINK, PAIR, PROJECT, PUBLIC, Provider, package, upload
 
 PIN = "01374568"
 DIRECT = dict(game_id=ID, project=PROJECT)
-
-
-class Receiver:
-    comparison = "012345"
-    url = "https://couchmix.gg/link/itch/#test"
-
-    def __init__(self, **kw):
-        self.canceled = False
-
-    def wait(self):
-        return "code", "verifier"
-
-    def cancel(self):
-        self.canceled = True
 
 
 class Journey(unittest.TestCase):
@@ -51,7 +37,7 @@ class Journey(unittest.TestCase):
         self.service = self.sup.library.itch
         self.fake = Provider()
         self.service.player = Player(self.fake.request)
-        self.service.receiver = Receiver
+        self.service.device_poll_scale = 0.005
         self.service.poll_intervals = (0.04,)
         self.store.client.open = self.fake.public.open
         self.store.itch.source.open = self.fake.public.open
@@ -106,7 +92,8 @@ class Journey(unittest.TestCase):
 
     def connect(self):
         self.start("connect", standalone=True)
-        self.assertEqual(self.state("pairing")["comparison"], "012345")
+        pairing = self.state("pairing")
+        self.assertEqual((pairing["comparison"], pairing["url"]), (CODE, PAIR))
         self.assertFalse(self.state("connected")["continuing"])
         self.assertEqual(self.ok("itch_account")["username"], self.fake.username)
         self.assertFalse(self.c.events("itch", since=self.mark, state="replace"))
@@ -160,9 +147,17 @@ class Journey(unittest.TestCase):
             self.assertFalse(self.ok("parental_games")["games"][0]["approved"])
             self.approve()
         self.assertFalse(self.c.events("itch", state="replace"))
-        for body in (json.dumps(self.c.msgs), json.dumps(self.other.msgs)):
-            for private in (LINK.token, "ephemeral", "signature=secret", "verifier"):
+        pairing, = self.c.events("itch", state="pairing")
+        self.assertEqual(pairing["url"], PAIR)
+        self.assertEqual(json.dumps(self.c.msgs).count(PAIR), 1)
+        self.sup.events.flush()
+        log = (self.home / "results/events.jsonl").read_text()
+        for body in (json.dumps(self.c.msgs), json.dumps(self.other.msgs), log):
+            for private in (LINK.token, "ephemeral", "signature=secret", self.fake.verifier,
+                            self.fake.device["device_code"], AUTH_CODE):
                 self.assertNotIn(private, body)
+        self.assertNotIn(PAIR, json.dumps(self.other.msgs))
+        self.assertNotIn(PAIR, log)
         self.assertFalse(self.other.events("itch"))
         self.assertFalse(self.other.events("itch_detail"))
         self.ok("itch_disconnect")
@@ -226,8 +221,10 @@ class Journey(unittest.TestCase):
 
     def test_link_alone_rename_replace_and_cancel(self):
         self.connect()
+        first_verifier = self.fake.verifier
         self.fake.username = "renamed"
         self.connect()
+        self.assertNotEqual(self.fake.verifier, first_verifier)
         self.fake.account += 1
         self.start("connect", standalone=True)
         self.state("replace")
@@ -240,6 +237,146 @@ class Journey(unittest.TestCase):
         self.state("connected")
         self.assertEqual(self.service.credentials.get(self.store.active).account_id, 72)
         self.assertFalse(self.c.events("download") or self.c.events("itch", state="checkout"))
+
+    def test_replace_confirmation_has_its_own_deadline_after_approval(self):
+        self.connect()
+        previous = self.service.credentials.get(self.store.active)
+        self.fake.account += 1
+        self.fake.device["expires_in"] = 30
+        self.service.device_poll_scale = 0
+        with patch("supervisor.itch_service.elapsed", return_value=100) as clock:
+            def approve_near_expiry():
+                clock.return_value += 29
+                return "approved"
+
+            self.fake.polls = [approve_near_expiry, approve_near_expiry]
+            self.start("connect", standalone=True)
+            self.state("replace")
+            clock.return_value += 300
+            self.assertEqual(self.state("error")["error"], "expired")
+            self.assertEqual(self.service.credentials.get(self.store.active), previous)
+
+            self.start("connect", standalone=True)
+            self.state("replace")
+            clock.return_value += 299
+            self.ok("itch_confirm", operation=self.name)
+            self.state("connected")
+            self.assertEqual(self.service.credentials.get(self.store.active).account_id, self.fake.account)
+
+    def test_poll_retries_transient_errors_without_restarting_the_login(self):
+        for error in (TimeoutError(), 503, ReleaseError("busy", "Try later.")):
+            with self.subTest(error=error):
+                self.fake.calls.clear()
+                self.fake.polls = ["pending", error, "pending", "approved"]
+                self.connect()
+                self.assertEqual([path for _, path, *_ in self.fake.calls],
+                                 ["/oauth/device"] + ["/oauth/device/poll"] * 4 + ["/oauth/token", "/profile"])
+                self.assertEqual(len(self.c.events("itch", since=self.mark, state="pairing")), 1)
+
+    def test_rate_limit_respects_retry_after_and_keeps_the_slower_interval(self):
+        # Advance both clocks on each interruptible wait. The second poll
+        # also spends three seconds waiting for the server to respond.
+        self.service.device_poll_scale = 1
+        self.fake.retry_after = "17"
+        times = []
+        signal = threading.Event()
+        with patch("supervisor.itch_service.elapsed", return_value=100) as clock:
+            self.service.player.clock = clock
+
+            def wait(seconds):
+                clock.return_value += seconds
+                return signal.is_set()
+
+            def poll(result, duration=0):
+                def respond():
+                    times.append(clock())
+                    clock.return_value += duration
+                    return result
+                return respond
+
+            self.fake.polls = [poll(429), poll("pending", 3), poll(429), poll("approved")]
+            operation = itch_service.Operation
+            with patch.object(itch_service, "Operation", side_effect=lambda *a: operation(*a, signal=signal)), \
+                    patch.object(signal, "wait", wait):
+                self.connect()
+        self.assertEqual(times, [105, 122, 135, 155])
+
+    def test_device_start_fails_before_showing_a_qr(self):
+        for result, error in ((TimeoutError(), "offline"), (503, "server"), (404, "itch_unavailable"),
+                              (400, "itch_response"), (429, "rate_limit")):
+            with self.subTest(result=result):
+                self.fake.calls.clear()
+                self.fake.start_status = result
+                self.start("connect", standalone=True)
+                self.assertEqual(self.state("error")["error"], error)
+                self.assertFalse(self.c.events("itch", since=self.mark, state="pairing"))
+                self.assertEqual([path for _, path, *_ in self.fake.calls], ["/oauth/device"])
+
+    def test_terminal_poll_outcomes_preserve_the_previous_account(self):
+        self.connect()
+        previous = self.service.credentials.get(self.store.active)
+        for result, error in (("denied", "declined"), ("expired", "expired"), (404, "itch_unavailable"),
+                              (400, "itch_response"), ("unexpected", "itch_response")):
+            with self.subTest(result=result):
+                self.fake.calls.clear()
+                self.fake.polls = [result]
+                self.start("connect", standalone=True)
+                self.state("pairing")
+                self.assertEqual(self.state("error")["error"], error)
+                self.assertEqual([path for _, path, *_ in self.fake.calls], ["/oauth/device", "/oauth/device/poll"])
+                self.assertEqual(self.service.credentials.get(self.store.active), previous)
+
+    def test_failed_exchange_or_new_token_validation_keeps_the_previous_account(self):
+        self.connect()
+        previous = self.service.credentials.get(self.store.active)
+        for token, profile, error in ((400, 200, "itch_response"), (403, 200, "itch_unavailable"),
+                                      (404, 200, "itch_unavailable"), (200, 401, "itch_scope"),
+                                      (200, 403, "itch_scope"), (200, 404, "itch_unavailable")):
+            with self.subTest(token=token, profile=profile):
+                self.fake.token_status, self.fake.profile_status = token, profile
+                self.start("connect", standalone=True)
+                self.assertEqual(self.state("error")["error"], error)
+                self.assertEqual(self.service.credentials.get(self.store.active), previous)
+
+    def test_pairing_deadline_rejects_an_approval_that_arrives_too_late(self):
+        for lifetime in (30, 3600):
+            with self.subTest(lifetime=lifetime), patch("supervisor.itch_service.elapsed", return_value=100) as clock:
+                self.fake.device["expires_in"] = lifetime
+                self.service.device_poll_scale = 0
+
+                def late_approval():
+                    clock.return_value += min(300, lifetime)
+                    return "approved"
+
+                self.fake.polls = [late_approval]
+                self.start("connect", standalone=True)
+                self.assertAlmostEqual(self.state("pairing")["expires_at"], time.time() + min(300, lifetime), delta=2)
+                self.assertEqual(self.state("error")["error"], "expired")
+                self.assertFalse(self.fake.polls)
+        self.assertFalse(any(path == "/oauth/token" for _, path, *_ in self.fake.calls))
+        self.assertFalse(self.ok("itch_account")["connected"])
+
+    def test_cancel_sleep_and_relock_wake_the_poll_wait(self):
+        self.service.device_poll_scale = 1
+        for reason in ("cancel", "screen_off", "sleep", "lock"):
+            with self.subTest(reason=reason):
+                if reason == "lock":
+                    self.ok("parental_setup", pin=PIN)
+                    self.ok("parental_unlock", pin=PIN)
+                self.start("connect", standalone=True)
+                self.state("pairing")
+                op = self.service.active
+                if reason == "cancel":
+                    self.ok("itch_cancel", operation=self.name)
+                elif reason == "lock":
+                    self.ok("parental_lock")
+                else:
+                    self.ok("parental_lock", reason=reason)
+                self.assertTrue(op.signal.is_set())
+                self.assertIsNone(self.service.active)
+        self.service.library.pool.shutdown(wait=True)
+        self.assertTrue(all(path == "/oauth/device" for _, path, *_ in self.fake.calls))
+        self.assertIsNone(self.service.credentials.get(self.store.active))
 
     def test_cancel_sleep_and_late_access(self):
         self.detail()
@@ -254,25 +391,25 @@ class Journey(unittest.TestCase):
                                      url="https://bad.example", **self.page)["ok"])
 
     def test_profile_switch_invalidates_pairing_even_when_phone_finishes_late(self):
+        polling = threading.Event()
         finish = threading.Event()
-        delivered = threading.Event()
 
-        class Delayed(Receiver):
-            def wait(receiver):
-                if finish.wait(5):
-                    delivered.set()
-                return super().wait()
+        def delayed_approval():
+            polling.set()
+            return "approved" if finish.wait(5) else "expired"
 
-        self.service.receiver = Delayed
+        self.fake.polls = [delayed_approval]
         bob = self.store.active
         jo = self.ok("add_profile", name="Jo")["id"]
-        self.start("connect", standalone=True)
-        self.state("pairing")
-        self.ok("set_profile", id=jo)
-        finish.set()
+        try:
+            self.start("connect", standalone=True)
+            self.state("pairing")
+            self.assertTrue(polling.wait(3))
+            self.ok("set_profile", id=jo)
+        finally:
+            finish.set()
         self.service.library.pool.shutdown(wait=True)
-        self.assertTrue(delivered.is_set())
-        self.assertFalse(self.fake.calls)
+        self.assertEqual([path for _, path, *_ in self.fake.calls], ["/oauth/device", "/oauth/device/poll"])
         self.assertIsNone(self.service.credentials.get(bob))
         self.assertIsNone(self.service.credentials.get(jo))
 
@@ -503,6 +640,7 @@ class Journey(unittest.TestCase):
         self.assertFalse(self.ok("itch_account")["connected"])
 
     def test_expired_checkout_late_authorization_only_offers_install(self):
+        self.connect()
         self.detail()
         with patch("supervisor.itch_service.elapsed", return_value=100) as clock:
             self.start("buy")
@@ -757,35 +895,30 @@ class Journey(unittest.TestCase):
         self.assertIsNone(self.service.active)
         self.assertFalse(self.c.events("download"))
 
-    def test_pairing_survives_unchanged_refresh_but_rejects_a_new_slug(self):
+    def test_pairing_survives_unchanged_refresh_but_rejects_a_new_slug_or_withdrawal(self):
         directory = self.store.itch.directory
         stamp = int(time.time()) - 10
         row = dict(DIRECT, title="Star Hop", slug="star-hop", channels={itch.channel(self.store.client.arch): "v1.0.0"})
-        directory.state = itch_directory.Snapshot(stamp, {GID: row})
-        self.detail(itch_directory.identity(row, stamp))
-        finish = threading.Event()
-        receiver = Receiver()
-
-        def wait_for_phone():
-            if not finish.wait(5):
-                raise TimeoutError()
-            return "code", "verifier"
-
-        receiver.wait = wait_for_phone
-        self.service.receiver = lambda **kw: receiver
-        try:
-            self.start("buy")
-            self.state("pairing")
-            directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
-            self.service._check(self.service.active)
-            directory.notify()
-            self.assertFalse(receiver.canceled)
-            directory.state = itch_directory.Snapshot(stamp + 2, {GID: dict(row, slug="different")})
-            directory.notify()
-            self.assertEqual(self.state("error")["error"], "catalog_mismatch")
-            self.assertTrue(receiver.canceled)
-        finally:
-            finish.set()
+        self.fake.finish = threading.Event()
+        for listings in ({GID: dict(row, slug="different")}, {}):
+            with self.subTest(listings=listings):
+                directory.state = itch_directory.Snapshot(stamp, {GID: row})
+                self.detail(itch_directory.identity(row, stamp))
+                self.start("buy")
+                self.state("pairing")
+                op = self.service.active
+                directory.state = itch_directory.Snapshot(stamp + 1, {GID: row})
+                self.service._check(op)
+                directory.notify()
+                self.assertIs(self.service.active, op)
+                directory.state = itch_directory.Snapshot(stamp + 2, listings)
+                directory.notify()
+                self.assertEqual(self.state("error")["error"], "catalog_mismatch")
+                self.assertTrue(op.signal.is_set())
+                stamp += 3
+        self.fake.finish.set()
+        self.service.library.pool.shutdown(wait=True)
+        self.assertFalse(any(path == "/oauth/token" for _, path, *_ in self.fake.calls))
         self.assertFalse(self.ok("itch_account")["connected"])
 
     def test_stale_page_and_intent_require_a_reload_before_starting(self):

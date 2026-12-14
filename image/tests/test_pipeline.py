@@ -85,13 +85,13 @@ class Layout(unittest.TestCase):
         sys.path.insert(0, os.path.join(REPO, "image", "check"))
         import check_rootfs
 
-        for name in ("console/library/itch_store.py", "console/supervisor/itch_credentials.py",
-                     "console/supervisor/itch_config.py", "console/supervisor/itch_service.py",
+        for name in ("console/library/itch_store.py", "console/library/itch_player.py",
+                     "console/supervisor/itch_credentials.py", "console/supervisor/itch_config.py",
+                     "console/supervisor/itch_service.py",
                      "launcher/couchmix_launcher/itch_ui.py", "launcher/qml/ItchDialog.qml"):
             self.assertTrue(check_rootfs.packaged(name))
-        for name in ("console/tests/test_itch_pairing.py", "sites/couchmix.gg/pairing-tests/receiver.py"):
+        for name in ("console/tests/test_itch_supervisor.py", "sites/couchmix.gg/pairing-tests/report.cjs"):
             self.assertFalse(check_rootfs.packaged(name))
-        self.assertIn("iproute2", read("console", "setup", "steps", "packages.sh"))
         for unit in ("console/setup/systemd/couchmix-supervisor.service", "launcher/systemd/couchmix-launcher.service"):
             self.assertIn("LimitCORE=0", read(unit).splitlines())
         with tempfile.TemporaryDirectory() as tmp:
@@ -118,6 +118,7 @@ class Layout(unittest.TestCase):
                 for registration in (dict(CLIENT_ID="bad client"), dict(CLIENT_ID="x" * 257),
                                      dict(CLIENT_ID="á"), dict(CLIENT_ID="client\n"),
                                      dict(CLIENT_ID="", BUY_INSTALL=True),
+                                     dict(REDIRECT_URI="https://example.org/"),
                                      dict(SCOPES="profile:me profile:owned game:view:uploads game:write")):
                     with self.subTest(registration=registration):
                         check_rootfs.check_itch(img, REPO)

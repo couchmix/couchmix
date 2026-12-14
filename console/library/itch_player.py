@@ -12,7 +12,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from http.client import HTTPException, HTTPSConnection
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import unquote, urlencode, urlsplit
 
 from runner.saves import available_space
 
@@ -21,6 +21,7 @@ from .catalog import load_json, numeric_id
 from .github import ReleaseError
 
 WRAPPER_LIMIT = itch.MAX_ASSET + (4 << 20)
+DEVICE_URL_LIMIT = 458  # Maximum byte payload supported by the launcher's QR encoder.
 REDIRECT = (301, 302, 303, 307, 308)
 # Keep the pilot disabled until the actual delivery host has been confirmed.
 STORAGE = re.compile(r"(?:[a-z0-9-]+\.)?itch\.zone|(?:w3g3a5v6|v6p9d9t4)\.ssl\.hwcdn\.net")
@@ -40,6 +41,25 @@ def guarded(check):
 
 def invalid():
     return ReleaseError("itch_response", "Could not verify itch.io's response. Try again later.")
+
+
+@dataclass(frozen=True)
+class DeviceAuth:
+    user_code: str
+    expires_in: int
+    interval: int
+    device_code: str = field(repr=False)
+    verification_uri_complete: str = field(repr=False)
+
+
+def device_verification_url(url):
+    # Match the original ASCII URL before any decoder can strip control characters.
+    if not isinstance(url, str) or len(url) > DEVICE_URL_LIMIT:
+        raise invalid()
+    match = re.fullmatch(r"https://itch\.io/user/oauth/device\?code=([A-Za-z0-9._~%-]+)", url)
+    if not match or not re.fullmatch(r"[A-Za-z0-9._~-]+", unquote(match[1])):
+        raise invalid()
+    return url
 
 
 def storage_url(url):
@@ -272,16 +292,56 @@ class Player:
             raise invalid()
         return user["id"], user["username"]
 
+    def _oauth(self, path, **form):
+        try:
+            return self._json(path, form=form)
+        except ReleaseError as exc:
+            # A disabled grant or unknown client is unrelated to upload access.
+            if exc.kind in ("missing_upload", "denied"):
+                raise ReleaseError("itch_unavailable", "Could not complete itch.io sign-in. Try again later.") from None
+            raise
+
+    def device_start(self, client_id, scopes, challenge) -> DeviceAuth:
+        result = self._oauth("/oauth/device", client_id=client_id, scope=scopes,
+                             code_challenge=challenge, code_challenge_method="S256")
+        user, device = result.get("user_code"), result.get("device_code")
+        expires, interval = result.get("expires_in"), result.get("interval")
+        if (not isinstance(user, str) or not re.fullmatch(r"[A-Za-z0-9-]{4,32}", user)
+                or not isinstance(device, str) or not re.fullmatch(r"[!-~]{1,1024}", device)
+                or not numeric_id(expires) or expires > 3600
+                or not numeric_id(interval) or interval > 60):
+            raise invalid()
+        url = device_verification_url(result.get("verification_uri_complete"))
+        return DeviceAuth(user, expires, interval, device, url)
+
+    def device_poll(self, client_id, device_code) -> tuple[str, str | None]:
+        result = self._oauth("/oauth/device/poll", client_id=client_id, device_code=device_code)
+        status = result.get("status")
+        if status in ("pending", "denied", "expired"):
+            return status, None
+        code = result.get("code")
+        if (status != "approved" or not isinstance(code, str) or not code
+                or not code.isprintable() or len(code.encode("utf-8")) > 1024):
+            raise invalid()
+        return status, code
+
     def exchange(self, code, verifier, client_id, redirect_uri, scopes):
-        result = self._json("/oauth/token", form=dict(grant_type="authorization_code", code=code,
-                            code_verifier=verifier, client_id=client_id, redirect_uri=redirect_uri))
+        result = self._oauth("/oauth/token", grant_type="authorization_code", code=code,
+                             code_verifier=verifier, client_id=client_id, redirect_uri=redirect_uri)
         token, granted = result.get("access_token"), result.get("scope")
         if (not isinstance(token, str) or not token or not isinstance(granted, str)
                 or not re.fullmatch("[ -~]{1,2048}", granted)
                 or str(result.get("token_type")).lower() != "bearer"
                 or not set(scopes.split()) <= set(granted.split())):
             raise ReleaseError("itch_scope", "Connect again and allow access to your games.")
-        account, username = self.profile(token)
+        try:
+            account, username = self.profile(token)
+        except ReleaseError as exc:
+            if exc.kind == "denied":
+                raise ReleaseError("itch_scope", "Connect again and allow access to your games.") from None
+            if exc.kind == "missing_upload":
+                raise ReleaseError("itch_unavailable", "Could not complete itch.io sign-in. Try again later.") from None
+            raise
         return dict(account_id=account, username=username, token=token, client_id=client_id, scopes=granted)
 
     def keys(self, link, number):

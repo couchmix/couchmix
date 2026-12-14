@@ -374,17 +374,16 @@ def check_itch(img, repo):
     check("no account database or paired profiles in factory state",
           not os.path.lexists(home / "meta/library.sqlite3"))
     config = "console/supervisor/itch_config.py"
-    check("itch public registration matches the website build input",
+    check("itch device authorization settings match the image source",
           img.read(f"/opt/couchmix/{config}", "") == Path(repo, config).read_text())
     check("itch account and purchase dialog installed", img.exists(f"{img.code('launcher')}/qml/ItchDialog.qml"))
     r = img.run("python3", "-I", "-B", "-c",
                 f"import sys; sys.path[:0] = ['{img.code('console')}', '{img.code('launcher')}']; "
-                "import hashlib, hmac, secrets, base64, selectors, zipfile, shutil, re; "
+                "import hashlib, secrets, base64, zipfile, re; "
                 "from library import itch_catalog, itch_directory, itch_player, itch_store, itch_package; "
-                "from supervisor import itch_service, itch_config, itch_pairing, itch_credentials; "
+                "from supervisor import itch_service, itch_config, itch_credentials; "
                 "from couchmix_launcher import itch_ui; "
-                "assert shutil.which('ip'); "
-                "assert itch_config.REDIRECT_URI == 'https://couchmix.gg/link/itch/'; "
+                "assert itch_config.REDIRECT_URI == 'urn:itchio:poll'; "
                 "assert itch_config.SCOPES == 'profile:me profile:owned game:view:uploads'; "
                 "assert isinstance(itch_config.CLIENT_ID, str) and re.fullmatch('[!-~]{0,256}', itch_config.CLIENT_ID); "
                 "assert type(itch_config.BUY_INSTALL) is bool; "

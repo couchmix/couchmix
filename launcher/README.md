@@ -49,8 +49,10 @@ requires reopening the project. An installed game remains playable.
 
 The supervisor advertises provider support in the library reply. Older
 supervisors continue to use GitHub search. With the pilot enabled, the
-player can connect from Settings → itch.io or from a game. The pairing
-and purchase dialogs each show one QR. B cancels the active request.
+player can connect from Settings → itch.io or from a game. Scan the
+pairing QR on any network and compare the code on itch.io with the TV
+before approving access. Purchases have a separate QR for the creator's
+page. B cancels the active request.
 While a phone prompt is open the display skips idle dimming. Screen-off
 still closes the prompt. An authorized download continues with the
 display off unless parental controls relock. Suspending the console or

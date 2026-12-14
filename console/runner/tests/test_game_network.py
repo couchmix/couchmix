@@ -230,14 +230,9 @@ def isolated_cases():
             peer.stdin.write("go\n")
             peer.stdin.flush()
             assert peer.stdout.readline().strip() == "listening"
-            # The synthetic LAN uses a veth, so inject only interface selection.
-            # Even an online game must not be able to open the phone listener.
-            from supervisor import itch_pairing
-            lan = itch_pairing.LAN("host0", ipaddress.IPv4Interface("10.23.0.2/24"), "10.23.0.1")
-            with mock.patch.object(itch_pairing, "select_lan", return_value=lan):
-                receiver = itch_pairing.Receiver()
-            try:
-                target = receiver._listener.getsockname()
+            # Even an online game must not reach services on the host's LAN address.
+            with socket.create_server(("10.23.0.2", 0)) as listener:
+                target = listener.getsockname()
                 with socket.create_connection(target, 1):
                     pass
                 for online in (False, True):
@@ -246,13 +241,11 @@ def isolated_cases():
                             assert not any("ITCH" in name for name in os.environ)
                             try: socket.create_connection({target!r}, .2)
                             except OSError: pass
-                            else: raise AssertionError("reached pairing listener")
+                            else: raise AssertionError("reached host LAN listener")
                             """, online=online) as (j, p):
                         j.start_network()
                         _, err = p.communicate(timeout=3)
                         assert p.returncode == 0, err
-            finally:
-                receiver.cancel()
             with socket.create_server(("127.0.0.1", 6000)), held_game(root, """
                     import os, socket
                     assert socket.gethostbyname("game.example") == "16.9.8.7"

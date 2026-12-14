@@ -72,9 +72,12 @@ Item {
             Copy {
                 objectName: "itchComparison"
                 text: dialog.info.comparison || ""
+                wrapMode: Text.NoWrap
+                fontSizeMode: Text.HorizontalFit
+                minimumPixelSize: 18 * dialog.u
                 font.pixelSize: 62 * dialog.u
                 font.weight: Theme.bold
-                font.letterSpacing: 8 * dialog.u
+                font.letterSpacing: (text.length > 12 ? 1 : 8) * dialog.u
             }
 
             Copy {

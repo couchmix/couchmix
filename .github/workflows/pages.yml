@@ -6,7 +6,6 @@ on:
     paths:
       - 'sites/couchmix.gg/**'
       - 'console/reporter/config.py'
-      - 'console/supervisor/itch_config.py'
       - '.github/workflows/pages.yml'
   schedule:
     - cron: '17 7 * * *'
