@@ -1,3 +1,4 @@
-# PLACEHOLDER: replace both lines with distinct public keys before releasing A/B images.
-# release@couchmix namespaces="couchmix-ota-v1" ssh-ed25519 ACTIVE_PUBLIC_KEY
-# release@couchmix namespaces="couchmix-ota-v1" ssh-ed25519 OFFLINE_RECOVERY_PUBLIC_KEY
+# Allowed Ed25519 signing keys for signed Couchmix A/B OTA manifests.
+# Active release key (private key in GitHub release environment) and offline recovery key.
+release@couchmix namespaces="couchmix-ota-v1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIH3GxG48OpllIEv4n4pngQyK7ckJXRN8Wki133veoEBj couchmix-ota-active-2026-12-13
+release@couchmix namespaces="couchmix-ota-v1" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMV+maJFaMP/NlrIS9FA7Agc81MPfnhAsktEeUnnYGR3 couchmix-ota-recovery-2026-12-13
