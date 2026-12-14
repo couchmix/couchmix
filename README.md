@@ -13,21 +13,6 @@ controller. Build games in your favorite engine.
   <img src="assets/launcher.gif" alt="Couchmix Home with game covers on the Paper waves background. A player browses the Library and opens Bento Club in Discover.">
 </picture>
 
-## Set up a console
-
-Got a Raspberry Pi 5 or an old mini PC sitting around? On the Pi, boot
-Couchmix from a microSD card. On a compatible PC, boot from a USB stick
-and choose **Try from USB** to play without touching your internal drive.
-
-If you need hardware, [visit the Couchmix shop](https://couchmix.gg/devices/shop/)
-to find a device that fits your budget.
-
-- [x86-64 PC](https://couchmix.gg/devices/x86-64/)
-- [Raspberry Pi 5](https://couchmix.gg/devices/raspberry-pi-5/)
-- [Radxa ROCK 5C](https://couchmix.gg/devices/rock-5c/)
-- [Orange Pi 5B](https://couchmix.gg/devices/orange-pi-5b/)
-- [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/)
-
 ## Features
 
 - Run on ARM and x86 hardware, including Pi boards, AYN, and mini PCs.
@@ -38,9 +23,66 @@ to find a device that fits your budget.
 - Set parental controls for games and internet access.
 - Build with your favorite native or web game engine.
 
+## Devices
+
+Couchmix runs on arm64 and x86. It's been tested on the following devices.
+
+- [x86-64 PC](https://couchmix.gg/devices/x86-64/)
+- [Raspberry Pi 5](https://couchmix.gg/devices/raspberry-pi-5/)
+- [Radxa ROCK 5C](https://couchmix.gg/devices/rock-5c/)
+- [Orange Pi 5B](https://couchmix.gg/devices/orange-pi-5b/)
+- [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/)
+
+If you need hardware, [visit the Couchmix shop](https://couchmix.gg/devices/shop/)
+to find a device that fits your budget.
+
 ## Make a game
 
-Get started at [developer.couchmix.gg](https://developer.couchmix.gg/).
+Install the [Couchmix dev kit](https://developer.couchmix.gg/) on Linux
+or a Mac with Apple silicon.
+
+```bash
+curl -fsSL https://couchmix.gg/install.sh | sh
+```
+
+On Windows, use PowerShell 7.
+
+```powershell
+Invoke-WebRequest -UseBasicParsing https://couchmix.gg/install.ps1 -OutFile install.ps1
+.\install.ps1
+```
+
+Create a new game.
+
+```bash
+couchmix new my-game && cd my-game
+```
+
+Turn on **Settings → About → Developer mode** on your console, then find
+and [pair your console](https://developer.couchmix.gg/docs/start/pair/) on
+your computer.
+
+```bash
+couchmix find && couchmix pair --development
+```
+
+Start Docker on your computer, then deploy your game to your console.
+
+```bash
+couchmix dev
+```
+
+Install your game on the console so you can play without your computer.
+
+```bash
+couchmix push
+```
+
+[Publish your game to GitHub](https://developer.couchmix.gg/docs/publish/release/).
+
+```bash
+couchmix release v0.1.0
+```
 
 ## License
 
