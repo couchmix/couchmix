@@ -375,7 +375,11 @@ The sampler retains two minutes in RAM. Only a typed subset of the local
 diagnostics can reach the queue. The local boot marker separates monotonic
 clocks across reboots. Previous-session reports contain only events with
 a matching marker, when available. An update attempt ID distinguishes two
-rollbacks of the same release. Neither identifier leaves the console.
+rollbacks of the same release. The supervisor records that attempt in its
+local boot markers only when running the matching trial slot and release.
+A rollback report uses the failed trial's timeline only if the markers
+identify one previous boot. Otherwise it omits the timeline. Neither
+identifier leaves the console.
 Approved reports persist under `~/couchmix/results/reporter/queue/` for up
 to 72 hours, at most ten reports or 3 MB, oldest discarded first. Exclude
 the reporter directory from exports and backups.

@@ -6,6 +6,7 @@ import sqlite3
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
 
 from . import releases, stage
@@ -84,6 +85,24 @@ class UpdateService:
                 self.root = root
         except (OSError, ValueError):
             pass
+
+    def trial_attempt(self):
+        """Identify this boot for local diagnostics, even before the health check starts."""
+        root = self.root
+        # On fallback the old slot can start while the journal still says
+        # verifying. Only the release actually being tried may mark its logs.
+        if (root.get("state") not in ("pending_boot", "verifying")
+                or self.release.get("SLOT") not in ("A", "B")
+                or any(not self.release.get(field) or root.get("target_" + field.lower()) != self.release[field]
+                       for field in ("SLOT", "VERSION", "REVISION"))):
+            return None
+        attempt = root.get("attempt")
+        if isinstance(attempt, str):
+            try:
+                return str(uuid.UUID(attempt))
+            except ValueError:
+                pass
+        return None
 
     def effective_state(self):
         state = self.root.get("state")

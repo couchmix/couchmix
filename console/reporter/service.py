@@ -148,7 +148,7 @@ class Reporter:
             ack = ("boot", self.faults.boot["id"])
         elif (trigger == "rollback" and self.faults.rollback and not self.faults.status()["rollback_sent"]
               and msg.get("failed_version") == self.faults.rollback[0]):
-            incident["failed_version"] = self.faults.rollback[0]
+            incident["failed_version"], incident["trial_attempt"] = self.faults.rollback
             ack = ("rollback", self.faults.rollback)
         elif trigger == "manual" and not self.restricted and msg.get("restricted") is False:
             if self.active.get("game") == msg.get("game") or not msg.get("game"):

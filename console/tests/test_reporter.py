@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from reporter import config, sentry
+from reporter import bundle, config, sentry
 from reporter.boot_check import Faults
 from reporter.service import Reporter
 
@@ -352,6 +352,35 @@ class ServiceTests(AsyncCase):
         self.assertEqual(faults.status()["rollback_sent"], "1.2.3")
         faults.update({"rollback": dict(rollback, attempt="next")})
         self.assertIsNone(faults.status()["rollback_sent"])
+
+    async def test_rollback_selects_only_the_supervisors_trial_and_never_uploads_join_keys(self):
+        proc = self.root / "proc"
+        boot = proc / "sys/kernel/random/boot_id"
+        boot.parent.mkdir(parents=True)
+        boot.write_text("b" * 32)
+        self.enterContext(patch.object(bundle, "PROC", proc))
+        attempt = "009acf49-3587-48fe-8097-f371cc8d36a7"
+        other = "5b6673c4-e45b-45ff-a557-b02c33c7a3fa"
+        records = [dict(kind="supervisor_start", t=5, boot_id="a" * 32, trial_attempt=other),
+                   dict(kind="pause", t=30), dict(kind="supervisor_start", t=6, boot_id=ID, trial_attempt=attempt),
+                   dict(kind="launch", t=8), dict(kind="kill", t=132, sig="SIGKILL")]
+        (self.results / "events.jsonl").write_bytes(b"".join(sentry.encode(r) + b"\n" for r in records))
+        await self.connect()
+        self.assertTrue((await self.call("status"))["enabled"])
+        rollback = dict(failed_version="1.2.3", attempt=attempt, seen=False, reason="/home/private")
+        self.service.on_supervisor({"event": "system_update", "update": {"rollback": rollback}})
+        await self.read()
+        r = await self.call("report", trigger="rollback", failed_version="1.2.3",
+                            trial_attempt=other, previous_boot_id="a" * 32)
+        self.assertTrue(r["ok"])
+        self.assertEqual({(await self.read())["event"] for _ in range(2)}, {"delivery", "report_status"})
+        payload = self.sent[0][-1]
+        event, files = unpack(payload)
+        self.assertEqual(json.loads(files["timeline.jsonl"])["kind"], "kill")
+        self.assertEqual([b["message"] for b in event["breadcrumbs"]["values"]], ["kill"])
+        self.assertEqual(json.loads(files["metrics.json"]), [])
+        for private in (ID, attempt, other, "/home/private", "trial_attempt", "boot_id"):
+            self.assertNotIn(private.encode(), gzip.decompress(payload))
 
     async def test_dismissal_does_not_send(self):
         (self.results / "reboot.log").write_text(REBOOT)

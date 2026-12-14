@@ -79,6 +79,7 @@ class Samples(Files):
 
 
 class Bundle(Files):
+    attempt = "009acf49-3587-48fe-8097-f371cc8d36a7"
     game = "github:games/tile/test"
     launch = "000102-github-games-tile-test-584687924"
     earlier = "a" * 32
@@ -205,6 +206,55 @@ class Bundle(Files):
         self.assertEqual(self.build(trigger="rollback", failed_version="1.2.0")[1:], (
             [], {"trigger": "rollback", "failed_version": "1.2.0"}))
 
+    def test_rollback_finds_trial_in_actual_supervisor_startup_log(self):
+        from supervisor import couchmix_supervisor as supervisor
+        from updater.service import UpdateService
+
+        revision = "c" * 40
+        self.write("etc/couchmix-release", f"LAYOUT=ab\nSLOT=B\nVERSION=1.2.0\nREVISION={revision}\n")
+        self.write("data/system/updater/state.json", json.dumps(dict(
+            state="pending_boot", target_slot="B", target_version="1.2.0",
+            target_revision=revision, attempt=self.attempt)))
+        args = supervisor.arg_parser().parse_args([
+            "--home", str(self.root), "--runtime-dir", str(self.root), "--socket", str(self.root / "sup.sock"),
+            "--no-scope", "--focus", "none", "--drm", "", "--hardware-profile", '{"graphics":{}}',
+        ])
+        with patch.dict(os.environ, COUCHMIX_BOOT_ID=self.earlier), \
+                patch.object(supervisor, "UpdateService", lambda sup: UpdateService(sup, system=self.root)):
+            sup = supervisor.Supervisor(args)
+        self.addCleanup(sup.events.close)
+        self.addCleanup(sup.library.close)
+        self.addCleanup(sup.updates.close)
+        self.addCleanup(os.close, sup.wake_r)
+        self.addCleanup(os.close, sup.wake_w)
+        sup.stopping = True  # Run the real startup path without entering the socket loop.
+        with patch.object(sup, "watchdog"), patch.object(supervisor, "sd_notify"):
+            sup.serve()
+        sup.events.flush()
+        _, timeline, _ = self.build(trigger="rollback", trial_attempt=self.attempt)
+        self.assertIn("supervisor_start", [row["kind"] for row in timeline])
+        self.assertNotIn(self.attempt, json.dumps(timeline))
+        self.assertNotIn(self.earlier, json.dumps(timeline))
+
+    def test_rollback_requires_an_unambiguous_previous_trial(self):
+        trial = dict(kind="supervisor_start", t=5, boot_id=self.earlier, trial_attempt=self.attempt)
+        current = dict(trial, boot_id=self.current)
+        args = dict(trigger="rollback", trial_attempt=self.attempt, failed_version="1.2.0")
+        for rows in ([current], [trial, current], [trial, dict(trial, boot_id="c" * 32)],
+                     [dict(trial, boot_id="")], [dict(trial, trial_attempt="other")]):
+            with self.subTest(rows=rows):
+                self.logs("events.jsonl", *rows, {"kind": "kill", "t": 10})
+                self.assertEqual(self.build(**args)[1], [])
+        self.logs("events.jsonl.1", trial, dict(kind="state", state="running", t=14))
+        self.logs("events.jsonl", dict(trial, t=15), dict(kind="kill", t=16),
+                  dict(kind="supervisor_start", boot_id=self.current, t=12), dict(kind="resume", t=17))
+        self.logs("launcher.jsonl", dict(kind="launcher_start", boot_id=self.earlier, t=13),
+                  dict(kind="screen", screen="home", t=14))
+        self.assertEqual([r["kind"] for r in self.build(**args)[1]],
+                         ["supervisor_start", "launcher_start", "state", "screen", "supervisor_start", "kill"])
+        self.write("proc/sys/kernel/random/boot_id", "")
+        self.assertEqual(self.build(**args)[1], [])
+
     def test_multi_stream_display_and_long_boot_logs(self):
         context, _, _ = self.build(system={"display": {"outputs": [{"name": "DP-1-2"}]}})
         self.assertEqual(context["display"]["outputs"], [{"connector": "DP"}])
@@ -212,6 +262,7 @@ class Bundle(Files):
         with patch.dict(os.environ, COUCHMIX_BOOT_ID=self.earlier):
             log = EventLog(str(self.results / "events.jsonl"), 800000)
             try:
+                log.boot_fields["trial_attempt"] = self.attempt
                 log.write("supervisor_start", boot_id=self.earlier)
                 for _ in range(90):
                     log.write("cmd", detail="x" * 10000)
@@ -221,6 +272,7 @@ class Bundle(Files):
         _, timeline, _ = self.build(trigger="boot_fault", previous_boot_id=self.earlier)
         self.assertEqual([r["kind"] for r in timeline], ["kill"])
         self.assertNotIn(self.earlier, json.dumps(timeline))
+        self.assertEqual(self.build(trigger="rollback", trial_attempt=self.attempt)[1], timeline)
 
     def test_dont_follow_symlinks_or_read_pipes(self):
         self.write("other", '{"t": 190, "kind": "launch"}\n')

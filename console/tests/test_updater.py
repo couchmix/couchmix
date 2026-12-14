@@ -109,6 +109,23 @@ class Updates(unittest.TestCase):
         s.root["attempt"] = "second"
         self.assertFalse(s.status()["rollback"]["seen"])
 
+    def test_trial_log_marker_only_on_the_running_candidate(self):
+        s = self.service
+        s.release["REVISION"] = "c" * 40
+        attempt = "009acf49-3587-48fe-8097-f371cc8d36a7"
+        pending = dict(state="pending_boot", attempt=attempt, target_slot="A",
+                       target_version=s.release["VERSION"], target_revision=s.release["REVISION"])
+        for state in ("pending_boot", "verifying"):
+            s.root = dict(pending, state=state)
+            self.assertEqual(s.trial_attempt(), attempt)
+            for mismatch in (dict(target_slot="B"), dict(target_revision="b" * 40),
+                             dict(target_version="1.2.0"), dict(attempt=None), dict(attempt="untrusted")):
+                s.root = dict(pending, state=state, **mismatch)
+                self.assertIsNone(s.trial_attempt())
+        for state in ("idle", "installing", "rolled_back", "error"):
+            s.root = dict(pending, state=state)
+            self.assertIsNone(s.trial_attempt())
+
     def test_supervisor_blocks_resume_and_mutating_commands_during_install(self):
         from supervisor.couchmix_supervisor import Supervisor
         self.sup.updates = self.service

@@ -267,25 +267,50 @@ def _tail(path, budget):
     return b"", 0
 
 
-def _records(results, service, previous, boot):
-    filename, start = SOURCES[service]
+def _log_tail(results, service, previous):
+    filename = SOURCES[service][0]
     current, modified = _tail(results / filename, LOG_BYTES)
     older, modified_older = _tail(results / (filename + ".1"), LOG_BYTES - len(current))
     uptime = time.clock_gettime(time.CLOCK_BOOTTIME) if hasattr(time, "CLOCK_BOOTTIME") else time.monotonic()
     started = time.time() - uptime
     if not previous and modified_older < started:
         older = b""
-    rows = []
-    last_start = None
-    for raw in (older + b"\n" + current).splitlines():
+    return older + b"\n" + current, modified >= started
+
+
+def _rows(data):
+    for raw in data.splitlines():
         if not raw or len(raw) > 65536:
             continue
         try:
             row = json.loads(raw)
         except (ValueError, RecursionError):
             continue
-        if not isinstance(row, dict):
-            continue
+        if isinstance(row, dict):
+            yield row
+
+
+def _trial_boot(data, attempt, current):
+    """Use only positive evidence from the supervisor, never log recency."""
+    if (not _match(current, r"[0-9a-f]{32}")
+            or not _match(attempt, r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}")):
+        return None
+    boot = None
+    for row in _rows(data):
+        if row.get("kind") in ("supervisor_start", "log_boot") and row.get("trial_attempt") == attempt:
+            marker = _match(row.get("boot_id"), r"[0-9a-f]{32}")
+            if not marker or marker == current or (boot and boot != marker):
+                return None
+            boot = marker
+    return boot
+
+
+def _records(tail, service, previous, boot):
+    data, fresh = tail
+    start = SOURCES[service][1]
+    rows = []
+    last_start = None
+    for row in _rows(data):
         if row.get("kind") in (start, "log_boot"):
             marker = _match(row.get("boot_id"), r"[0-9a-f]{32}")
             # Adjacent sessions on the same boot can include a service
@@ -301,7 +326,7 @@ def _records(results, service, previous, boot):
             yield row
     # A rotated tail or an older image may have no start marker. Do not
     # mistake an untouched file from a previous boot for a current session.
-    if not previous and (last_start == boot if last_start else modified >= started):
+    if not previous and (last_start == boot if last_start else fresh):
         yield from rows
 
 
@@ -358,15 +383,21 @@ def _failure(incident):
 def build(results, metrics, system, info, update, incident):
     """Return only allowlisted context, timeline and failure for serialization."""
     previous = incident.get("trigger") in ("boot_fault", "rollback")
-    boot = (_match(incident.get("previous_boot_id"), r"[a-f0-9]{32}") if previous else
-            read(PROC / "sys/kernel/random/boot_id").replace("-", ""))
+    boot = read(PROC / "sys/kernel/random/boot_id").replace("-", "")
+    supervisor_tail = None
+    if incident.get("trigger") == "rollback":
+        supervisor_tail = _log_tail(results, "supervisor", previous=True)
+        boot = _trial_boot(supervisor_tail[0], incident.get("trial_attempt"), boot)
+    elif previous:
+        boot = _match(incident.get("previous_boot_id"), r"[a-f0-9]{32}")
     end = _number(incident.get("t"))
     if end is None:
         end = time.monotonic()
     timeline, pads = [], {}
     if boot or not previous:
         for service in SOURCES:
-            for row in _records(results, service, previous, boot):
+            tail = supervisor_tail if service == "supervisor" else None
+            for row in _records(tail or _log_tail(results, service, previous), service, previous, boot):
                 if not previous and row["t"] > end:
                     continue
                 # The reporter may have missed a broadcast while reconnecting.

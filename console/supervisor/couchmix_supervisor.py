@@ -355,6 +355,7 @@ class JsonLog:
     def __init__(self, path, max_bytes):
         os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
         self.path, self.max_bytes = path, max_bytes
+        self.boot_fields = {"boot_id": os.environ.get("COUCHMIX_BOOT_ID")}
         self.f = open(path, "a", buffering=1)
         self.size = os.fstat(self.f.fileno()).st_size
         self.cv = threading.Condition()
@@ -420,9 +421,8 @@ class JsonLog:
             # Keep a boot boundary within the reporter's bounded log tail,
             # including after rotation. The marker never leaves the console.
             if not self.size or self.size // 262144 != (self.size + len(line)) // 262144:
-                boot = os.environ.get("COUCHMIX_BOOT_ID")
-                if boot:
-                    marker = json.dumps({"kind": "log_boot", "boot_id": boot, "t": time.monotonic()}) + "\n"
+                if self.boot_fields["boot_id"]:
+                    marker = json.dumps({"kind": "log_boot", **self.boot_fields, "t": time.monotonic()}) + "\n"
                     self.f.write(marker)
                     self.size += len(marker)
             self.f.write(line)
@@ -723,6 +723,8 @@ class Supervisor:
         os.set_blocking(self.wake_r, False)
         os.set_blocking(self.wake_w, False)
         self.updates = UpdateService(self)
+        if attempt := self.updates.trial_attempt():
+            self.events.boot_fields = {**self.events.boot_fields, "trial_attempt": attempt}
 
     def probe_hardware(self):
         cmd = [sys.executable, "-m", "runner.hardware", "--memory-max-mb", str(self.mem_max >> 20)]
@@ -3019,7 +3021,7 @@ class Supervisor:
             if self.hardware_profile["graphics"] is None:
                 threading.Thread(target=self.retry_hardware_probe, daemon=True).start()
             threading.Thread(target=self.watchdog, daemon=True).start()
-            self.events.write("supervisor_start", boot_id=os.environ.get("COUCHMIX_BOOT_ID"),
+            self.events.write("supervisor_start", **self.events.boot_fields,
                               pid=os.getpid(), args=vars(self.args))
             sd_notify("READY=1")
             print(f"couchmix-supervisor: listening on {path}", flush=True)
