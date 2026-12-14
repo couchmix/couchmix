@@ -253,6 +253,7 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertEqual(re.findall(r'href="([^"]+)"[^>]*aria-label="Couchmix on ([^"]+)"', brand), [
                 (root + "discord/", "Discord"),
                 (github, "GitHub"),
+                ("https://www.reddit.com/r/couchmix", "Reddit"),
             ])
             self.assertEqual(re.findall(r"<h2>(.*?)</h2>", nav), ["Devices", "Project"])
             devices, project = nav.split("<h2>Project</h2>")
