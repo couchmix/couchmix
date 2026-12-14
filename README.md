@@ -15,7 +15,10 @@ controller. Build games in your favorite engine.
 
 ## Features
 
-- Run on ARM and x86 hardware, including Pi boards, AYN, and mini PCs.
+- Run on ARM and x86 hardware, including
+  [Pi boards](https://couchmix.gg/devices/raspberry-pi-5/),
+  [AYN](https://couchmix.gg/devices/ayn-odin-2-portal/), and
+  [mini PCs](https://couchmix.gg/devices/x86-64/).
 - Publish and install games through GitHub.
 - Use your console as a dev kit.
 - Play with Xbox, PlayStation, and Switch Pro controllers.
@@ -36,7 +39,12 @@ Couchmix runs on arm64 and x86. It's been tested on the following devices.
 If you need hardware, [visit the Couchmix shop](https://couchmix.gg/devices/shop/)
 to find a device that fits your budget.
 
-## Make a game
+## Setup
+
+Follow the [setup guides](https://couchmix.gg/devices/guides/) to install
+Couchmix on your device.
+
+## Development
 
 Install the [Couchmix dev kit](https://developer.couchmix.gg/) on Linux
 or a Mac with Apple silicon.
@@ -72,18 +80,11 @@ Start Docker on your computer, then deploy your game to your console.
 couchmix dev
 ```
 
-Install your game on the console so you can play without your computer.
-
-```bash
-couchmix push
-```
-
-[Publish your game to GitHub](https://developer.couchmix.gg/docs/publish/release/).
-
-```bash
-couchmix release v0.1.0
-```
+See the [developer docs](https://developer.couchmix.gg/docs/) for more
+information.
 
 ## License
 
-[MIT](LICENSE). Couchmix and the Couchmix logo are trademarks of Weldloop LLC.
+Couchmix is open source under the [MIT License](LICENSE).
+
+Couchmix and the Couchmix logo are trademarks of Weldloop LLC.
