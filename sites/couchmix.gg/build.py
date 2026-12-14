@@ -289,7 +289,6 @@ def render_pages(site_url=DEFAULT_SITE_URL):
             devices_url=root + "devices/",
             guides_url=root + "devices/guides/",
             shop_url=root + SHOP_ROUTE,
-            comparison_url=root + "#hardware" if depth else "#hardware",
             brand_label="Couchmix home" if depth else "Couchmix",
             **context,
         )

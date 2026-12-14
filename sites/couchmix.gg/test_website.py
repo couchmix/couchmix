@@ -103,9 +103,9 @@ class PrivacyPageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
             build.build(site_url="https://couchmix.gg/")
             home = (build.DIST / "index.html").read_text()
-            footer = home.split("<footer", 1)[1]
+            footer = home.split("<footer", 1)[1].split("</footer>", 1)[0]
             self.assertIn('href="privacy/">Privacy</a>', footer)
-            self.assertIn("© 2026 Weldloop LLC", footer)
+            self.assertIn("© 2026 Weldloop LLC", footer.split("</nav>", 1)[1])
             self.assertIn("https://couchmix.gg/privacy/", (build.DIST / "sitemap.xml").read_text())
             privacy = (build.DIST / "privacy/index.html").read_text()
             self.assertIn("<title>Privacy — Couchmix</title>", privacy)
@@ -281,16 +281,36 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertNotIn("<script", invite)
         self.assertNotIn("/discord/", pages[build.DIST / "sitemap.xml"])
 
-    def test_developer_links_and_legacy_redirect(self):
+    def test_footer_navigation(self):
+        pages = build.render_pages(site_url="https://couchmix.gg/")
+        github = "https://github.com/couchmix/couchmix"
+        for path, root in (("index.html", ""), ("devices/guides/index.html", "../../")):
+            html = pages[build.DIST / path]
+            self.assertIn('href="https://developer.couchmix.gg/">Developers</a>', html.split("</header>", 1)[0])
+            footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
+            brand, nav = footer.split("<nav", 1)
+            self.assertEqual(re.findall(r'href="([^"]+)"[^>]*aria-label="Couchmix on ([^"]+)"', brand), [
+                (root + "discord/", "Discord"),
+                (github, "GitHub"),
+            ])
+            self.assertEqual(re.findall(r"<h2>(.*?)</h2>", nav), ["Devices", "Project"])
+            devices, project = nav.split("<h2>Project</h2>")
+            links = r'<a href="([^"]+)"[^>]*>([^<]+)</a>'
+            self.assertEqual(re.findall(links, devices), [
+                (root + "devices/shop/", "Shop devices"),
+                (root + "devices/guides/", "Setup guides"),
+                (root + "first-time-setup/#pair-controller", "Pair a controller"),
+            ])
+            self.assertEqual(re.findall(links, project), [
+                ("https://developer.couchmix.gg/", "Developers"),
+                (root + "privacy/", "Privacy"),
+                (github + "/blob/main/LICENSE", "License"),
+            ])
+            self.assertNotIn("github.com/topics/couchmix-game", html)
+
+    def test_legacy_developer_redirect(self):
         pages = build.render_pages(site_url="https://couchmix.gg/")
         docs = "https://developer.couchmix.gg/docs/"
-        for path in ("index.html", "devices/guides/index.html"):
-            html = pages[build.DIST / path]
-            self.assertIn('href="https://developer.couchmix.gg/">Developers</a>', html)
-            self.assertIn(f'href="{docs}reference/cli/"', html)
-            self.assertIn(f'href="{docs}publish/release/"', html)
-            self.assertIn(f'href="{docs}publish/discovery/#find-a-game-on-your-console"', html)
-            self.assertNotIn("github.com/topics/couchmix-game", html)
         legacy = pages[build.DIST / "developers/index.html"]
         self.assertIn(f'rel="canonical" href="{docs}"', legacy)
         self.assertIn(f'location.replace("{docs}" + location.search + location.hash)', legacy)

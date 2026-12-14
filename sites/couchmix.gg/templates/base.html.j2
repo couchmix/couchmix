@@ -101,44 +101,38 @@
   <footer class="container site-footer" id="footer">
     <div class="footer-brand">
       {{ brand()|indent(6) }}
-      <ul class="footer-socials">
-        <li>
-          <a href="{{ discord_url }}" target="_blank" rel="noopener" aria-label="Couchmix on Discord">
-            <svg aria-hidden="true" viewBox="0 0 127.14 96.36" width="23" height="18" fill="currentColor"><use href="#discord-icon"/></svg>
-          </a>
-        </li>
-        <li>
-          <a href="{{ github_url }}" target="_blank" rel="noopener" aria-label="Couchmix on GitHub">
-            <svg aria-hidden="true" viewBox="0 0 16 15.61" width="22" height="22" fill="currentColor"><use href="#github-icon"/></svg>
-          </a>
-        </li>
-      </ul>
-      <p class="footer-legal">© 2026 Weldloop LLC</p>
+      <div class="footer-socials">
+        <a class="icon-link" href="{{ discord_url }}" target="_blank" rel="noopener" aria-label="Couchmix on Discord">
+          <svg aria-hidden="true" viewBox="0 0 127.14 96.36" width="23" height="18" fill="currentColor"><use href="#discord-icon"/></svg>
+        </a>
+        <a class="icon-link" href="{{ github_url }}" target="_blank" rel="noopener" aria-label="Couchmix on GitHub">
+          <svg aria-hidden="true" viewBox="0 0 16 15.61" width="22" height="22" fill="currentColor"><use href="#github-icon"/></svg>
+        </a>
+      </div>
     </div>
 
     <nav class="footer-nav" aria-label="Footer">
       <div>
-        <h2>Players</h2>
+        <h2>Devices</h2>
         <ul>
           <li><a href="{{ shop_url }}">Shop devices</a></li>
-          <li><a href="{{ comparison_url }}">Compare devices</a></li>
           <li><a href="{{ guides_url }}">Setup guides</a></li>
-          <li><a href="{{ developer_url }}docs/publish/discovery/#find-a-game-on-your-console">Find a game</a></li>
-          <li><a href="{{ root }}privacy/">Privacy</a></li>
+          <li><a href="{{ root }}first-time-setup/#pair-controller">Pair a controller</a></li>
         </ul>
       </div>
       <div>
-        <h2>Developers</h2>
+        <h2>Project</h2>
         <ul>
-          <li><a href="{{ developer_url }}docs/">Developer guides</a></li>
-          <li><a href="{{ developer_url }}docs/reference/cli/">Dev kit &amp; CLI</a></li>
-          <li><a href="{{ developer_url }}docs/publish/release/">Publish a game</a></li>
+          <li><a href="{{ developer_url }}">Developers</a></li>
+          <li><a href="{{ root }}privacy/">Privacy</a></li>
           <li><a href="{{ github_url }}/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
         </ul>
       </div>
     </nav>
 
     <img class="footer-gamepad" src="{{ root }}{{ asset('assets/footer-gamepad.svg') }}" width="240" height="180" alt="" loading="lazy" decoding="async">
+
+    <p class="footer-copyright">© 2026 Weldloop LLC</p>
   </footer>
 
 {% block scripts %}{% endblock %}
