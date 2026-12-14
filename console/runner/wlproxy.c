@@ -14,12 +14,15 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <time.h>
 #include <unistd.h>
 
 enum { CLIENT, SERVER, SIDES };
 enum { MAX_CLIENTS = 32, BUCKETS = 257, MAX_OBJECTS = 16384,
        MAX_MESSAGE = 65532, BLOCK_SIZE = 8192, MAX_QUEUE = 4 << 20,
-       MAX_RIGHTS = 253, MAX_QUEUED_FDS = 2 * MAX_RIGHTS }; /* Linux SCM_MAX_FD is 253 per sendmsg */
+       MAX_RIGHTS = 253, MAX_QUEUED_FDS = 2 * MAX_RIGHTS, /* Linux SCM_MAX_FD is 253 per sendmsg */
+       TEARDOWN_PING_MS = 200, MAX_TEARDOWN_PINGS = 8 };
+static const uint32_t SYNTHETIC_PING_BASE = 0xc0000000u;
 
 struct rights {
     unsigned count;
@@ -67,14 +70,16 @@ struct object {
     uint64_t pointer_generation; /* do not address a released or recycled wl_pointer */
     struct output *output;
     enum iface type;
-    bool attached, fullscreen;
+    bool attached, fullscreen, destroyed;
 };
 
 struct connection {
     struct endpoint end[SIDES];
     struct object *objects[BUCKETS];
-    unsigned count, num_pings;
-    uint64_t next_pointer;
+    unsigned count, num_pings, toplevels, teardown_pings;
+    uint64_t next_pointer, teardown_at;
+    uint32_t synthetic_ping;
+    bool had_toplevel, teardown_armed;
     struct ping *pings;
 };
 
@@ -86,6 +91,40 @@ static bool mapped, frozen, hide_cursor, hide_scale, fullscreen;
 static const char *app_id;
 
 static void stop(int sig) { (void)sig; stopping = 1; }
+
+static uint64_t now_ms(void)
+{
+    struct timespec ts;
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
+    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+}
+
+static struct object *find_wm_base(struct connection *c)
+{
+    for (unsigned i = 0; i < BUCKETS; i++)
+        for (struct object *o = c->objects[i]; o; o = o->next)
+            if (o->type == WM_BASE) return o;
+    return NULL;
+}
+
+static bool has_ping(struct connection *c, uint32_t wm, uint32_t serial)
+{
+    for (struct ping *p = c->pings; p; p = p->next)
+        if (p->wm == wm && p->serial == serial) return true;
+    return false;
+}
+
+static void arm_teardown_ping(struct connection *c, uint64_t now)
+{
+    if (!c->had_toplevel || c->toplevels || c->teardown_pings >= MAX_TEARDOWN_PINGS ||
+        !find_wm_base(c) || c->end[CLIENT].eof || c->end[SERVER].eof ||
+        c->end[CLIENT].shutdown) {
+        c->teardown_armed = false;
+        return;
+    }
+    c->teardown_armed = true;
+    c->teardown_at = now + TEARDOWN_PING_MS;
+}
 
 static uint32_t word(const uint8_t *p)
 {
@@ -143,6 +182,7 @@ static void retire_wm_base(struct connection *c, struct object *wm)
         }
     }
     wm->type = RETIRED_WM_BASE;
+    if (c->teardown_armed && !find_wm_base(c)) c->teardown_armed = false;
 }
 
 static void forget(struct connection *c, uint32_t id)
@@ -154,6 +194,12 @@ static void forget(struct connection *c, uint32_t id)
             *slot = o->next;
             c->count--;
             if (o->type == WM_BASE) retire_wm_base(c, o);
+            if (o->type == TOPLEVEL && !o->destroyed) {
+                o->destroyed = true;
+                if (c->toplevels) c->toplevels--;
+                if (!c->toplevels && c->had_toplevel)
+                    arm_teardown_ping(c, now_ms());
+            }
             if (o->output) {
                 free(o->output->modes);
                 free(o->output);
@@ -400,7 +446,8 @@ static bool consume_pong(struct connection *c, uint32_t wm, uint32_t serial)
     return true; /* No live ping with this serial on this object. */
 }
 
-static bool message(struct connection *c, int from, uint8_t *p, size_t size)
+static bool message(struct connection *c, int from, uint8_t *p, size_t size,
+                    bool *client_activity)
 {
     struct endpoint *to = &c->end[1 - from];
     struct object *o = lookup(c, word(p));
@@ -409,6 +456,8 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size)
     struct rights *rights = &c->end[from].rights;
     bool map = false;
     if (from == CLIENT) {
+        if (!((type == WM_BASE || type == RETIRED_WM_BASE) && op == 3))
+            *client_activity = true;
         if (type == DISPLAY && op == 1) {
             if (size != 12 || !create(c, word(p + 8), REGISTRY)) return false;
         } else if (type == REGISTRY && op == 0) {
@@ -431,11 +480,20 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size)
             if (!top || !surface || surface->type != SURFACE) return false;
             surface->toplevel = top->id;
             top->surface = surface->id;
+            c->toplevels++;
+            c->had_toplevel = true;
+            c->teardown_armed = false;
+            c->teardown_pings = 0;
             if (app_id)
                 return enqueue(to, p, size, rights, false) && send_app_id(to, top->id);
         } else if (type == TOPLEVEL && op == 0) {
+            if (size != 8) return false;
             struct object *surface = lookup(c, o->surface);
             if (surface && surface->toplevel == o->id) surface->toplevel = 0;
+            if (!o->destroyed) {
+                o->destroyed = true;
+                if (c->toplevels) c->toplevels--;
+            }
         } else if (type == TOPLEVEL && op == 3 && app_id) {
             return true; /* the forced app ID was sent on creation */
         } else if (type == TOPLEVEL && op == 11) {
@@ -543,22 +601,78 @@ static bool receive_messages(struct connection *c, int from)
     if (!valid) return false;
     e->buffered += n;
     size_t pos = 0;
+    bool client_activity = false;
     while (e->buffered - pos >= 8) {
         uint8_t *p = e->input + pos;
         size_t size = word(p + 4) >> 16;
         if (size < 8 || size % 4) return false;
         if (size > e->buffered - pos) break;
-        if (!message(c, from, p, size)) return false;
+        if (!message(c, from, p, size, &client_activity)) return false;
         pos += size;
     }
     e->buffered -= pos;
     memmove(e->input, e->input + pos, e->buffered);
+    if (pos && c->had_toplevel && !c->toplevels &&
+        ((from == SERVER && c->teardown_armed) || (from == CLIENT && client_activity)))
+        arm_teardown_ping(c, now_ms());
     return true;
+}
+
+/* Godot's WaylandThread::destroy() (upstream godot#123059 / PR #123946) joins
+ * its event thread while that thread can remain blocked in poll(wl_fd, -1)
+ * after losing a wl_display_roundtrip race. Sending a synthetic xdg_wm_base
+ * ping once a previously mapped client has destroyed all toplevels and gone
+ * quiet wakes that poll without forwarding any resulting pong upstream.
+ * Real non-pong client traffic can re-arm up to MAX_TEARDOWN_PINGS times per
+ * windowless cycle in case slow shutdown work pauses >200 ms before the
+ * final roundtrip. */
+static int service_teardown_pings(void)
+{
+    if (frozen) return -1;
+    uint64_t now = 0;
+    int timeout = -1;
+    for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+        struct connection *c = clients[i];
+        if (!c || !c->teardown_armed) continue;
+        if (!now) now = now_ms();
+        struct object *wm = find_wm_base(c);
+        if (!wm || c->end[CLIENT].eof || c->end[SERVER].eof || c->end[CLIENT].shutdown) {
+            c->teardown_armed = false;
+            continue;
+        }
+        if (now >= c->teardown_at) {
+            uint32_t serial = SYNTHETIC_PING_BASE + ++c->synthetic_ping;
+            while (has_ping(c, wm->id, serial)) serial++;
+            c->teardown_armed = false;
+            c->teardown_pings++;
+            if (!emit(&c->end[CLIENT], wm->id, 0, &serial, 1, NULL))
+                disconnect(i);
+            continue;
+        }
+        uint64_t rem = c->teardown_at - now;
+        int wait = rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem;
+        if (timeout < 0 || wait < timeout) timeout = wait;
+    }
+    return timeout;
+}
+
+static void thaw_clients(void)
+{
+    frozen = false;
+    uint64_t now = 0;
+    for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+        struct connection *c = clients[i];
+        if (!c || !c->teardown_armed) continue;
+        if (!now) now = now_ms();
+        arm_teardown_ping(c, now);
+    }
 }
 
 static void disconnect(unsigned index)
 {
     struct connection *c = clients[index];
+    c->had_toplevel = false;
+    c->teardown_armed = false;
     for (int side = 0; side < SIDES; side++) {
         struct endpoint *e = &c->end[side];
         close(e->fd);
@@ -630,6 +744,7 @@ static int run(void)
 {
     struct pollfd pfds[2 + MAX_CLIENTS * SIDES];
     while (!stopping) {
+        int timeout = service_teardown_pings();
         pfds[0] = (struct pollfd){.fd = control, .events = POLLIN};
         pfds[1] = (struct pollfd){.fd = listener, .events = POLLIN};
         for (unsigned i = 0; i < MAX_CLIENTS; i++) {
@@ -650,7 +765,7 @@ static int run(void)
                 if (p->events) p->fd = e->fd;
             }
         }
-        if (poll(pfds, sizeof(pfds) / sizeof(pfds[0]), -1) < 0) {
+        if (poll(pfds, sizeof(pfds) / sizeof(pfds[0]), timeout) < 0) {
             if (errno == EINTR) continue;
             return 1;
         }
@@ -660,7 +775,7 @@ static int run(void)
             if (n == 0) break;
             for (ssize_t i = 0; i < n; ++i) {
                 if (commands[i] == 'F') freeze_clients();
-                if (commands[i] == 'T') frozen = false;
+                if (commands[i] == 'T') thaw_clients();
             }
             if (n < 0 && errno != EAGAIN && errno != EINTR) return 1;
         }

@@ -449,6 +449,107 @@ static void frozen_queue_test(const char *proxy)
     stop_proxy();
 }
 
+static void freeze_sync(int server, int client, uint32_t serial)
+{
+    TRANSMIT(server, client, 4, HEADER(0, 3), serial);
+    write_all(control_fd, "F", 1);
+    expect(server, (uint32_t[]){4, HEADER(3, 3), serial}, 12);
+    EMIT(client, 4, HEADER(3, 3), serial);
+}
+
+static void teardown_ping_test(const char *proxy)
+{
+    start(proxy, 1);
+    int client, server;
+    pair(&client, &server);
+    registry(client, server);
+
+    /* Two toplevels: destroying only one must never trigger a teardown ping. */
+    TRANSMIT(client, server, 3, HEADER(0, 3), 20);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 21, 20);
+    TRANSMIT(client, server, 21, HEADER(1, 3), 22);
+    uint32_t forced[7] = {22, HEADER(3, 7), 14};
+    memcpy(forced + 3, "couchmix-game", 14);
+    expect(server, forced, sizeof(forced));
+    TRANSMIT(client, server, 3, HEADER(0, 3), 23);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 24, 23);
+    TRANSMIT(client, server, 24, HEADER(1, 3), 25);
+    forced[0] = 25;
+    expect(server, forced, sizeof(forced));
+    TRANSMIT(client, server, 22, HEADER(0, 2));
+    struct pollfd p = {.fd = client, .events = POLLIN};
+    assert(poll(&p, 1, 260) == 0);
+
+    /* Destroying the last toplevel and going quiet triggers a synthetic
+     * xdg_wm_base.ping whose pong is swallowed before labwc and does not
+     * re-arm another ping on its own. */
+    TRANSMIT(client, server, 25, HEADER(0, 2));
+    assert(poll(&p, 1, 600) == 1 && (p.revents & POLLIN));
+    uint32_t ping[3];
+    read_all(client, ping, sizeof(ping));
+    assert(ping[0] == 4 && ping[1] == HEADER(0, 3) && ping[2] >= 0xc0000000u);
+    uint32_t prev_serial = ping[2];
+    EMIT(client, 4, HEADER(3, 3), prev_serial); /* pong must not reach server or re-arm */
+    assert(poll(&p, 1, 260) == 0);
+
+    /* Real non-pong client traffic (e.g. a delayed shutdown roundtrip on a
+     * slower board) re-arms synthetic pings up to MAX_TEARDOWN_PINGS (8). */
+    for (uint32_t i = 0; i < 7; i++) {
+        TRANSMIT(client, server, 1, HEADER(0, 3), 77 + i); /* also proves prior pong was swallowed */
+        assert(poll(&p, 1, 600) == 1 && (p.revents & POLLIN));
+        read_all(client, ping, sizeof(ping));
+        assert(ping[0] == 4 && ping[1] == HEADER(0, 3) && ping[2] != prev_serial);
+        prev_serial = ping[2];
+        EMIT(client, 4, HEADER(3, 3), prev_serial);
+    }
+    /* Once the per-cycle cap (8) is reached, further client traffic stops re-arming. */
+    TRANSMIT(client, server, 1, HEADER(0, 3), 84);
+    assert(poll(&p, 1, 260) == 0);
+
+    /* Recreating a toplevel resets the cap and cancels an armed timer. Hold
+     * freeze across destroy -> recreate so CI stalls cannot trigger the timer
+     * before the second write. */
+    TRANSMIT(client, server, 21, HEADER(1, 3), 26);
+    forced[0] = 26;
+    expect(server, forced, sizeof(forced));
+    freeze_sync(server, client, 90);
+    TRANSMIT(client, server, 26, HEADER(0, 2));
+    TRANSMIT(client, server, 21, HEADER(1, 3), 27);
+    forced[0] = 27;
+    expect(server, forced, sizeof(forced));
+    write_all(control_fd, "T", 1);
+    assert(poll(&p, 1, 260) == 0);
+
+    /* Freeze while windowless must suppress the ping until after thaw, and the
+     * earlier new toplevel must have reset the per-cycle cap. Checking a 100 ms
+     * quiet window right after thaw proves the ping was suppressed rather than
+     * merely queued while frozen. */
+    freeze_sync(server, client, 91);
+    TRANSMIT(client, server, 27, HEADER(0, 2));
+    assert(poll(&p, 1, 260) == 0);
+    write_all(control_fd, "T", 1);
+    assert(poll(&p, 1, 100) == 0);
+    assert(poll(&p, 1, 600) == 1 && (p.revents & POLLIN));
+    read_all(client, ping, sizeof(ping));
+    assert(ping[0] == 4 && ping[1] == HEADER(0, 3) && ping[2] != prev_serial);
+    EMIT(client, 4, HEADER(3, 3), ping[2]);
+
+    /* Retiring xdg_wm_base after destroying the last toplevel disarms the ping.
+     * Creating toplevel 28 first also proves the prior synthetic pong was swallowed. */
+    TRANSMIT(client, server, 21, HEADER(1, 3), 28);
+    forced[0] = 28;
+    expect(server, forced, sizeof(forced));
+    freeze_sync(server, client, 92);
+    TRANSMIT(client, server, 28, HEADER(0, 2));
+    TRANSMIT(client, server, 4, HEADER(0, 2)); /* xdg_wm_base.destroy */
+    write_all(control_fd, "T", 1);
+    assert(poll(&p, 1, 260) == 0);
+
+    close(client);
+    close(server);
+    stop_proxy();
+}
+
 int main(int argc, char **argv)
 {
     const char *proxy = argc >= 2 ? argv[1] : "./couchmix-wlproxy";
@@ -490,6 +591,7 @@ int main(int argc, char **argv)
     policy_test(proxy, 1);
     retired_shell_test(proxy);
     frozen_queue_test(proxy);
+    teardown_ping_test(proxy);
     assert(!rmdir(dir));
     puts("Wayland proxy tests passed");
 }
