@@ -25,9 +25,10 @@ tests/wlproxy_test: tests/wlproxy_test.c
 test-proxy: couchmix-wlproxy tests/wlproxy_test
 	tests/wlproxy_test ./couchmix-wlproxy
 
-
+# Resolve libc calls before installing a fatal signal handler. Lazy symbol
+# resolution during a crash could need the interrupted loader's locks.
 couchmix-shim.so: shim.c
-	$(CC) $(CFLAGS) -fvisibility=hidden -shared -o $@ shim.c
+	$(CC) $(CFLAGS) -fvisibility=hidden -shared -Wl,-z,now -o $@ shim.c
 
 test: test-vram test-proxy couchmix-shim.so
 

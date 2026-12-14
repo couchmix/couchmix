@@ -16,7 +16,8 @@ from .recorder import Recorder
 
 GAME_FIELDS = ("game", "launch_id", "game_channel", "game_version", "game_runtime")
 FAILURE_FIELDS = GAME_FIELDS + ("t", "reason", "rc", "ran_s", "memory_peak", "tasks_peak",
-                                 "tasks_refused", "consecutive_failures", "detail")
+                                 "tasks_refused", "consecutive_failures", "detail",
+                                 "crash_offsets", "fault_lib", "fault_offset")
 ACTIONABLE = {"crashed", "oom", "tasks_max", "quit_timeout", "jail_failed", "web_runtime_failed",
               "disk_error", "repeated_failures", "missing_library", "bad_elf", "bad_exec",
               "bad_tree", "malformed"}

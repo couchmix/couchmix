@@ -333,6 +333,36 @@ class GitHubReleases(unittest.TestCase):
         self.assertTrue(self.c.call("remove", id=sibling)["ok"])
         self.assertTrue(Path(before["install_dir"], "bin/game").is_file())
 
+    def test_store_trace_is_opt_in_and_does_not_symbolize(self):
+        tag = "moon-race/v1.0.0"
+        self.release(tag)
+        self.install_release("download", "installed", tag=tag)
+        self.sup.args.bwrap = fake_runner(self.root)
+        set_fake_mode(self.root, "store_trace")
+        shim = self.root / "shim.so"
+        shim.touch()
+        with mock.patch.dict(os.environ, COUCHMIX_SHIM=str(shim)), \
+                mock.patch.object(couchmix_supervisor, "symbolize_crash") as symbols:
+            for enabled in (False, True):
+                self.sup.args.crash_traces = enabled
+                mark = self.c.mark()
+                self.c.call("launch", game=self.gid)
+                term = self.c.wait_event("terminated", since=mark)
+                self.assertEqual(term["reason"], "crashed")
+                self.assertEqual(term["game_version"], tag)
+                self.assertEqual(term["game_channel"], "stable")
+                env = fake_starts(self.root)[-1]["env"]
+                self.assertEqual("LD_PRELOAD" in env, enabled)
+                self.assertNotIn("COUCHMIX_DEV_TRACE", env)
+                if enabled:
+                    self.assertEqual(term["crash_offsets"], ["0x0000000000001234"])
+                    self.assertEqual(term["fault_lib"], "libvulkan_panfrost.so")
+                    self.assertEqual(term["fault_offset"], "0x0000000000004321")
+                else:
+                    self.assertNotIn("fault_lib", term)
+                    self.assertNotIn("crash_offsets", term)
+            symbols.assert_not_called()
+
     def test_dedicated_release_keeps_the_exact_tag(self):
         tag = "moon-race/v1.0.0"
         self.release(tag)

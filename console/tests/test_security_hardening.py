@@ -212,17 +212,19 @@ class SupervisorHardeningTests(unittest.TestCase):
         finally:
             runner_saves.chmod_dirs_nofollow(cache_path)
 
-    def test_failed_spawn_releases_the_jail_and_only_traces_requested_dev_games(self):
+    def test_failed_spawn_releases_the_jail_and_separates_dev_and_store_traces(self):
         tree = stage_game(Path(self.tmp, "dev"), "probe")
-        for gid, backtraces, override, traced in (
-            ("dev:probe", False, False, False),
-            ("dev:probe", True, False, True),
-            ("dev:probe", False, True, True),
-            ("github:owner/probe/probe", True, True, False),
+        for gid, backtraces, override, expected in (
+            ("dev:probe", False, [], None),
+            ("dev:probe", True, [], "COUCHMIX_DEV_TRACE"),
+            ("dev:probe", False, ["COUCHMIX_DEV_TRACE=1"], "COUCHMIX_DEV_TRACE"),
+            ("dev:probe", False, ["COUCHMIX_CRASH_TRACE=1"], None),
+            ("github:owner/probe/probe", True, ["COUCHMIX_DEV_TRACE=1"], None),
+            ("itch:123", True, ["COUCHMIX_DEV_TRACE=1", "COUCHMIX_CRASH_TRACE=1"], "COUCHMIX_CRASH_TRACE"),
         ):
             with self.subTest(gid=gid, backtraces=backtraces, override=override):
                 self.sup.args.dev_backtraces = backtraces
-                self.sup.args.game_env = ["COUCHMIX_DEV_TRACE=1"] if override else []
+                self.sup.args.game_env = override
                 game = self.sup.new_game(
                     gid, gid, "default", "probe", str(self.sup.library.store.save_dir(gid)),
                     str(self.sup.library.store.cache_dir(gid)), manifest.load_tree(tree), str(tree),
@@ -234,8 +236,10 @@ class SupervisorHardeningTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "spawn failed"):
                         self.sup.spawn_game(game)
                 env = create_jail.call_args.kwargs["extra_env"]
-                self.assertEqual(env.get("COUCHMIX_DEV_TRACE"), "1" if traced else None)
-                self.assertEqual(game.dev_trace, traced)
+                for key in ("COUCHMIX_DEV_TRACE", "COUCHMIX_CRASH_TRACE"):
+                    self.assertEqual(env.get(key), "1" if expected == key else None)
+                self.assertEqual(game.dev_trace, expected == "COUCHMIX_DEV_TRACE")
+                self.assertEqual(game.crash_trace, expected == "COUCHMIX_CRASH_TRACE")
                 self.assertEqual(spawn.call_args.kwargs["stdin"], subprocess.DEVNULL)
                 self.assertIsNone(game.jail)
                 jail.close.assert_called_once_with()

@@ -70,6 +70,16 @@ class Encoding(unittest.TestCase):
             lines = [json.loads(line) for line in files["timeline.jsonl"].splitlines()]
             self.assertEqual(lines, rows[-len(lines):])
 
+    def test_game_aborts_use_the_caller_instead_of_the_libc_raise_site(self):
+        failure = {"trigger": "game_failure", "game_id": GAME, "reason": "crashed", "signal": "SIGABRT",
+                   "rc": 134, "fault_lib": "libc.so.6", "fault_offset": "0x000000000000aaaa"}
+        for offsets in ([], ["0x000000000000bbbb"], ["0x000000000000cccc"]):
+            incident = dict(failure, crash_offsets=offsets)
+            event, files = unpack(sentry.envelope(ID, 1000, [], {"os": {}, "hardware": {}}, [], incident, False))
+            self.assertEqual(event["fingerprint"][-1], offsets[0] if offsets else "134")
+            self.assertNotIn("fault_lib", event["tags"])
+            self.assertEqual(json.loads(files["failure.json"]), incident)
+
     def test_breadcrumb_times_preserve_silence_before_an_incident(self):
         rows = [{"t": 120, "service": "input", "kind": "pad_removed"}]
         context = {"os": {}, "hardware": {}}
@@ -351,3 +361,24 @@ class ServiceTests(AsyncCase):
         self.assertIsNone((await self.read())["boot_fault"])
         self.assertIsNone(Faults(self.results).boot)
         self.assertFalse(self.sent)
+
+    async def test_store_offsets_and_fault_library_are_rechecked_before_grouping(self):
+        await self.connect()
+        pc, offset = "0x000000000000ab12", "0x0000000000001234"
+        for game, runtime, lib, key in (
+                (GAME, "native", "libvulkan_panfrost.so", "libvulkan_panfrost.so+" + offset),
+                ("itch:23", "native", "private.so", pc),
+                ("dev:private", "native", "libvulkan_panfrost.so", "139"),
+                (GAME, "web", "libvulkan_panfrost.so", "139")):
+            self.service.on_supervisor({"event": "terminated", "reason": "crashed", "game": game,
+                                        "game_runtime": runtime, "rc": 139, "crash_offsets": [pc],
+                                        "fault_lib": lib, "fault_offset": offset,
+                                        "backtrace": [{"file": "/home/private/name"}]})
+            r = await self.call("report", trigger="game_failure", game=game, reason="crashed", restricted=True)
+            self.assertTrue(r["ok"])
+            self.assertEqual((await self.read())["state"], "sent")
+            event, files = unpack(self.sent[-1][-1])
+            self.assertNotIn(b"private", gzip.decompress(self.sent[-1][-1]))
+            self.assertEqual(event["fingerprint"][-1], key)
+            self.assertEqual("fault_lib" in event["tags"], key.endswith(offset))
+            self.assertEqual("crash_offsets" in json.loads(files["failure.json"]), key != "139")

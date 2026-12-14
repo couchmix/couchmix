@@ -35,6 +35,7 @@ from runner import device_profile, hardware, jail as cartjail, manifest as cartm
 from runner.saves import (PRESSURE_SCAN_INTERVAL, SaveWatch, below_reserve, cache_over, cache_usage,  # noqa: E402
                           data_over, data_usage, growth_over_reserve)
 from runner.audio_fader import GameAudioFader
+from runner.crash import store_trace
 from runner.diagnostics import ThreadSampler, launcher_identity, process_stat, symbolize_crash  # noqa: E402
 
 RAISE_RETRY_S = 0.1  # a raise that failed is tried once more after this
@@ -516,6 +517,8 @@ class Game:
         self.cgroup_frozen = False
         self.rumble_muted = False
         self.dev_trace = False
+        self.crash_trace = False
+        self.crash_evidence = {}
         self.web_runtime = None
         self.log_lock = threading.Lock()
         self.raise_pending = False  # first frame out, held below the launcher
@@ -1220,10 +1223,15 @@ class Supervisor:
             k, _, v = kv.partition("=")
             extra_env[k] = v
         trace_requested = extra_env.pop("COUCHMIX_DEV_TRACE", None) == "1"
+        store_requested = extra_env.pop("COUCHMIX_CRASH_TRACE", None) == "1"
         g.dev_trace = ((gid or "").startswith("dev:") and not man.static_elf and man.arch != "web"
                        and (trace_requested or getattr(self.args, "dev_backtraces", False)))
+        g.crash_trace = ((gid or "").startswith(("github:", "itch:")) and not man.static_elf and man.arch != "web"
+                         and (store_requested or getattr(self.args, "crash_traces", False)))
         if g.dev_trace:
             extra_env["COUCHMIX_DEV_TRACE"] = "1"
+        elif g.crash_trace:
+            extra_env["COUCHMIX_CRASH_TRACE"] = "1"
         if getattr(self, "vram_budget", 0) > 0:
             extra_env.setdefault("COUCHMIX_VRAM_BUDGET", str(self.vram_budget))
         extra_env.setdefault("COUCHMIX_HARDWARE_TIER", self.hardware_profile["tier"])
@@ -2023,10 +2031,14 @@ class Supervisor:
             step("read_oom_kills", lambda: self.read_oom_kills(game))
             step("read_mem_peak", lambda: self.read_mem_peak(game))
             step("read_tasks", lambda: self.read_tasks(game, ended=True))
-            def _symbolize():
-                if game.dev_trace and not game.kill_reason and cartjail.exit_reason(rc)[0]:
+            def _trace():
+                if game.kill_reason or not cartjail.exit_reason(rc)[0]:
+                    return
+                if game.dev_trace:
                     game.crash_frames = symbolize_crash(game, self.args.bwrap)
-            step("symbolize_crash", _symbolize)
+                elif game.crash_trace and game.jail.shim:
+                    game.crash_evidence = store_trace(game.log_path)
+            step("crash_trace", _trace)
         finally:
             game.exited.set()
             game.save_scan.set()
@@ -2181,8 +2193,10 @@ class Supervisor:
             self.save_failures(game.cart)
             self.add_playtime(game, self.behind(game))
             ran_s = time.monotonic() - game.started
+            evidence = game.crash_evidence if reason == "crashed" else {}
             rec = self.events.write("terminated", cart=game.cart, game=game.game_id, rc=rc, reason=reason,
                                     detail=detail, ran_s=ran_s, memory_peak=game.mem_peak, **game.launch_metadata(),
+                                    **evidence,
                                     tasks_peak=game.tasks_peak, tasks_refused=game.tasks_refused,
                                     **({"after": after} if after else {}),
                                     **({} if game.proc else {"started": False}),
@@ -2200,7 +2214,7 @@ class Supervisor:
                 game.rumble_muted = False
             self.write_pidfile()
             self.broadcast({"event": "terminated", "cart": rec["cart"], "game": game.game_id,
-                            "reason": reason, "detail": detail, **game.launch_metadata(),
+                            "reason": reason, "detail": detail, **game.launch_metadata(), **evidence,
                             **{k: rec[k] for k in ("t", "rc", "ran_s", "memory_peak", "tasks_peak",
                                                   "tasks_refused", "consecutive_failures")},
                             **({"run": game.stem} if (game.game_id or "").startswith("dev:") and game.stem else {}),
@@ -3129,6 +3143,8 @@ def arg_parser():
     p.add_argument("--fullscreen", action="store_true", help="make game windows fullscreen")
     p.add_argument("--dev-backtraces", action="store_true",
                    help="symbolize local developer games' crashes for couchmix dev")
+    p.add_argument("--crash-traces", action="store_true",
+                   help="opt in to raw crash offsets for dynamically linked store games")
     p.add_argument("--game-env", action="append", default=[], help="KEY=VALUE for the game")
     p.add_argument("--video-driver", default="wayland" if os.environ.get("WAYLAND_DISPLAY") else "",
                    help="SDL video driver for games (default: wayland when WAYLAND_DISPLAY is set)")

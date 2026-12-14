@@ -11,7 +11,7 @@ and cgroup namespaces: /usr read-only, the game's directory read-only at /app,
 its saves at /save, shared downloads at /data, its shader cache at /var/cache/mesa (when it's given
 one), a tmpfs /tmp, the GPU's nodes, its pads (the clones in
 /dev/couchmix-pads, as /dev/input), the Wayland and PipeWire PulseAudio
-(pulse/native) sockets. Developer launches may also load a crash tracer. No capabilities, and a
+(pulse/native) sockets. Native launches may also load a crash tracer. No capabilities, and a
 seccomp filter on top. Needs bubblewrap and python3-seccomp. Online launches
 also use pasta, iproute2 and libnftables to configure the private network.
 """
@@ -293,9 +293,14 @@ class Jail:
         self.extra_env.pop("LD_PRELOAD", None)
         if man.static_elf or self.web_runtime:
             self.extra_env.pop("COUCHMIX_DEV_TRACE", None)
+            self.extra_env.pop("COUCHMIX_CRASH_TRACE", None)
         self.shim = None
-        if self.extra_env.get("COUCHMIX_DEV_TRACE") == "1":
+        self.dev_trace = self.extra_env.get("COUCHMIX_DEV_TRACE") == "1"
+        if self.dev_trace or self.extra_env.get("COUCHMIX_CRASH_TRACE") == "1":
             self.shim = shim or find_shim(self.environ)
+            if not self.shim or not os.path.isfile(self.shim):
+                self.shim = None
+                self.extra_env.pop("COUCHMIX_CRASH_TRACE", None)
         self.uid, self.gid = os.getuid(), os.getgid()
         try:
             self.user = pwd.getpwuid(self.uid).pw_name
@@ -451,7 +456,8 @@ class Jail:
         # the loopback bus handles Home-menu fades.
         a += ["--ro-bind-try", os.path.join(self.runtime_dir(), "pulse", "native"), f"{rt}/pulse/native"]
         if self.shim:
-            a += ["--ro-bind", self.shim, JAIL_SHIM]
+            # A store game should still start if an update removes the tracer.
+            a += ["--ro-bind" if self.dev_trace else "--ro-bind-try", self.shim, JAIL_SHIM]
         if self.vram_layer:
             library, manifest = self.vram_layer
             a += ["--ro-bind", library, f"/run/couchmix/{VRAM_LIBRARY}",
@@ -472,7 +478,7 @@ class Jail:
         here; release() ends it once the game has. Raises
         wayland.WaylandError if the compositor won't make one, or
         RuntimeError if a requested tool is missing."""
-        if self.extra_env.get("COUCHMIX_DEV_TRACE") == "1" and not self.shim:
+        if self.dev_trace and not self.shim:
             raise RuntimeError("the requested development tracer couchmix-shim.so isn't installed")
         if self.data_dir:
             os.makedirs(self.data_dir, mode=0o755, exist_ok=True)

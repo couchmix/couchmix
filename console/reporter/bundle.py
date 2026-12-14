@@ -12,6 +12,7 @@ import stat
 import time
 
 from library.registry import canonical_id
+from runner.crash import checked_trace
 
 from .recorder import THROTTLE, WINDOW, memory, read
 
@@ -334,6 +335,8 @@ def _failure(incident):
     if trigger == "game_failure":
         out.update(_numbers(incident, "ran_s memory_peak tasks_peak tasks_refused consecutive_failures"))
         out.update(_present(reason=_enum(incident.get("reason"), REASONS)))
+        if out.get("game_runtime") == "native" and out.get("reason") == "crashed":
+            out.update(checked_trace(incident))
         rc = incident.get("rc")
         if type(rc) is int and -64 <= rc <= 255:
             out["rc"] = rc

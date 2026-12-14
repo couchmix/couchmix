@@ -83,7 +83,8 @@ class ReportPageTests(unittest.TestCase):
             self.assertNotIn("/report/", sitemap)
             self.assertIn("https://couchmix.gg/privacy/", sitemap)
             privacy = (build.DIST / "privacy/index.html").read_text()
-            for disclosure in ("Sentry", "30 days", "deletion", "GPS", "IP address", "PINs"):
+            for disclosure in ("Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS", "IP address", "PINs",
+                               "optional crash tracing", "software library name"):
                 self.assertIn(disclosure, privacy)
 
             os.environ["COUCHMIX_SENTRY_WEB_DSN"] = ""

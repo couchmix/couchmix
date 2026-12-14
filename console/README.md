@@ -403,3 +403,48 @@ and the three attachments. When promoting a bug through Sentry's GitHub
 integration, write a public reproduction summary and omit private reports,
 attachments, email addresses and phone links. A reporter who supplied a
 GitHub handle for updates can be mentioned on the issue.
+
+### Optional native crash traces
+
+Store crash tracing is off by default. On a test image, add
+`--crash-traces` to the supervisor command or pass
+`--game-env COUCHMIX_CRASH_TRACE=1`. Only dynamically linked GitHub and
+itch.io games get the optional preload. Missing shims leave games playable.
+Developer tracing still requires its shim and keeps local symbolization and
+line buffering. Developer frames never enter reports.
+
+For a fatal signal the shim records up to 25 executable file offsets. If the
+faulting instruction belongs to a shared library, it checks the mappings at
+the time of the fault, including libraries opened after launch. The
+supervisor reads at most 8 KiB from that run's log and the reporter checks
+the offsets and recognized library names again. Only those fields can
+enter a report. The fingerprint uses the library and offset, then the first
+game offset if available, and finally the exit status. For an abort
+delivered by libc, grouping skips the shared signal delivery routine
+and uses the game caller or exit status. A game's log can
+imitate a marker, so treat offsets as diagnostic hints.
+
+Static executables and web games skip preloading. Engines such as Godot may
+install a different handler. An x86-64 build without frame pointers may
+only yield the faulting address. A missing trace leaves normal crash
+detection, exit details and the timeline intact.
+
+Before turning this on in release images, check each of Pi 5, ROCK 5C and
+x86-64 with representative SDL2, Vulkan, Godot and Unity or custom store
+games. Compare the same builds with tracing off and on. Exercise repeated
+launch, play, suspend, resume, exit and return to Home, then run a sustained
+session and compare crashes, memory, responsiveness and frame timing.
+Use a controlled crash fixture to check later-loaded libraries, signal
+reporting, privacy and clean recovery. Keep the default off until the
+reporting release is stable and the board checks pass.
+
+Initial verification covered 96 x86-64 launches across SDL2, SDL3,
+headless Godot and a custom Vulkan workload. The 88 traced launches
+included 108 SDL pause/resume cycles. These were software-rendered runs.
+Uncapped multithreaded llvmpipe hit harness deadlines. At a comparable
+frame count, the untraced GL run also exceeded the 15-second shutdown
+deadline. All six bounded repeats passed. Orange Pi 5B and Orange Pi 6
+each passed 80 isolated AArch64 probes for normal buffering, engine and
+chained signal handlers, reused save file descriptors, executable crashes
+and a late-loaded test library with the board's Mesa filename.
+The Pi 5, ROCK 5C and physical GPU matrix remains open.

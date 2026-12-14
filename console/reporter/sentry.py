@@ -66,8 +66,18 @@ def envelope(event_id, timestamp, metrics, context, timeline, failure, offline, 
     version = os.get("version") or "unknown"
     reason = failure.get("reason") or trigger
     game = failure.get("game_id") or "unknown"
+    fault_key = str(failure.get("rc", "unknown"))
+    fault_lib = failure.get("fault_lib")
+    # libc delivers SIGABRT for many unrelated game assertions. Keep the
+    # original evidence, but group those crashes by the game's call site.
+    if failure.get("signal") == "SIGABRT" and (fault_lib or "").startswith("libc.so"):
+        fault_lib = None
+    if fault_lib:
+        fault_key = fault_lib + "+" + failure["fault_offset"]
+    elif failure.get("crash_offsets"):
+        fault_key = failure["crash_offsets"][0]
     group = {
-        "game_failure": ["game-failure", game, reason, str(failure.get("rc", "unknown"))],
+        "game_failure": ["game-failure", game, reason, fault_key],
         "boot_fault": ["boot-fault", failure.get("unit") or "unknown", board],
         "rollback": ["update-rollback", failure.get("failed_version") or "unknown", board],
         "manual": ["manual-report", event_id],
@@ -75,6 +85,7 @@ def envelope(event_id, timestamp, metrics, context, timeline, failure, offline, 
     tags = {"report_ref": reference(event_id), "trigger": trigger, "board": board, "os_version": version,
             "kernel": os.get("kernel"), "slot": os.get("slot"), "reason": reason,
             "game_id": failure.get("game_id"), "game_runtime": failure.get("game_runtime"),
+            "fault_lib": fault_lib,
             "throttled": hardware.get("throttled"), "offline_queued": offline}
     channel = os.get("channel")
     # A previous boot has a different monotonic origin. Keep its relative

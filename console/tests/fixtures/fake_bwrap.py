@@ -131,6 +131,10 @@ def game():
             break
         if frame == 1 and mode in ("crash", "trap"):
             os.kill(os.getpid(), signal.SIGSEGV)
+        if frame == 1 and mode == "store_trace":
+            print("couchmix-backtrace: 0000000000001234", flush=True)
+            print("couchmix-fault-lib: libvulkan_panfrost.so 0x0000000000004321", flush=True)
+            os.kill(os.getpid(), signal.SIGSEGV)
         if frame == 3 and mode == "crash_after_log":
             print(f"{cmd[0]}: error while loading shared libraries: liblate.so.1: cannot open shared object "
                   "file: No such file or directory", flush=True)
