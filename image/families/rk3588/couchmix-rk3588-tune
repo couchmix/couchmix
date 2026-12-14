@@ -56,7 +56,7 @@ tune_zram() {
     local sys_root=${SYSFS_ROOT:-/sys} proc_root=${PROC_ROOT:-/proc}
     local swaps="$proc_root/swaps" zram="$sys_root/block/zram0"
     local mem_kb zram_bytes max_bytes algos
-    if [ -s "$swaps" ] && [ "$(wc -l < "$swaps")" -gt 1 ]; then
+    if [ -r "$swaps" ] && [ "$(wc -l < "$swaps")" -gt 1 ]; then
         return 0
     fi
     if [ ! -e "$zram/disksize" ]; then

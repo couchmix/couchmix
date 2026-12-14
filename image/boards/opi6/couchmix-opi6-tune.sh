@@ -41,7 +41,7 @@ write_if "$thp/hugepages-2048kB/enabled" inherit
 # 2. Compressed LZ4 ZRAM swap (up to half of RAM, capped at 4 GiB) if no swap exists.
 swaps="$PROC_ROOT/swaps"
 zram="$SYSFS_ROOT/block/zram0"
-if [ ! -s "$swaps" ] || [ "$(wc -l <"$swaps")" -le 1 ]; then
+if [ ! -r "$swaps" ] || [ "$(wc -l <"$swaps")" -le 1 ]; then
     if [ -e "$zram/disksize" ] || modprobe zram num_devices=1 2>/dev/null; then
         if [ -w "$zram/disksize" ] && [ "$(cat "$zram/disksize" 2>/dev/null || echo 0)" = 0 ]; then
             mem_kb=$(awk '/^MemTotal:/ {print $2; exit}' "$PROC_ROOT/meminfo" 2>/dev/null || echo 0)

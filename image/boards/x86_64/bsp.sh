@@ -3,6 +3,9 @@
 # EFI binaries follow Debian's security updates on every fresh release build.
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
+board_dir=$CM_REPO/image/boards/x86_64
+# shellcheck source=image/families/lib.sh
+source "$CM_REPO/image/families/lib.sh"
 # Track Debian trixie-backports for the signed PC kernel and firmware so newer
 # x86_64 Wi-Fi/BT cards (e.g. MediaTek MT7902) and GPUs work out of the box.
 cat >/etc/apt/preferences.d/55-couchmix-x86-hardware <<'PIN'
@@ -24,7 +27,10 @@ for pkg in linux-image-amd64 firmware-mediatek; do
         exit 1
     fi
 done
-install -D -m 644 "$CM_REPO/image/boards/x86_64/grub.cfg.in" /usr/local/lib/couchmix-updater/grub.cfg.in
+install -D -m 644 "$board_dir/grub.cfg.in" /usr/local/lib/couchmix-updater/grub.cfg.in
+install -D -o root -g root -m 0755 "$board_dir/couchmix-x86-tune.sh" /usr/local/libexec/couchmix-x86-tune
+install_rootfs_tree "$board_dir/rootfs"
+systemctl --no-reload enable couchmix-x86-tune.service
 # The pristine image is also the OTA payload. Every installed slot carries
 # the marker, independently of the first-boot actions of the live installer.
 install -d /var/lib/couchmix

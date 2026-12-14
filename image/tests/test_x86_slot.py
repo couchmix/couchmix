@@ -243,3 +243,84 @@ class CommittedSlotRecovery(unittest.TestCase):
                 slot.run("confirm")
             self.assertEqual(slot.read_env(primary)["committed_slot"], "A")
             self.assertEqual(slot.read_env(backup)["backup_record"], "CMXA")
+
+
+class X86PerformanceTuning(unittest.TestCase):
+    def test_x86_tune_script_and_bsp_wiring(self):
+        board_dir = TOOL.parent
+        tune = board_dir / "couchmix-x86-tune.sh"
+        rootfs = board_dir / "rootfs"
+        subprocess.run(["bash", "-n", str(board_dir / "bsp.sh")], check=True)
+        subprocess.run(["/bin/sh", "-n", str(tune)], check=True)
+        bsp = (board_dir / "bsp.sh").read_text()
+        self.assertIn('install_rootfs_tree "$board_dir/rootfs"', bsp)
+        self.assertIn("couchmix-x86-tune.service", bsp)
+        sysctl = (rootfs / "etc/sysctl.d/60-couchmix-x86-perf.conf").read_text()
+        self.assertIn("kernel.sched_autogroup_enabled = 0", sysctl)
+        self.assertIn("vm.page-cluster = 0", sysctl)
+        self.assertIn("vm.dirty_bytes = 134217728", sysctl)
+        unit = (rootfs / "etc/systemd/system/couchmix-x86-tune.service").read_text()
+        self.assertIn("ExecStart=/usr/local/libexec/couchmix-x86-tune", unit)
+        # Boot script must stay scoped to memory/ZRAM (no unconditional CPU governor or C-state clamp).
+        non_comments = "\n".join(
+            ln for ln in tune.read_text().splitlines() if not ln.lstrip().startswith("#")
+        )
+        self.assertNotIn("scaling_governor", non_comments)
+        self.assertNotIn("scaling_min_freq", non_comments)
+        self.assertNotIn("cpuidle", non_comments)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            thp = root / "sys/kernel/mm/transparent_hugepage"
+            thp.mkdir(parents=True)
+            for name, initial in (("enabled", "madvise\n"), ("defrag", "madvise\n"), ("shmem_enabled", "never\n")):
+                (thp / name).write_text(initial)
+
+            proc = root / "proc"
+            (proc / "sys/vm").mkdir(parents=True)
+            (proc / "sys/vm/page-cluster").write_text("3\n")
+            (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n")
+            (proc / "meminfo").write_text("MemTotal:       14097408 kB\n")
+
+            calls = root / "calls.log"
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # Mock modprobe to create sys/block/zram0 on demand, like zram.ko does.
+            modprobe = bin_dir / "modprobe"
+            modprobe.write_text(
+                "#!/bin/sh\n"
+                f'echo modprobe "$*" >> "{calls}"\n'
+                f'mkdir -p "{root}/sys/block/zram0"\n'
+                f'printf "[lz4] lz4hc zstd deflate\\n" > "{root}/sys/block/zram0/comp_algorithm"\n'
+                f'printf "0\\n" > "{root}/sys/block/zram0/disksize"\n'
+            )
+            modprobe.chmod(0o755)
+            for tool in ("mkswap", "swapon"):
+                t = bin_dir / tool
+                t.write_text(f'#!/bin/sh\necho {tool} "$*" >> "{calls}"\n')
+                t.chmod(0o755)
+
+            env = {
+                "PATH": f"{bin_dir}:/usr/bin:/bin",
+                "SYSFS_ROOT": str(root / "sys"),
+                "PROC_ROOT": str(proc),
+            }
+            subprocess.run(["/bin/sh", str(tune)], env=env, check=True)
+
+            self.assertEqual((thp / "enabled").read_text().strip(), "always")
+            self.assertEqual((thp / "defrag").read_text().strip(), "defer+madvise")
+            self.assertEqual((thp / "shmem_enabled").read_text().strip(), "within_size")
+            zram = root / "sys/block/zram0"
+            self.assertEqual((zram / "comp_algorithm").read_text().strip(), "lz4")
+            self.assertEqual((zram / "disksize").read_text().strip(), str(4 * 1024 * 1024 * 1024))
+            self.assertEqual((proc / "sys/vm/page-cluster").read_text().strip(), "0")
+            self.assertEqual(calls.read_text().splitlines(), [
+                "modprobe zram num_devices=1",
+                "mkswap -q /dev/zram0",
+                "swapon -p 100 /dev/zram0",
+            ])
+
+            # Active swap makes a second run idempotent (no second modprobe/mkswap/swapon).
+            (proc / "swaps").write_text("Filename\tType\tSize\tUsed\tPriority\n/dev/zram0\tpartition\t4194300\t0\t100\n")
+            subprocess.run(["/bin/sh", str(tune)], env=env, check=True)
+            self.assertEqual(len(calls.read_text().splitlines()), 3)

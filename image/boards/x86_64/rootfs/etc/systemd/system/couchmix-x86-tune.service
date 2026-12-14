@@ -1,0 +1,12 @@
+[Unit]
+Description=Couchmix x86_64 memory and ZRAM tuning
+After=local-fs.target
+Before=getty@tty1.service multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/couchmix-x86-tune
+
+[Install]
+WantedBy=multi-user.target
