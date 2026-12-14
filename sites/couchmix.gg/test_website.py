@@ -78,14 +78,9 @@ class ReportPageTests(unittest.TestCase):
             self.assertIn('content="noindex,nofollow"', head)
             self.assertNotIn("capture=", html)
             self.assertNotIn("https://", html.replace(self.origin, ""))
-            self.assertIn('href="../privacy/"', html)
+            self.assertRegex(html, r'href="\.\./privacy/"[^>]*>Privacy</a>')
             sitemap = (build.DIST / "sitemap.xml").read_text()
             self.assertNotIn("/report/", sitemap)
-            self.assertIn("https://couchmix.gg/privacy/", sitemap)
-            privacy = (build.DIST / "privacy/index.html").read_text()
-            for disclosure in ("Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS", "IP address", "PINs",
-                               "optional crash tracing", "software library name"):
-                self.assertIn(disclosure, privacy)
 
             os.environ["COUCHMIX_SENTRY_WEB_DSN"] = ""
             self.assertFalse(build.build(check=True, site_url="https://couchmix.gg/"))
@@ -99,6 +94,22 @@ class ReportPageTests(unittest.TestCase):
             with self.subTest(value=value), mock.patch.dict(os.environ, {"COUCHMIX_SENTRY_WEB_DSN": value}):
                 with self.assertRaises(ValueError):
                     build.report_client()
+
+
+class PrivacyPageTests(unittest.TestCase):
+    def test_footer_and_privacy_statement(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "DIST", Path(tmp) / "dist"):
+            build.build(site_url="https://couchmix.gg/")
+            home = (build.DIST / "index.html").read_text()
+            self.assertIn('href="privacy/">Privacy</a>', home.split("<footer", 1)[1])
+            self.assertIn("https://couchmix.gg/privacy/", (build.DIST / "sitemap.xml").read_text())
+            privacy = (build.DIST / "privacy/index.html").read_text()
+            self.assertIn("<title>Privacy — Couchmix</title>", privacy)
+            statement = privacy.split("<main", 1)[1].split("</main>", 1)[0]
+            for disclosure in ("play history", "GeoJS", "itch.io", "GitHub Pages", "dev kit", "analytics",
+                               "Sentry", "30 days", "up to 90 days", "trial", "deletion", "GPS", "IP address", "PINs",
+                               "optional crash tracing", "software library name"):
+                self.assertIn(disclosure, statement)
 
 
 class OfferExtractionTests(unittest.TestCase):

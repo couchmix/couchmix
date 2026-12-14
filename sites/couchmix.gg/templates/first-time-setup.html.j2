@@ -5,7 +5,7 @@
   <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
 {% endblock %}
 {% block content %}
-  <main class="container hw-main first-setup" id="setup" tabindex="-1">
+  <main class="container hw-main" id="setup" tabindex="-1">
     <header class="hw-hero card--tangerine">
       <h1 class="hw-hero__title">First-time setup</h1>
       <p class="hw-hero__lead">After you <a class="inline-link" href="{{ guides_url }}">install Couchmix</a>, set up your player and play your first game.</p>
@@ -32,7 +32,7 @@
         </div>
         <p>For a DualShock 4, hold Share and PS together with the controller off. When the TV shows your controller, press the indicated confirm button to continue.</p>
 
-        <details id="usb-installer" class="setup-installer">
+        <details id="usb-installer" class="manual-disclosure">
           <summary>Starting a PC from USB?</summary>
           <p>On the <strong>Install Couchmix</strong> screen, choose how to run it.</p>
           <ul>

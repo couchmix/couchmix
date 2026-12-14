@@ -1,33 +1,42 @@
 {% extends "base.html.j2" %}
-{% set title = "Report privacy — Couchmix" %}
-{% set description = "What your console shares when you report a problem, how we use those details and how to request deletion." %}
+{% set title = "Privacy — Couchmix" %}
+{% set description = "What Couchmix keeps on your console, which services it contacts and what you share when you report a problem." %}
 {% block page_styles %}
   <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
 {% endblock %}
 {% block content %}
-  <main class="container hw-main first-setup" id="privacy" tabindex="-1">
+  <main class="container hw-main" id="privacy" tabindex="-1">
     <header class="hw-hero card--emerald">
-      <h1 class="hw-hero__title">Report privacy</h1>
-      <p class="hw-hero__lead">You decide when to send a report. Couchmix uses the details you share to investigate problems and follow up with you.</p>
+      <h1 class="hw-hero__title">Privacy</h1>
+      <p class="hw-hero__lead">You don’t need a Couchmix account to play. Your profiles, game saves and play history stay on your console.</p>
     </header>
+
     <div class="manual-body">
-      <section>
-        <h2>What your console sends</h2>
-        <p>When you choose <strong>Send report</strong> or <strong>Report a problem</strong>, your console shares its hardware and software versions, the affected game and any error codes. It includes up to two minutes of readings and events, such as temperature, memory use and controller disconnects. It can also report a service restart or a failed update.</p>
-        <p>On consoles with optional crash tracing enabled, a crash report can also include a software library name and numbers that identify where the game failed. It excludes source file paths and memory contents.</p>
-        <p>Diagnostics exclude Wi-Fi names and passwords, MAC and IP addresses, device identifiers, saves, account details, profile names, PINs, individual button presses, screenshots and game output.</p>
-        <p>If your console is offline, it saves the report locally and retries for up to 72 hours. With parental restrictions active, players can still send diagnostics after a failure. The console hides manual reporting and the phone link.</p>
+      <section id="console">
+        <h2>When you go online</h2>
+        <p>Couchmix uses GitHub for games and updates, GNOME to check your connection and GeoJS to set your time zone by IP address.</p>
+        <p>When you link itch.io, your browser briefly stores pairing details. Your console keeps a token to download games you own.</p>
+        <p>Online games can share data with their developers. You can block internet access on each game’s page.</p>
       </section>
-      <section>
-        <h2>What you can add by phone</h2>
-        <p>The QR code links your note to the console report. You can include a photo. Your browser removes the original file name and camera metadata, including GPS coordinates, before sending it. Check for personal information visible in the picture or written in your note.</p>
-        <p>If you want updates, you can leave an email address or GitHub username. We may mention your username on a public GitHub issue about the bug. Choose email if you prefer a private reply.</p>
+
+      <section id="websites">
+        <h2>Websites and dev kit</h2>
+        <p>Our sites use no tracking cookies or analytics. GitHub Pages hosts them and <a href="https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages#data-collection">logs IP addresses for security</a>.</p>
+        <p>The dev kit sends test builds over your local network. You choose when to publish to GitHub or itch.io.</p>
       </section>
-      <section>
-        <h2>Storage and deletion</h2>
-        <p>We use Sentry to receive reports and phone submissions. Sentry processes your IP address to receive each submission. We configure it to remove IP addresses and inferred locations from stored events.</p>
-        <p>Sentry normally keeps console events for 30 days on its free plan. It can keep report data for up to 90 days depending on the type of data and whether a trial or paid plan is active.</p>
-        <p>To request deletion, send a private message to a moderator on <a href="{{ discord_url }}">Couchmix Discord</a>. Include the report code shown on your console and the contact information you provided, if any. Keep these details out of public channels.</p>
+
+      <section id="reports">
+        <h2>Problem reports</h2>
+        <p>Your console sends diagnostics to Sentry only when you report a problem. We use them to fix bugs and follow up with you.</p>
+        <details class="manual-disclosure">
+          <summary>What happens to a report?</summary>
+          <p>Reports include hardware and software versions, the affected game, errors and up to two minutes of system activity. With optional crash tracing, they can include the software library name and where the code failed.</p>
+          <p>Diagnostics exclude profiles, saves, PINs, Wi-Fi names and passwords, account details, device IDs, IP and MAC addresses, button presses, screenshots and game output.</p>
+          <p>If you’re offline, your console retries for up to 72 hours. Parental controls allow reports after failures but hide manual reporting and the phone link.</p>
+          <p>You can add a note and photo by phone. Your browser removes the filename and camera data, including GPS coordinates. For a private reply, use email. If you share your GitHub username, we may mention it in a public issue.</p>
+          <p>Sentry receives your IP address but strips it and your location before storing reports. It normally keeps console reports for 30 days. On a trial or paid plan, it may keep some data for up to 90 days.</p>
+        </details>
+        <p id="contact">To request deletion, send your report code privately to a <a href="{{ discord_url }}">Couchmix Discord</a> moderator.</p>
       </section>
     </div>
   </main>

@@ -300,7 +300,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     render("devices/guides/index.html", "directory.html.j2", "directory", "guides", "device guides",
            guides=guides, type_icons=TYPE_ICONS)
     render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
-    render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "report privacy")
+    render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
     redirect("developers/", DEVELOPER_URL + "docs/")
     pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(invite_url=DISCORD_INVITE_URL)
     listings = {device["slug"]: device for device in devices if "shop" in device}

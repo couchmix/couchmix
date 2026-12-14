@@ -187,25 +187,25 @@
   text-decoration: underline;
 }
 
-.first-setup {
-  max-width: 48rem;
-  gap: 2rem;
-}
-
-.setup-installer {
+.manual-disclosure {
   margin-top: 1rem;
-  padding: .75rem 1rem;
+  padding-inline: 1rem;
   border-radius: .5rem;
   background: var(--surface);
 }
 
-.setup-installer summary {
+.manual-disclosure summary {
+  display: flex;
+  align-items: baseline;
+  gap: .5rem;
+  margin-inline: -1rem;
+  padding: .75rem 1rem;
   cursor: pointer;
   font-weight: 800;
 }
 
-.setup-installer[open] summary {
-  margin-bottom: .75rem;
+.manual-disclosure[open] {
+  padding-bottom: .75rem;
 }
 
 .manual-tip {
