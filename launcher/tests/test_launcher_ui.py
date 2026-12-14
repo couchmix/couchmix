@@ -117,23 +117,27 @@ class Headless(Driver, unittest.TestCase):
 
     def test_held_game_pulses_while_its_neighbor_stays_still(self):
         self.ready()
-        self.draw()
         tiles = self.continue_playing_tiles()
 
         def width(tile):
             left, _, right, _ = self.box(tile)
             return right - left
 
-        # Observe two crests and the trough between them without another press.
+        # Focus entry does a single bounce pulse while neighbors stay still,
+        # then settles to a fixed width with no idle animation running.
         neighbor = width(tiles[1])
-        for reached in (lambda: width(tiles[0]) > 267, lambda: width(tiles[0]) < 260,
-                        lambda: width(tiles[0]) > 267):
-            self.assertTrue(self.pump(reached, timeout=3))
-            self.assertAlmostEqual(width(tiles[1]), neighbor)
-            left, _, right, _ = self.box(tiles[0])
-            self.assertAlmostEqual((left + right) / 2, sum(self.box(tiles[0].parentItem())[::2]) / 2, delta=0.01)
+        self.assertTrue(self.pump(lambda: width(tiles[0]) > 265, timeout=1))
+        self.assertAlmostEqual(width(tiles[1]), neighbor)
+        left, _, right, _ = self.box(tiles[0])
+        self.assertAlmostEqual((left + right) / 2, sum(self.box(tiles[0].parentItem())[::2]) / 2, delta=0.01)
+        self.assertTrue(self.pump(lambda: "focusPulse" not in self.backend.anims and width(tiles[0]) < 260, timeout=1))
+        self.assertAlmostEqual(width(tiles[1]), neighbor)
+
+        # Moving focus triggers the one-shot bounce on the new tile, then settles.
         self.tap("right")
-        self.assertTrue(self.pump(lambda: width(tiles[1]) > 267, timeout=3))
+        self.assertTrue(self.pump(lambda: width(tiles[1]) > 265, timeout=1))
+        self.assertAlmostEqual(width(tiles[0]), neighbor)
+        self.assertTrue(self.pump(lambda: "focusPulse" not in self.backend.anims and width(tiles[1]) < 260, timeout=1))
         self.assertAlmostEqual(width(tiles[0]), neighbor)
 
 
@@ -225,63 +229,247 @@ class Headless(Driver, unittest.TestCase):
         self.assertEqual(self.logged("hidden_frame"), [])
 
     def test_home_and_focus_do_not_repaint_cached_canvases(self):
-        """Focus changes, Home/Resume and theme switches reuse unchanged covers."""
+        """Focus changes, Home/Resume and theme switches reuse cached covers."""
         self.start_fake(play_seconds=30)
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"))
         self.look("dark")
         self.draw()
 
-        paints = []
-
-        def watch(item):
-            if hasattr(item, "painted") and item.property("specKey") is not None:
-                item.painted.connect(lambda: paints.append(item))
-                return 1
-            return sum(watch(child) for child in item.childItems())
-
-        self.assertGreater(watch(self.view.rootObject()), 0)
+        prov = self.backend.cover_provider
+        self.assertGreater(prov.requests, 0)
+        base = prov.requests
         wallpaper_paints = []
         self.item("wallpaperArt").painted.connect(lambda: wallpaper_paints.append(True))
-        # Moving focus on Home scales tiles without repainting covers or paper.
+        # Moving focus on Home scales tiles without re-rasterizing covers or paper.
         self.tap("right")
         self.draw()
         self.tap("left")
         self.draw()
-        self.assertFalse(paints)
+        self.assertEqual(prov.requests, base)
         self.assertFalse(wallpaper_paints)
 
         # First Home after launching the already-first game only adds the
-        # Suspended badge: unchanged covers do not repaint.
+        # Suspended badge: unchanged covers stay in Qt's texture cache.
         self.tap("a")
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
-        paints.clear()
         self.fake_call({"cmd": "home"})
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.logged("painted")
                                   and self.logged("painted")[-1]["state"] == "paused"))
         self.draw()
-        self.assertFalse(paints)
+        self.assertEqual(prov.requests, base)
 
         # Second Home after Resume also reuses the covers.
         self.tap("a")
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
-        paints.clear()
         self.fake_call({"cmd": "home"})
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.backend.look_ == "content"))
         self.draw()
-        self.assertFalse(paints)
+        self.assertEqual(prov.requests, base)
 
-        # Switching appearance updates the page without repainting the covers.
-        paints.clear()
+        # Switching appearance updates the page without re-rasterizing covers.
         self.look("light")
         self.draw()
         self.assertEqual(self.item("pageBackground").property("color").name(), "#f4f5f7")
         self.assertTrue(wallpaper_paints, "the paper has a different palette")
-        self.assertFalse(paints)
+        self.assertEqual(prov.requests, base)
 
         self.fake_call({"cmd": "quit"})
         self.assertTrue(self.pump(lambda: la.state == "idle" and la.look() == "content", timeout=8))
         self.assertEqual(self.logged("hidden_frame"), [])
+
+    def test_release_skips_refresh_and_home_return_keeps_delegates(self):
+        la = self.ready()
+        self.draw()
+        before = self.continue_playing_tiles()
+        prov = self.backend.cover_provider
+        base_requests = prov.requests
+
+        refreshes = []
+        orig_refresh = self.backend.refresh
+        def count_refresh(*a, **kw):
+            refreshes.append(1)
+            return orig_refresh(*a, **kw)
+        self.backend.refresh = count_refresh
+        try:
+            self.input({"event": "release", "t": time.monotonic(), "action": "right", "slot": 0, "key": "test-pad"})
+            self.assertEqual(refreshes, [], "button release must not trigger refresh()")
+        finally:
+            self.backend.refresh = orig_refresh
+
+        # Open a game page and return to Home: shelf delegates and cover textures stay intact.
+        self.tap("start")
+        self.tap("b")
+        la.open_game(la.games[0]["id"])
+        self.assertTrue(self.pump(lambda: la.screen == "game"))
+        self.draw()
+        self.tap("b")
+        self.assertTrue(self.pump(lambda: la.screen == "home"))
+        self.draw()
+        self.assertEqual(self.continue_playing_tiles(), before)
+        self.assertEqual(prov.requests, base_requests)
+
+    def test_settings_reuses_delegates_and_download_tick_keeps_discover_cover(self):
+        la = self.ready()
+        self.assertEqual(self.backend.cover_loader._max_cached, 24)
+
+        def section_items():
+            return [ch for ch in self.item("setSections").childItems() if ch.objectName() == "setSection"]
+
+        # Settings reuses section delegates across presses and across close/reopen.
+        la.open_settings()
+        self.assertTrue(self.pump(lambda: la.screen == "settings"))
+        self.draw()
+        sections = section_items()
+        self.assertGreaterEqual(len(sections), 5)
+        self.tap("down", 2)
+        self.draw()
+        self.assertEqual(section_items(), sections)
+        self.tap("up", 2)
+        self.draw()
+        self.assertEqual(section_items(), sections)
+        self.tap("b")
+        self.assertTrue(self.pump(lambda: la.screen == "home"))
+        la.open_settings()
+        self.assertTrue(self.pump(lambda: la.screen == "settings"))
+        self.draw()
+        self.assertEqual(section_items(), sections)
+        self.tap("b")
+        self.assertTrue(self.pump(lambda: la.screen == "home"))
+
+        # A downloading Discover game keeps its cached catalog cover across progress ticks.
+        cover_path = os.path.join(self.tmp, "discover-cover.png")
+        from PySide6.QtGui import QColor, QImage
+        img = QImage(32, 32, QImage.Format.Format_ARGB32)
+        img.fill(QColor("#e84393"))
+        self.assertTrue(img.save(cover_path))
+        gid = "github:studio/discover-dl"
+        la.discover = [{"id": gid, "name": "Discover DL", "cover_ref": "abc123", "state": "not_installed"}]
+        la.cover_cache[(gid, "abc123")] = (cover_path, la.clock())
+        self.backend.on_sup({"event": "download", "id": gid, "state": "downloading", "got": 100, "total": 1000})
+        self.backend.refresh()
+        self.draw()
+        disc_row = next(r for s in self.backend.shelves_ for r in s.rows if r["key"] == f"game:{gid}")
+        self.assertTrue(disc_row["hasArtwork"], "initial Discover download card uses cover_cache")
+        orig_url = disc_row["coverUrl"]
+        # Second progress tick takes the O(1) download fast path.
+        self.backend.wrap(self.backend.on_sup)(
+            {"event": "download", "id": gid, "state": "downloading", "got": 500, "total": 1000}
+        )
+        disc_row_after = next(r for s in self.backend.shelves_ for r in s.rows if r["key"] == f"game:{gid}")
+        self.assertTrue(disc_row_after["hasArtwork"], "progress tick must preserve cached Discover cover")
+        self.assertEqual(disc_row_after["coverUrl"], orig_url)
+        self.assertAlmostEqual(disc_row_after["progress"], 0.5, places=2)
+
+    def test_tiles_unchanged_shortcut_and_invalidation(self):
+        la = self.ready()
+        self.draw()
+        calls = []
+        orig = la.all_tiles
+        def count_all_tiles():
+            calls.append(1)
+            return orig()
+        la.all_tiles = count_all_tiles
+        try:
+            # Pure directional moves on Home, Library, and Settings + storage replies skip all_tiles().
+            self.input({"event": "press", "t": time.monotonic(), "action": "right", "slot": 0, "key": "test-pad"})
+            self.input({"event": "press", "t": time.monotonic(), "action": "left", "slot": 0, "key": "test-pad"})
+            self.backend.wrap(self.backend.on_sup)({"reply_to": "storage", "ok": True, "free": 10**10, "total": 10**11})
+            self.assertEqual(calls, [], "Home nav and storage reply must skip all_tiles()")
+
+            la.open_settings()
+            self.backend.refresh()
+            calls.clear()
+            self.input({"event": "press", "t": time.monotonic(), "action": "down", "slot": 0, "key": "test-pad"})
+            self.input({"event": "press", "t": time.monotonic(), "action": "up", "slot": 0, "key": "test-pad"})
+            self.assertEqual(calls, [], "Settings up/down must skip all_tiles()")
+
+            la.open_all()
+            self.backend.refresh()
+            calls.clear()
+            self.input({"event": "press", "t": time.monotonic(), "action": "right", "slot": 0, "key": "test-pad"})
+            self.input({"event": "press", "t": time.monotonic(), "action": "left", "slot": 0, "key": "test-pad"})
+            self.assertEqual(calls, [], "Library directional nav must skip all_tiles()")
+
+            # Sort (Y) and filter (X) invalidate and rebuild all_tiles().
+            self.input({"event": "press", "t": time.monotonic(), "action": "y", "slot": 0, "key": "test-pad"})
+            self.assertEqual(len(calls), 1, "Library sort must rebuild all_tiles()")
+            self.assertEqual(self.backend.views["allGames"]["sort"], "A–Z")
+            self.input({"event": "press", "t": time.monotonic(), "action": "x", "slot": 0, "key": "test-pad"})
+            self.assertEqual(len(calls), 2, "Library filter must rebuild all_tiles()")
+            self.assertEqual(self.backend.views["allGames"]["filter"], "Installed")
+        finally:
+            la.all_tiles = orig
+
+    def test_icon_provider_matches_canvas_for_every_icon(self):
+        import re
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QColor
+        from PySide6.QtQuick import QQuickView
+        from couchmix_launcher.cover_provider import render_icon
+
+        qml_path = os.path.join(self.tmp, "icon_parity.qml")
+        with open(qml_path, "w", encoding="utf-8") as f:
+            f.write("""import QtQuick
+Canvas {
+    width: 48; height: 48
+    property string iconPath: ""
+    property int painted: 0
+    antialiasing: true
+    onIconPathChanged: requestPaint()
+    onPaint: {
+        const ctx = getContext("2d")
+        ctx.reset()
+        if (iconPath !== "") {
+            ctx.scale(width / 24, height / 24)
+            ctx.lineWidth = 2
+            ctx.lineCap = "round"
+            ctx.lineJoin = "round"
+            ctx.strokeStyle = "#ffffff"
+            ctx.path = iconPath
+            ctx.stroke()
+        }
+        painted += 1
+    }
+}
+""")
+        view = QQuickView()
+        self.addCleanup(view.close)
+        view.setColor(QColor("#000000"))
+        view.setSource(QUrl.fromLocalFile(qml_path))
+        view.resize(48, 48)
+        view.show()
+        root = view.rootObject()
+        with open(os.path.join(os.path.dirname(HERE), "qml", "Theme.qml"), encoding="utf-8") as f:
+            theme_src = f.read()
+        icons = re.findall(r'(\w+):\s*"(M[^"]+)"', theme_src) + [
+            ("topbar_lock", "M7 11V7a4.5 4.5 0 0 1 9-1M5 11h14v10H5zM12 15v2"),
+            ("topbar_bolt", "M13 3L5 14h6l-1 7 8-11h-6l1-7"),
+            ("start_arrow", "M4 12h16M14 6l6 6-6 6"),
+            ("track", "M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16z"),
+            ("arcPath", "M12 4a8 8 0 0 1 8 8"),
+        ]
+        self.assertGreaterEqual(len(icons), 30)
+        for name, d in icons:
+            before = root.property("painted")
+            root.setProperty("iconPath", d)
+            for _ in range(40):
+                qt.processEvents()
+                if root.property("painted") > before:
+                    break
+            c_img = view.grabWindow()
+            p_img = render_icon(d, "#ffffff", 2.0, 48, 48)
+            inter = union = 0
+            for y in range(48):
+                for x in range(48):
+                    ca = c_img.pixelColor(x, y).red()
+                    pa = p_img.pixelColor(x, y).alpha()
+                    if ca >= 64 and pa >= 64:
+                        inter += 1
+                    if ca >= 64 or pa >= 64:
+                        union += 1
+            self.assertGreater(union, 0, f"icon {name} rendered empty")
+            self.assertGreaterEqual(inter / union, 0.98, f"icon {name} diverged from Canvas")
 
     def test_another_game_over_a_suspended_one(self):
         """A on another game while one is suspended asks to close it first,

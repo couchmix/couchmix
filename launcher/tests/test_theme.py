@@ -65,6 +65,17 @@ class Covers(unittest.TestCase):
                 self.assertGreaterEqual(min(s["x"], s["y"]), 0)
                 self.assertLessEqual(max(s["x"] + s["w"], s["y"] + s["h"]), 400)
 
+    def test_cover_uri_roundtrip_and_second_color(self):
+        gen = covers.gen_cover_uri("github:studio/my game#1")
+        self.assertEqual(covers.parse_cover_id(gen[len("image://cover/"):]),
+                         ("gen", "github:studio/my game#1", None, 0))
+        local = covers.file_cover_uri("dev:a/b", "/tmp/my cover #1.png", 123456789)
+        self.assertEqual(covers.parse_cover_id(local[len("image://cover/"):]),
+                         ("file", "dev:a/b", "/tmp/my cover #1.png", 123456789))
+        spec = covers.cover("breakout")
+        self.assertEqual(covers.cover_second(spec), spec["shapes"][0]["color"])
+        self.assertEqual(covers.cover_second({}), "#aa90ff")
+
 
 if __name__ == "__main__":
     unittest.main()

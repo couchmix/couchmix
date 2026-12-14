@@ -1,103 +1,60 @@
 // A cached, rounded jacket with room for the title over the artwork.
+// Procedural covers rasterize once via CoverImageProvider and stay in Qt's
+// texture cache; local artwork decodes off-thread in CoverLoader and swaps in
+// synchronously once ready.
 import QtQuick
 
-Canvas {
-    property var spec: ({})
-    property bool shadeTitle: false
+Item {
+    id: jacket
+    property string source: ""
     property bool hasArtwork: false
+    property bool shadeTitle: false
     property real detailOpacity: 1
-    readonly property url texture: spec && spec.image && spec.image.startsWith("file:") ? spec.image : ""
-    property url loadedTexture
-    property string specKey: ""
-    antialiasing: true
+    property int coverTick: 0
+    // Quantize raster size so Home (258), Library (266) and Game info (200)
+    // share one cached texture per game at 1080p and 720p.
+    readonly property int rasterSide: width <= 0 ? 0
+        : width <= 266 ? 266
+        : width <= 400 ? 400
+        : Math.ceil(width / 64) * 64
+    readonly property string resolvedSource: {
+        const _ = coverTick
+        if (source === "" || rasterSide <= 0)
+            return ""
+        return backend.coverSource(source, rasterSide)
+    }
+    readonly property bool artworkReady: hasArtwork && resolvedSource === source && img.status === Image.Ready
 
-    onTextureChanged: {
-        if (loadedTexture.toString()) unloadImage(loadedTexture)
-        hasArtwork = false
-        loadedTexture = texture
-        if (texture.toString()) {
-            loadImage(texture)
-            hasArtwork = isImageLoaded(texture)
-        }
-        requestPaint()
-    }
-    onImageLoaded: {
-        hasArtwork = texture.toString() !== "" && isImageLoaded(texture)
-        requestPaint()
-    }
-    onWidthChanged: requestPaint()
-    onHeightChanged: requestPaint()
-    onSpecChanged: {
-        const next = JSON.stringify(spec || {})
-        if (next === specKey)
-            return
-        specKey = next
-        requestPaint()
-    }
-    onShadeTitleChanged: requestPaint()
-    onDetailOpacityChanged: requestPaint()
-
-    function drawShape(ctx, shape) {
-        ctx.save()
-        ctx.translate(shape.x, shape.y)
-        if (shape.clip) {
-            ctx.beginPath()
-            ctx.rect(0, 0, shape.w, shape.h)
-            ctx.clip()
-        }
-        ctx.translate(shape.rx + shape.rw / 2, shape.ry + shape.rh / 2)
-        if (shape.rot) ctx.rotate(shape.rot * Math.PI / 180)
-        const inset = shape.border / 2
-        ctx.beginPath()
-        ctx.roundedRect(-shape.rw / 2 + inset, -shape.rh / 2 + inset,
-                        shape.rw - 2 * inset, shape.rh - 2 * inset,
-                        Math.max(0, shape.radius - inset), Math.max(0, shape.radius - inset))
-        if (shape.fill) {
-            ctx.fillStyle = shape.color
-            ctx.fill()
-        } else {
-            ctx.strokeStyle = shape.color
-            ctx.lineWidth = shape.border
-            ctx.stroke()
-        }
-        ctx.restore()
+    Connections {
+        target: backend
+        enabled: jacket.hasArtwork && jacket.resolvedSource !== jacket.source
+        function onCoverLoaded() { jacket.coverTick++ }
     }
 
-    onPaint: {
-        const ctx = getContext("2d")
-        ctx.reset()
-        if (!width || !height) return
-        // Every jacket supplies its own background, independent of appearance.
-        ctx.fillStyle = spec.bg || "transparent"
-        ctx.fillRect(0, 0, width, height)
-        const image = texture.toString() && isImageLoaded(texture) ? texture : ""
-        if (image) {
-            ctx.drawImage(image, 0, 0, width, height)
-        } else {
-            ctx.save()
-            ctx.scale(width / 400, height / 400)
-            for (const shape of spec.shapes || []) drawShape(ctx, shape)
-            ctx.restore()
+    Image {
+        id: img
+        anchors.fill: parent
+        source: jacket.resolvedSource
+        sourceSize: jacket.rasterSide > 0 ? Qt.size(jacket.rasterSide, jacket.rasterSide) : Qt.size(0, 0)
+        asynchronous: false
+        cache: true
+        smooth: true
+        fillMode: Image.Stretch
+        visible: jacket.resolvedSource !== ""
+    }
+
+    // Fading detailOpacity during shelf scroll only updates a GPU uniform
+    // instead of repainting and re-uploading cover canvases every frame.
+    Rectangle {
+        anchors.fill: parent
+        radius: width * 0.08
+        visible: jacket.artworkReady && jacket.shadeTitle && jacket.detailOpacity > 0
+        opacity: jacket.detailOpacity
+        gradient: Gradient {
+            GradientStop { position: 0.00; color: "#00101118" }
+            GradientStop { position: 0.48; color: "#00101118" }
+            GradientStop { position: 0.83; color: "#ad101118" }
+            GradientStop { position: 1.00; color: "#f2101118" }
         }
-        ctx.globalAlpha = detailOpacity
-        if (image && shadeTitle && detailOpacity > 0) {
-            const shade = ctx.createLinearGradient(0, 0, 0, height)
-            shade.addColorStop(.48, "rgba(16,17,24,0)")
-            shade.addColorStop(.83, "rgba(16,17,24,0.68)")
-            shade.addColorStop(1, "rgba(16,17,24,0.95)")
-            ctx.fillStyle = shade
-            ctx.fillRect(0, 0, width, height)
-        }
-        ctx.globalAlpha = 1
-        // A motif can set its own rectangular clip. Cut the jacket after
-        // composing all its layers so those clips cannot expose a corner.
-        ctx.beginPath()
-        // Extend past fractional canvas bounds to erase every outer-edge sample.
-        ctx.rect(-2, -2, width + 4, height + 4)
-        ctx.roundedRect(0, 0, width, height, width * .08, height * .08)
-        ctx.fillRule = Qt.OddEvenFill
-        ctx.globalCompositeOperation = "destination-out"
-        ctx.fillStyle = "black"
-        ctx.fill()
     }
 }

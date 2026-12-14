@@ -77,10 +77,17 @@ Item {
         Accessible.role: Accessible.Button
         Accessible.name: title
         Accessible.selected: current
+        z: on ? 2 : 0
         width: label.implicitWidth + 52 * bar.u
         height: 64 * bar.u
         radius: height / 2
         color: on ? Theme.accent : current ? Theme.text : "transparent"
+        transform: FocusLift {
+            item: tab
+            selected: tab.on
+            gain: 0
+            pulseGain: root.focusPulseAmount * 1.35
+        }
         Text {
             id: label
             anchors.centerIn: parent
@@ -285,76 +292,88 @@ Item {
         TextMetrics { id: metrics; font: label.font; text: btn.title }
         TextMetrics { id: capital; font: label.font; text: "H" }
 
-        Rectangle {
-            anchors.fill: parent
-            radius: height / 2
-            color: btn.on ? Theme.accent : Theme.text
-            opacity: btn.expansion
-        }
-
         Item {
-            id: emblem
-            x: (btn.leadingInset - (width - btn.iconInk) / 2) * btn.expansion
-            anchors.verticalCenter: parent.verticalCenter
-            width: (56 - (btn.avatar ? 12 * btn.expansion : 0)) * bar.u
-            height: width
-            Icon {
-                anchors.centerIn: parent
-                visible: !btn.avatar
-                width: 80 * bar.u
-                height: width
-                scale: 0.5
-                path: btn.path
-                stroke: 1.6
-                color: btn.expansion > 0.5 ? btn.ink : Theme.text
+            id: visual
+            anchors.fill: parent
+            z: btn.on ? 2 : 0
+            transform: FocusLift {
+                item: visual
+                selected: btn.on
+                gain: 0
+                pulseGain: root.focusPulseAmount * 1.35
             }
-            Loader {
+
+            Rectangle {
                 anchors.fill: parent
-                active: btn.avatar
-                sourceComponent: Item {
-                    Avatar {
-                        objectName: "headerAvatar"
-                        // Keep one detailed raster as the badge changes size on focus.
-                        anchors.centerIn: parent
-                        anchors.alignWhenCentered: false
-                        width: 112 * bar.u
-                        scale: parent.width / width
-                        art: backend.header.art || ""
-                    }
-                    Text {
-                        objectName: "avatarInitial"
-                        textFormat: Text.PlainText
-                        anchors.centerIn: parent
-                        visible: !backend.header.art
-                        text: backend.header.initial || ""
-                        color: "#352c24"
-                        font.family: Theme.sans
-                        font.weight: Theme.bold
-                        font.pixelSize: 28 * bar.u
+                radius: height / 2
+                color: btn.on ? Theme.accent : Theme.text
+                opacity: btn.expansion
+            }
+
+            Item {
+                id: emblem
+                x: (btn.leadingInset - (width - btn.iconInk) / 2) * btn.expansion
+                anchors.verticalCenter: parent.verticalCenter
+                width: (56 - (btn.avatar ? 12 * btn.expansion : 0)) * bar.u
+                height: width
+                Icon {
+                    anchors.centerIn: parent
+                    visible: !btn.avatar
+                    width: 80 * bar.u
+                    height: width
+                    scale: 0.5
+                    path: btn.path
+                    stroke: 1.6
+                    color: btn.expansion > 0.5 ? btn.ink : Theme.text
+                }
+                Loader {
+                    anchors.fill: parent
+                    active: btn.avatar
+                    sourceComponent: Item {
+                        Avatar {
+                            objectName: "headerAvatar"
+                            // Keep one detailed raster as the badge changes size on focus.
+                            anchors.centerIn: parent
+                            anchors.alignWhenCentered: false
+                            width: 112 * bar.u
+                            scale: parent.width / width
+                            art: backend.header.art || ""
+                        }
+                        Text {
+                            objectName: "avatarInitial"
+                            textFormat: Text.PlainText
+                            anchors.centerIn: parent
+                            visible: !backend.header.art
+                            text: backend.header.initial || ""
+                            color: "#352c24"
+                            font.family: Theme.sans
+                            font.weight: Theme.bold
+                            font.pixelSize: 28 * bar.u
+                        }
                     }
                 }
             }
-        }
 
-        Item {
-            x: emblem.x + (emblem.width + btn.iconInk) / 2 + 12 * bar.u
-            width: Math.max(0, btn.width - x)
-            height: parent.height
-            clip: true
-            // Reveal the whole word once it fits, including on a mid-slide reversal.
-            readonly property real trailingSpace: width - metrics.tightBoundingRect.width
-            opacity: Math.max(0, Math.min(1, (trailingSpace - btn.inset / 2) / (btn.inset / 2)))
-            Text {
-                id: label
-                x: -metrics.tightBoundingRect.x
-                // Align the capitals with the icon. Descenders hang below the shared baseline.
-                y: Math.round((parent.height + capital.tightBoundingRect.height) / 2 - baselineOffset)
-                text: btn.title
-                textFormat: Text.PlainText
-                color: btn.ink
-                font.family: Theme.sans
-                font.weight: Theme.semibold
-                font.pixelSize: 30 * bar.u
+            Item {
+                x: emblem.x + (emblem.width + btn.iconInk) / 2 + 12 * bar.u
+                width: Math.max(0, btn.width - x)
+                height: parent.height
+                clip: true
+                // Reveal the whole word once it fits, including on a mid-slide reversal.
+                readonly property real trailingSpace: width - metrics.tightBoundingRect.width
+                opacity: Math.max(0, Math.min(1, (trailingSpace - btn.inset / 2) / (btn.inset / 2)))
+                Text {
+                    id: label
+                    x: -metrics.tightBoundingRect.x
+                    // Align the capitals with the icon. Descenders hang below the shared baseline.
+                    y: Math.round((parent.height + capital.tightBoundingRect.height) / 2 - baselineOffset)
+                    text: btn.title
+                    textFormat: Text.PlainText
+                    color: btn.ink
+                    font.family: Theme.sans
+                    font.weight: Theme.semibold
+                    font.pixelSize: 30 * bar.u
+                }
             }
         }
     }

@@ -7,7 +7,6 @@ Loader {
     objectName: "wallpaper"
     required property string pattern
     required property int strength
-    required property var libraryCover
     active: pattern !== "flat"
     opacity: strength / 100
 
@@ -23,13 +22,9 @@ Loader {
             if (pattern !== "cover") return null
             if (root.look === "launching") return backend.launch.cover
             if (root.screen === "game") return backend.page.cover
-            if (root.screen === "all") return wallpaper.libraryCover
-            const feed = backend.home.browse || {}
-            const row = feed.rows ? feed.rows[feed.current] : feed
-            const card = row?.cards?.[row.index]
-            if (card?.kind === "repo") return { bg: "#13b872" }
-            if (card?.kind === "devmode") return { bg: "#ff5596" }
-            return card?.cover
+            if (root.screen === "all") return backend.allGames.cover || null
+            if (root.screen === "search") return backend.search.cover || null
+            return backend.home.browse?.cover || null
         }
     }
 }

@@ -17,6 +17,7 @@ Rectangle inside it}]}. The views ask for these cached shapes on every refresh.
 """
 
 import functools
+from urllib.parse import parse_qs, quote, unquote
 
 FAMILIES = [
     {"bg": "#C4432E", "title": "#FBF6EE", "inks": ["#FFA48A", "#FFD36E", "#FBF6EE"], "deep": "#7A2618"},
@@ -172,3 +173,39 @@ def cover(gid):
             color = f["inks"][2] if kind in ("dot", "ring") and ink == f["deep"] else ink
             shapes.motif(kind, col * 100, row * 100, 100, rot, color, f["inks"][2], f["bg"])
     return {"bg": f["bg"], "title": f["title"], "shapes": shapes.out}
+
+
+def gen_cover_uri(gid):
+    """QQuickImageProvider URI for a procedural cover."""
+    return "image://cover/gen/" + quote(str(gid), safe="")
+
+
+def file_cover_uri(gid, path, mtime_ns=0):
+    """QQuickImageProvider URI for local artwork with mtime cache-busting and fallback gid."""
+    return f"image://cover/file/{int(mtime_ns)}/{quote(path, safe='')}?gid={quote(str(gid), safe='')}"
+
+
+def parse_cover_id(img_id):
+    """Decode a QQuickImageProvider id into (kind, gid, path_or_none, mtime_ns)."""
+    body, _, query = img_id.partition("?")
+    if body.startswith("gen/"):
+        return "gen", unquote(body[4:]), None, 0
+    if body.startswith("file/"):
+        rest = body[5:]
+        mtime_s, sep, enc_path = rest.partition("/")
+        if sep:
+            gid = parse_qs(query).get("gid", [""])[0]
+            try:
+                mtime_ns = int(mtime_s)
+            except ValueError:
+                mtime_ns = 0
+            return "file", gid, unquote(enc_path), mtime_ns
+    return "gen", unquote(body), None, 0
+
+
+def cover_second(spec):
+    """Secondary palette color for WallpaperArt's cover-light wash."""
+    shapes = spec.get("shapes") if isinstance(spec, dict) else None
+    if shapes and isinstance(shapes[0], dict):
+        return shapes[0].get("color") or "#aa90ff"
+    return "#aa90ff"

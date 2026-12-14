@@ -112,11 +112,13 @@ Fader {
                     }
                 }
                 Rectangle {
+                    id: nameField
                     visible: editor.mode === "name"
                     width: parent.width
                     height: 74 * panel.u
                     radius: 16 * panel.u
                     color: pm.info.keyRow === -1 ? Theme.accent : Theme.raised
+                    transform: FocusLift { item: nameField; selected: pm.info.keyRow === -1 }
                     Text {
                         textFormat: Text.PlainText
                         x: 24 * panel.u

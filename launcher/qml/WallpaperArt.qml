@@ -12,34 +12,29 @@ Canvas {
     onDayChanged: requestPaint()
     onPatternChanged: requestPaint()
 
-    // Sample opposite corners of a tiny copy of local artwork, without a
-    // full-screen blur pass or a full-size copy of the jacket on the GPU.
-    Image {
-        id: jacket
-        visible: false
-        asynchronous: true
-        sourceSize: Qt.size(2, 2)
-        source: art.cover?.image?.startsWith("file:") ? art.cover.image : ""
-        onStatusChanged: art.requestPaint()
+    // Sample opposite corners of a tiny copy of local artwork off the GUI
+    // thread via CoverLoader, without a full-screen blur or GPU readback.
+    property int lightTick: 0
+    readonly property string imageUri: art.cover?.image?.startsWith("file:") ? art.cover.image : ""
+    readonly property var sampled: {
+        const _ = lightTick
+        return pattern === "cover" && imageUri ? backend.coverLight(imageUri) : []
     }
-    readonly property color first: cover?.bg || "#6898ff"
-    readonly property color second: cover?.shapes?.[0]?.color || "#aa90ff"
+    Connections {
+        target: backend
+        enabled: art.pattern === "cover" && art.imageUri !== "" && art.sampled.length < 2
+        function onCoverLoaded() { art.lightTick++ }
+    }
+    readonly property color first: sampled.length >= 2 ? sampled[0] : (cover?.bg || "#6898ff")
+    readonly property color second: sampled.length >= 2 ? sampled[1] : (cover?.second || cover?.shapes?.[0]?.color || "#aa90ff")
     onFirstChanged: requestPaint()
     onSecondChanged: requestPaint()
 
     function lighting(ctx) {
-        let a = first, b = second
-        if (jacket.status === Image.Ready) {
-            ctx.drawImage(jacket, 0, 0, 2, 2)
-            const p = ctx.getImageData(0, 0, 2, 2).data
-            a = Qt.rgba(p[0] / 255, p[1] / 255, p[2] / 255, 1)
-            b = Qt.rgba(p[12] / 255, p[13] / 255, p[14] / 255, 1)
-            ctx.clearRect(0, 0, 2, 2)
-        }
         ctx.scale(width / 100, width / 100)
-        wash(ctx, -2, 2, 52, 44, Qt.alpha(a, .37))
-        wash(ctx, 100, 53, 51, 39, Qt.alpha(b, .36))
-        wash(ctx, 72, -9, 38, 30, Qt.alpha(b, .19))
+        wash(ctx, -2, 2, 52, 44, Qt.alpha(first, .37))
+        wash(ctx, 100, 53, 51, 39, Qt.alpha(second, .36))
+        wash(ctx, 72, -9, 38, 30, Qt.alpha(second, .19))
     }
 
     // Coordinates are percentages of the width of the 16:9 design.

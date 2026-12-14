@@ -15,14 +15,18 @@ keyboard and clipboard, and asking the supervisor to hand the focus back
 to a game after a restart.
 """
 
+import functools
+import os
 import time
 import traceback
+from urllib.parse import unquote, urlparse
 
 from PySide6.QtCore import (QAbstractListModel, QByteArray, QModelIndex, QObject, QTimer,
                             Qt, Property, Signal, Slot)
 from PySide6.QtGui import QGuiApplication
 
-from . import osk
+from . import covers, osk
+from .cover_provider import CoverLoader
 from .navigation import LauncherMenus
 from .console import GAME_FRONT, SCREENS
 from .power import POWER_BUTTONS, PowerButton
@@ -52,18 +56,99 @@ TOAST_MS = 4500
 TOAST_GAP_MS = 350  # between one toast leaving and the next arriving
 # Keys that repeat while held, as couchmix-input repeats a pad's buttons.
 REPEATS = ("up", "down", "left", "right", "x", "lb", "rb", "delete")
+NAV_ACTIONS = frozenset(("up", "down", "left", "right"))
+MAX_SHELVES = 6
+
+
+@functools.lru_cache(maxsize=512)
+def _uri_to_path(uri):
+    if isinstance(uri, str) and uri.startswith("file://"):
+        return unquote(urlparse(uri).path)
+    return None
+
+
+def _file_mtime_ns(path, cache=None):
+    if cache is not None and path in cache:
+        return cache[path]
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        mtime = 0
+    if cache is not None:
+        cache[path] = mtime
+    return mtime
+
+
+def _qml_cover(cover, gid, mtime_cache=None):
+    """Compact QML cover metadata (no procedural shapes array)."""
+    if not isinstance(cover, dict) or not cover:
+        return {}
+    image = cover.get("image")
+    if isinstance(image, str) and image.startswith("file:"):
+        path = _uri_to_path(image)
+        url = covers.file_cover_uri(gid, path, _file_mtime_ns(path, mtime_cache)) if path else covers.gen_cover_uri(gid)
+        return {"url": url, "image": image, "bg": cover.get("bg", "#161820"),
+                "title": cover.get("title", "#ffffff"), "second": "#aa90ff", "hasArtwork": True}
+    if "bg" in cover:
+        return {"url": covers.gen_cover_uri(gid), "bg": cover["bg"],
+                "title": cover.get("title", "#ffffff"), "second": covers.cover_second(cover), "hasArtwork": False}
+    return {}
+
+
+def _wp_cover(qcov, kind):
+    if kind == "repo":
+        return {"bg": "#13b872"}
+    if kind == "devmode":
+        return {"bg": "#ff5596"}
+    if not qcov:
+        return None
+    out = {}
+    for k in ("bg", "second", "image"):
+        if k in qcov:
+            out[k] = qcov[k]
+    return out or None
+
+
+def _qml_tile(row, mtime_cache=None):
+    key = row.get("key", "")
+    kind = row.get("kind", "")
+    gid = key[5:] if key.startswith("game:") else key
+    qcov = _qml_cover(row.get("cover"), gid, mtime_cache) if kind == "game" else {}
+    return {
+        "key": key,
+        "kind": kind,
+        "name": row.get("name", ""),
+        "badge": row.get("badge", ""),
+        "brief": row.get("brief", ""),
+        "tone": row.get("tone", ""),
+        "icon": row.get("icon", ""),
+        "progress": row.get("progress", -2.0),
+        "coverUrl": qcov.get("url", ""),
+        "coverBg": qcov.get("bg", ""),
+        "coverTitle": qcov.get("title", ""),
+        "hasArtwork": qcov.get("hasArtwork", False),
+        "_wp": _wp_cover(qcov, kind),
+    }
 
 
 class Tiles(QAbstractListModel):
-    """Library grid model. Insert, remove and move individual tiles so the
-    grid keeps its delegates and cover images across filter, sort and
-    play-state changes. Reset the model when most of the library changes."""
+    """Tile list model with primitive scalar roles (no nested dicts per tile).
 
-    ROLES = ("kind", "name", "badge", "brief", "tone", "icon", "progress", "cover")
+    For the Library grid (in_place=False): insert, remove, and move individual
+    tiles on small changes (like promoting a suspended game), and reset cleanly
+    on bulk reorders (like sorting 200 games) for a virtualized GridView.
+    For fixed 6-slot Home/Search shelves (in_place=True): update slots in place
+    so visible shelf delegates keep their identity across paging and suspends.
+    """
 
-    def __init__(self, parent=None):
+    ROLES = ("kind", "name", "badge", "brief", "tone", "icon", "progress",
+             "coverUrl", "coverBg", "coverTitle", "hasArtwork")
+
+    def __init__(self, parent=None, in_place=False):
         super().__init__(parent)
         self.rows = []
+        self.in_place = in_place
+        self._index_by_key = {}
         self.roles = {Qt.UserRole + i: QByteArray(r.encode()) for i, r in enumerate(self.ROLES)}
 
     def roleNames(self):
@@ -78,17 +163,65 @@ class Tiles(QAbstractListModel):
         i = role - Qt.UserRole
         return self.rows[index.row()].get(self.ROLES[i]) if 0 <= i < len(self.ROLES) else None
 
+    def _rebuild_index(self):
+        self._index_by_key = {r["key"]: i for i, r in enumerate(self.rows)}
+
+    def update_row(self, key, row):
+        i = self._index_by_key.get(key)
+        if i is None:
+            return False
+        if self.rows[i] != row:
+            self.rows[i] = row
+            idx = self.index(i)
+            self.dataChanged.emit(idx, idx)
+        return True
+
+    def _replace_in_place(self, rows):
+        old_n, new_n = len(self.rows), len(rows)
+        if new_n < old_n:
+            self.beginRemoveRows(QModelIndex(), new_n, old_n - 1)
+            del self.rows[new_n:]
+            self.endRemoveRows()
+        common_n = min(old_n, new_n)
+        first = last = None
+        for i in range(common_n):
+            if self.rows[i] != rows[i]:
+                self.rows[i] = rows[i]
+                if first is None:
+                    first = i
+                last = i
+        if first is not None:
+            self.dataChanged.emit(self.index(first), self.index(last))
+        if new_n > old_n:
+            self.beginInsertRows(QModelIndex(), old_n, new_n - 1)
+            self.rows.extend(rows[old_n:])
+            self.endInsertRows()
+        self._rebuild_index()
+
     def set_rows(self, rows):
+        if rows == self.rows:
+            return
+        if self.in_place:
+            self._replace_in_place(rows)
+            return
         keys = [r["key"] for r in rows]
         old = [r["key"] for r in self.rows]
         gone = set(old) - set(keys)
         came = set(keys) - set(old)
-        if (len(set(keys)) != len(keys) or not self.rows
-                or len(gone) + len(came) > max(4, len(keys) // 2)):
-            if keys != old or rows != self.rows:
-                self.beginResetModel()
-                self.rows = rows
-                self.endResetModel()
+        old_pos = {k: i for i, k in enumerate(old)}
+        common = [old_pos[k] for k in keys if k in old_pos]
+        out_of_order = sum(1 for a, b in zip(common, common[1:]) if b < a)
+        if not self.rows or len(set(keys)) != len(keys):
+            self.beginResetModel()
+            self.rows = rows
+            self._rebuild_index()
+            self.endResetModel()
+            return
+        # Bulk reorder/filter (e.g. sorting or filtering 200 games): update rows
+        # in place so GridView keeps its visible delegates instead of destroying
+        # and recreating them on beginResetModel().
+        if len(gone) + len(came) > 4 or out_of_order > 4:
+            self._replace_in_place(rows)
             return
         for i in range(len(self.rows) - 1, -1, -1):
             if self.rows[i]["key"] in gone:
@@ -108,10 +241,11 @@ class Tiles(QAbstractListModel):
             self.beginMoveRows(QModelIndex(), j, j, QModelIndex(), i)
             self.rows.insert(i, self.rows.pop(j))
             self.endMoveRows()
-        for i, (old, new) in enumerate(zip(self.rows, rows)):
-            if old != new:
-                self.rows[i] = new
+        for i, (old_r, new_r) in enumerate(zip(self.rows, rows)):
+            if old_r != new_r:
+                self.rows[i] = new_r
                 self.dataChanged.emit(self.index(i), self.index(i))
+        self._rebuild_index()
 
 
 def view_property(name, kind):
@@ -123,7 +257,7 @@ def view_property(name, kind):
 class Backend(QObject):
     # Animations that run on their own rather than in answer to a press:
     # the frame records' ui_* figures leave them out.
-    LOOPS = ("progress", "pairing", "joining", "devmode", "focusPulse")
+    LOOPS = ("progress", "pairing", "joining", "devmode")
 
     firstFrame = Signal()
     cleared = Signal()  # a frame with nothing on it was swapped (render thread)
@@ -133,9 +267,11 @@ class Backend(QObject):
 
     lookChanged = Signal()
     frozenChanged = Signal()
+    coverLoaded = Signal()
     themeChanged, theme = view_property("theme", "QVariantMap")
     screenChanged, screen = view_property("screen", str)
     homeChanged, home = view_property("home", "QVariantMap")
+    searchChanged, search = view_property("search", "QVariantMap")
     allGamesChanged, allGames = view_property("allGames", "QVariantMap")
     optionsChanged, options = view_property("options", "QVariantMap")
     headerChanged, header = view_property("header", "QVariantMap")
@@ -170,6 +306,7 @@ class Backend(QObject):
         "theme": LauncherMenus.theme_view,
         "screen": lambda c: c.screen,
         "home": LauncherMenus.home_view,
+        "search": LauncherMenus.home_view,
         "allGames": LauncherMenus.all_view,
         "options": LauncherMenus.options_view,
         "header": LauncherMenus.header_view,
@@ -198,6 +335,24 @@ class Backend(QObject):
         "settings": LauncherMenus.settings_view,
         "powerScreen": LauncherMenus.power_view,
     }
+    # Views that only ever produce non-empty data on specific screens; when
+    # off-screen and already {}, push() skips recomputing them.
+    SCREEN_VIEWS = {
+        "pmenu": ("home",),
+        "whos": ("whos",),
+        "pform": ("profile",),
+        "page": ("game",),
+        "pageStatus": ("game",),
+        "pairing": ("pairing",),
+        "order": ("order",),
+        "padtest": ("padtest",),
+        "wifipass": ("wifipass",),
+        "wifijoin": ("wifijoin",),
+        "setupwifi": ("setupwifi",),
+        "setuptv": ("setuptv",),
+        "install": ("install",),
+        "devmode": ("devmode",),
+    }
 
     def __init__(self, args, log, started=None, power=True):
         super().__init__()
@@ -220,6 +375,16 @@ class Backend(QObject):
         self.anims = {}
         self.errors_logged = set()
         self.all_ = Tiles(self)  # All games
+        self.shelves_ = [Tiles(self, in_place=True) for _ in range(MAX_SHELVES)]
+        self.search_tiles_ = Tiles(self, in_place=True)
+        self.cover_loader = CoverLoader(self)
+        self.cover_loader.coverReady.connect(self.coverLoaded, Qt.QueuedConnection)
+        self.cover_provider = None
+        self.icon_provider = None
+        self._cover_mtimes = {}
+        self._tiles_dirty = True
+        self._tiles_unchanged = False
+        self._dl_tick_gid = None
         self.launch_armed = None
         self.launch_timer = QTimer(self)
         self.launch_timer.setSingleShot(True)
@@ -258,7 +423,7 @@ class Backend(QObject):
         self.toast_timed = None  # the toast the timer runs for
         self.sup = LineSocket(args.socket, self.wrap(self.on_sup), self.wrap(self.on_sup_up),
                               self.wrap(lambda: self.console.on_sup_down()), parent=self, line_max=SUPERVISOR_LINE_MAX)
-        self.inp = LineSocket(args.input_socket, self.wrap(lambda m: self.console.on_input(m)),
+        self.inp = LineSocket(args.input_socket, self.wrap(self.on_input),
                               self.wrap(lambda: self.console.on_input_up()),
                               self.wrap(lambda: self.console.on_input_down()), parent=self)
         self.bt = LineSocket(args.bt_socket, self.wrap(lambda m: self.console.on_bt(m)),
@@ -281,15 +446,37 @@ class Backend(QObject):
 
     # ── plumbing ──
     def wrap(self, fn):
-        """fn, then refresh. A bug that raises on some message is logged and
-        goes no further: the screen still follows everything after it."""
+        """fn, then refresh (unless fn explicitly returned False for a no-op).
+        A bug that raises on some message is logged and goes no further: the
+        screen still follows everything after it."""
         def run(*a):
+            self._tiles_unchanged = False
+            self._dl_tick_gid = None
+            changed = True
             try:
-                fn(*a)
+                if fn(*a) is False:
+                    changed = False
             except Exception as e:  # noqa: BLE001
                 self.error("handler", e)
-            self.refresh()
+            if changed:
+                self.refresh(tiles_dirty=not self._tiles_unchanged, dl_gid=self._dl_tick_gid)
+            self._tiles_unchanged = False
+            self._dl_tick_gid = None
         return run
+
+    def on_input(self, msg):
+        c = self.console
+        action = msg.get("action")
+        no_overlay = not (c.pmenu or c.opts or c.confirm or c.picker or c.power_menu
+                          or c.power_ask or c.prompt or c.pin or c.itch_flow)
+        nav_only = (msg.get("event") == "press" and no_overlay
+                    and ((c.screen in ("home", "shelves", "all", "search") and action in NAV_ACTIONS)
+                         or (c.screen == "settings" and action in ("up", "down"))))
+        before = (c.screen, c.library_filter, c.library_sort, c.has_library, c.restricted) if nav_only else None
+        res = c.on_input(msg)
+        if nav_only and (c.screen, c.library_filter, c.library_sort, c.has_library, c.restricted) == before:
+            self._tiles_unchanged = True
+        return res
 
     def error(self, where, e):
         key = (where, type(e).__name__, str(e)[:200])
@@ -304,8 +491,10 @@ class Backend(QObject):
         self.view, self.gate, self.frames = view, gate, frames
         self.refresh()
 
-    def refresh(self):
+    def refresh(self, *, tiles_dirty=True, dl_gid=None):
         """Hand QML what changed, and open or close the gate."""
+        if tiles_dirty and dl_gid is None:
+            self._tiles_dirty = True
         if self.gate is None:
             return
         c = self.console
@@ -348,7 +537,7 @@ class Backend(QObject):
         # wakes, before the gate opens.
         sleep_closing = asleep or (c.sleep != "awake" and self.sleep_done == self.sleep_seq)
         if not hidden and not sleep_closing:
-            self.push()
+            self.push(dl_gid=dl_gid)
         if look != self.look_:
             self.look_ = look
             self.lookChanged.emit()
@@ -476,17 +665,124 @@ class Backend(QObject):
         else:
             self.view.afterRendering.disconnect(self.frames.rendered_now)
 
-    def push(self):
+    def _push_all_tiles(self, c, dl_gid=None):
+        if dl_gid is not None and not self._tiles_dirty:
+            rec = c.game_rec(dl_gid)
+            if rec is not None:
+                card = c.cards([(("game", dl_gid), rec)], covers_visible=False)[0]
+                qtile = _qml_tile(card, self._cover_mtimes)
+                key = f"game:{dl_gid}"
+                self.all_.update_row(key, qtile)
+                for shelf in self.shelves_:
+                    shelf.update_row(key, qtile)
+                self.search_tiles_.update_row(key, qtile)
+                return True
+        if not self._tiles_dirty:
+            return False
+        self.all_.set_rows([_qml_tile(r, self._cover_mtimes) for r in c.all_tiles()])
+        self._tiles_dirty = False
+        return False
+
+    def _split_home(self, raw):
+        browse = raw.get("browse") or {}
+        rows = browse.get("rows") or []
+        current = browse.get("current", 0)
+        rows_meta = []
+        for i, row in enumerate(rows[:MAX_SHELVES]):
+            cards = [_qml_tile(card, self._cover_mtimes) for card in row.get("cards") or ()]
+            self.shelves_[i].set_rows(cards)
+            rows_meta.append({
+                "title": row.get("title", ""),
+                "index": row.get("index", 0),
+                "status": row.get("status", ""),
+                "listing": row.get("listing", ""),
+                "count": len(cards),
+            })
+        for i in range(len(rows_meta), MAX_SHELVES):
+            if self.shelves_[i].rows:
+                self.shelves_[i].set_rows([])
+        cur_card = None
+        if 0 <= current < len(rows_meta):
+            idx = rows_meta[current]["index"]
+            srows = self.shelves_[current].rows
+            if 0 <= idx < len(srows):
+                cur_card = srows[idx]
+        return {
+            "browse": {
+                "rows": rows_meta,
+                "current": current,
+                "first": browse.get("first", 0),
+                "hint": browse.get("hint") or {},
+                "cover": cur_card["_wp"] if cur_card else None,
+            }
+        }
+
+    def _split_search(self, raw):
+        browse = raw.get("browse") or {}
+        cards = [_qml_tile(card, self._cover_mtimes) for card in browse.get("cards") or ()]
+        self.search_tiles_.set_rows(cards)
+        idx = browse.get("index", 0)
+        cur_card = cards[idx] if 0 <= idx < len(cards) else None
+        out = {k: v for k, v in browse.items() if k != "cards"}
+        out["cover"] = cur_card["_wp"] if cur_card else None
+        return out
+
+    def _prepare_view(self, name, v, c):
+        if name == "page" and isinstance(v, dict) and "cover" in v:
+            return {**v, "cover": _qml_cover(v["cover"], c.page or "", self._cover_mtimes)}
+        if name == "launch" and isinstance(v, dict) and "cover" in v:
+            gid = (c.starting or {}).get("game") or ""
+            return {**v, "cover": _qml_cover(v["cover"], gid, self._cover_mtimes)}
+        if name == "allGames" and isinstance(v, dict):
+            idx = v.get("focus", 0)
+            wp = self.all_.rows[idx]["_wp"] if 0 <= idx < len(self.all_.rows) else None
+            return {**v, "cover": wp}
+        return v
+
+    def push(self, *, dl_gid=None):
         """Each view on its own: one that raises keeps its last value, and
         the rest still update."""
         c = self.console
+        dl_fast = False
         try:
-            self.all_.set_rows(c.all_tiles())
+            dl_fast = self._push_all_tiles(c, dl_gid=dl_gid)
         except Exception as e:  # noqa: BLE001
             self.error("all_tiles", e)
+        screen = c.screen
         for name, fn in self.VIEWS.items():
+            if name == "home":
+                # Keep Home shelf models and metadata alive while on other screens
+                # so returning to Home needs zero tile rebuilds.
+                if screen not in ("home", "shelves") or c.pmenu:
+                    if "home" not in self.views:
+                        self.views["home"] = {}
+                    continue
+                if dl_fast:
+                    continue
+            elif name == "search":
+                if screen != "search":
+                    if "search" not in self.views:
+                        self.views["search"] = {}
+                    continue
+                if dl_fast:
+                    continue
+            elif name == "settings":
+                if screen != "settings":
+                    if "settings" not in self.views:
+                        self.views["settings"] = {}
+                    continue
+            else:
+                active_screens = self.SCREEN_VIEWS.get(name)
+                if active_screens is not None and screen not in active_screens and self.views.get(name) == {}:
+                    continue
             try:
-                v = fn(c)
+                raw = fn(c)
+                if name == "home":
+                    v = self._split_home(raw)
+                elif name == "search":
+                    v = self._split_search(raw)
+                else:
+                    v = self._prepare_view(name, raw, c)
             except Exception as e:  # noqa: BLE001
                 self.error(name, e)
                 continue
@@ -498,6 +794,24 @@ class Backend(QObject):
     look = Property(str, lambda self: self.look_, notify=lookChanged)
     frozen = Property(bool, lambda self: self.frozen_, notify=frozenChanged)
     allTiles = Property(QObject, lambda self: self.all_, constant=True)
+    searchTiles = Property(QObject, lambda self: self.search_tiles_, constant=True)
+
+    @Slot(int, result=QObject)
+    def shelfModel(self, index):
+        if 0 <= index < len(self.shelves_):
+            return self.shelves_[index]
+        return self.shelves_[0]
+
+    @Slot(str, int, result=str)
+    def coverSource(self, source, side):
+        return self.cover_loader.resolve_source(source, side)
+
+    @Slot(str, result="QVariantList")
+    def coverLight(self, uri):
+        path = _uri_to_path(uri)
+        if not path:
+            return []
+        return self.cover_loader.get_corners(path, _file_mtime_ns(path, self._cover_mtimes))
 
     @staticmethod
     def _serialize_layout(layout):
@@ -549,17 +863,29 @@ class Backend(QObject):
 
     def on_sup(self, msg):
         c = self.console
-        if msg.get("event") == "state":
+        ev = msg.get("event")
+        reply_to = msg.get("reply_to")
+        if ev in ("library", "download") or reply_to in ("library", "game", "github_cover"):
+            self._cover_mtimes.clear()
+        gid = msg.get("id")
+        was_dl = (ev == "download" and isinstance(gid, str)
+                  and msg.get("state") == "downloading"
+                  and (c.downloads.get(gid) or {}).get("state") == "downloading")
+        if ev == "state":
             state = msg.get("state") or "idle"
             # Log the first frame after a state change,
             # unless nothing will be drawn.
             self.pending_paint = None if state in GAME_FRONT else state
-        elif msg.get("reply_to") == "status" and msg.get("ok"):
+        elif reply_to == "status" and msg.get("ok"):
             state = msg.get("state") or "idle"
             if state not in GAME_FRONT and c.state in GAME_FRONT:
                 self.pending_paint = state
         c.on_sup(msg)
-        if msg.get("reply_to") == "status":
+        if reply_to == "storage":
+            self._tiles_unchanged = True
+        if was_dl and (c.downloads.get(gid) or {}).get("state") == "downloading":
+            self._dl_tick_gid = gid
+        if reply_to == "status":
             self.refocus()
 
     def on_first_frame(self):
@@ -693,13 +1019,18 @@ class Backend(QObject):
                 return True
         action = self.KEYS.get(k)
         if action and (not ev.isAutoRepeat() or action in REPEATS and not c.pin):
-            self.wrap(c.press)(action, "keyboard")
+            def _press(a=action):
+                if a in NAV_ACTIONS:
+                    self._nav_press = True
+                c.press(a, "keyboard")
+            self.wrap(_press)()
         return True
 
     def close(self):
         """Stop talking to everything (tests make several backends)."""
         self.closed = True
         self.power_wanted = False
+        self.cover_loader.close()
         if self.power is not None:
             self.power.close()
             self.power = None

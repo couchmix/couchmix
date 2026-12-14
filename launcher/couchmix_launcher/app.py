@@ -55,6 +55,7 @@ from PySide6.QtQuick import QQuickView  # noqa: E402
 
 from .backend import Backend  # noqa: E402
 from .console import runtime_dir  # noqa: E402
+from .cover_provider import CoverImageProvider, IconImageProvider  # noqa: E402
 from .log import Log  # noqa: E402
 from .render import Frames, Gate  # noqa: E402
 
@@ -119,6 +120,10 @@ def build(args, log, started=STARTED, power=True):
     view.setCursor(Qt.BlankCursor)
     gate = Gate(view, backend)
     view.installEventFilter(gate)
+    backend.cover_provider = CoverImageProvider(backend.cover_loader)
+    backend.icon_provider = IconImageProvider()
+    view.engine().addImageProvider("cover", backend.cover_provider)
+    view.engine().addImageProvider("icon", backend.icon_provider)
     view.rootContext().setContextProperty("backend", backend)
     view.setSource(QUrl.fromLocalFile(QML))
     if view.status() != QQuickView.Status.Ready:

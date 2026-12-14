@@ -382,10 +382,10 @@ class Profiles(Driver, unittest.TestCase):
         self.assertGreater(diameter(current), resting)
         self.tap("right")
         self.assertTrue(self.pump(lambda: abs(diameter(current) - resting) < 0.1
-                                  and "focus" not in self.backend.anims))
+                                  and "focus" not in self.backend.anims
+                                  and "focusPulse" not in self.backend.anims))
         focused = diameter(current + 1)
         self.assertGreater(focused, resting)
-        self.assertTrue(self.pump(lambda: abs(diameter(current + 1) - focused) > 1))
         self.assertFalse(any(it.inherits("QQuickText") for it, _ in self.drawn(grid)))
         self.assertFalse(any(it.inherits("QQuickText") and it.property("text") == "Choose avatar"
                              for it, _ in self.drawn(self.item("profileMenu"))))

@@ -90,7 +90,7 @@ class Driver:
 
     def input(self, msg):
         """A message from couchmix-input, through the backend as the socket would."""
-        self.backend.wrap(self.la.on_input)(msg)
+        self.backend.wrap(self.backend.on_input)(msg)
 
     def sup_msg(self, msg):
         """A message as if from the supervisor."""
@@ -193,7 +193,7 @@ class Driver:
         return self.backend.views["home"]["browse"]["rows"][0]["index"]
 
     def shelf_cards(self):
-        return self.backend.views["home"]["browse"]["rows"][0]["cards"]
+        return self.backend.shelves_[0].rows
 
     def continue_playing_tiles(self):
         feed = self.item("homeShelfFeed")

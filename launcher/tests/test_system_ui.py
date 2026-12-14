@@ -678,7 +678,6 @@ class Screens(Driver, unittest.TestCase):
         self.no_toasts()
         for mode in ("dark", "light"):  # the appearance first: nothing changes on screen while it's dim
             self.look(mode)
-            self.assertTrue(self.pump(lambda: "focusPulse" in self.backend.anims))
             self.backend.wrap(la.go_dark)("dim", 300)
             self.assertTrue(self.pump(lambda: self.backend.frozen_, timeout=3))
             self.assertEqual(self.logged("frozen")[-1]["why"], "sleep")

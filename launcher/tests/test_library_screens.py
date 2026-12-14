@@ -174,6 +174,25 @@ class AllGames(Base, unittest.TestCase):
         self.tap("up", 2)
         self.assertEqual(self.backend.views["allGames"]["row"], 0)
 
+    def test_large_library_virtualizes_delegates_and_sorts_cleanly(self):
+        la = self.start()
+        self.more_games(60)
+        self.assertTrue(self.pump(lambda: len(la.all_items()) >= 60))
+        la.open_all()
+        self.draw()
+        # GridView only instantiates visible rows + cacheBuffer, not all 60+ games.
+        instantiated = self.under("allView", "allTile")
+        self.assertLess(len(instantiated), 40)
+        self.assertGreaterEqual(len(self.tiles()), 3 * console.COLS)
+        self.tap("y")  # A-Z sort
+        self.draw()
+        self.assertEqual(self.backend.views["allGames"]["sort"], "A–Z")
+        self.assertLess(len(self.under("allView", "allTile")), 40)
+        self.tap("x")  # Installed filter
+        self.draw()
+        self.assertEqual(self.backend.views["allGames"]["filter"], "Installed")
+        self.assertTrue(any(t.property("focused") for t, _ in self.tiles()))
+
     def test_options_beside_its_tile_inside_the_margins(self):
         la = self.start()
         la.open_all()

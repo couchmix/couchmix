@@ -1,22 +1,38 @@
-// Home and Search share tile delegates with Library.
+// Home and Search share tile delegates with Library. Kept alive via Fader so
+// returning to Home does not rebuild shelf tiles or re-upload cover textures.
 import QtQuick
 
-Item {
+Fader {
     id: browse
     readonly property real u: root.u
-    readonly property var info: backend.home.browse || ({})
-    readonly property bool search: root.screen === "search"
-    readonly property var hint: info.hint || ({})
+    readonly property var homeInfo: backend.home.browse || ({})
+    readonly property var searchInfo: backend.search || ({})
+    property bool showingSearch: root.screen === "search"
+    readonly property bool search: showingSearch
+    readonly property bool home: !showingSearch
+    readonly property var hint: homeInfo.hint || ({})
     readonly property real cardsY: (search ? 400 : 310) * u
     readonly property real cardSide: 246 * u
     readonly property real cardGap: 40 * u
-    readonly property bool home: root.shelfHome || root.screen === "shelves"
-    readonly property bool scrolling: home && (info.rows || []).length > 2
-    readonly property bool optionsOpen: home && backend.options.on === "home"
+    readonly property bool scrolling: home && (homeInfo.rows || []).length > 2
+    readonly property bool optionsOpen: browse.active && home && backend.options.on === "home"
+
+    function syncMode() {
+        if (root.screen === "search")
+            showingSearch = true
+        else if (root.shelfHome || root.screen === "shelves")
+            showingSearch = false
+    }
+    onActiveChanged: if (active) syncMode()
+    Connections {
+        target: root
+        function onScreenChanged() { browse.syncMode() }
+    }
+
     WidePane {
         id: pane
         contentTop: (browse.scrolling ? 164 : browse.home ? 196 : 208) * u
-        contentBottom: browse.home ? browse.height - 180 * u : browse.info.editing && browse.search ? 750 * u : browse.cardsY + 250 * u
+        contentBottom: browse.home ? browse.height - 180 * u : browse.searchInfo.editing && browse.search ? 750 * u : browse.cardsY + 250 * u
     }
     component Label: Text {
         textFormat: Text.PlainText
@@ -32,7 +48,7 @@ Item {
         y: pane.contentTop
         width: pane.width - 2 * pane.padding
         height: 80 * browse.u
-        focused: browse.info.field === true && root.tabFocus === "" && (!browse.info.editing || browse.info.keyRow === -1)
+        focused: browse.active && browse.search && browse.searchInfo.field === true && root.tabFocus === "" && (!browse.searchInfo.editing || browse.searchInfo.keyRow === -1)
         fill: focused ? Theme.accent : Theme.raised
         Icon {
             x: 27 * browse.u
@@ -51,18 +67,18 @@ Item {
             TextMetrics {
                 id: before
                 font: queryText.font
-                text: browse.info.before || ""
+                text: browse.searchInfo.before || ""
             }
             Label {
                 id: queryText
                 x: -parent.scroll
                 anchors.verticalCenter: parent.verticalCenter
-                text: browse.info.query || browse.info.placeholder || "Search catalog"
+                text: browse.searchInfo.query || browse.searchInfo.placeholder || "Search catalog"
                 color: searchField.labelColor
             }
             Rectangle {
                 objectName: "searchCaret"
-                visible: browse.info.editing === true
+                visible: browse.searchInfo.editing === true
                 x: before.advanceWidth - parent.scroll
                 width: Math.max(1, 3 * browse.u)
                 height: 42 * browse.u
@@ -72,31 +88,41 @@ Item {
         }
     }
     Label {
-        visible: !browse.home && !(browse.search && browse.info.editing)
+        visible: !browse.home && !(browse.search && browse.searchInfo.editing)
         x: pane.contentInset
         y: (browse.search ? 320 : 208) * browse.u
         width: pane.width - 2 * pane.padding
         elide: Text.ElideRight
-        text: browse.info.title || ""
+        text: browse.searchInfo.title || ""
         font.pixelSize: 44 * browse.u
         font.weight: Theme.bold
     }
     component Cards: Row {
         id: strip
-        property var cards: []
+        property var model: null
         property bool current: false
-        property int selectedIndex: browse.info.index ?? 0
+        property int selectedIndex: 0
         property real detailOpacity: 1
         spacing: browse.cardGap
         Repeater {
-            model: strip.cards.length
+            model: strip.model
             delegate: Item {
                 id: entry
-                readonly property var modelData: strip.cards[index] || ({})
                 required property int index
-                readonly property bool selected: strip.current && index === strip.selectedIndex && root.tabFocus === "" && !(browse.search && browse.info.field)
-                readonly property bool jacket: modelData.kind === "game"
-                readonly property bool intro: ["search", "repo", "devmode"].includes(modelData.kind)
+                required property string kind
+                required property string name
+                required property string badge
+                required property string brief
+                required property string tone
+                required property string icon
+                required property real progress
+                required property string coverUrl
+                required property string coverBg
+                required property string coverTitle
+                required property bool hasArtwork
+                readonly property bool selected: strip.current && index === strip.selectedIndex && root.tabFocus === "" && !(browse.search && browse.searchInfo.field)
+                readonly property bool jacket: kind === "game"
+                readonly property bool intro: ["search", "repo", "devmode"].includes(kind)
                 width: intro ? 2 * browse.cardSide + browse.cardGap : browse.cardSide
                 height: browse.cardSide
                 Tile {
@@ -106,23 +132,26 @@ Item {
                     anchors.centerIn: parent
                     target: entry.selected ? 258 * browse.u : browse.cardSide
                     side: 258 * browse.u
-                    kind: entry.modelData.kind
+                    kind: entry.kind
                     ring: entry.selected && !browse.optionsOpen && !root.modalOpen
                     detailOpacity: strip.detailOpacity
-                    badge: entry.modelData.badge || ""
-                    brief: entry.modelData.brief || ""
-                    tone: entry.modelData.tone || ""
-                    icon: entry.modelData.icon || ""
-                    progress: entry.modelData.progress ?? -2
-                    name: entry.modelData.name
-                    cover: entry.modelData.cover || ({})
+                    badge: entry.badge
+                    brief: entry.brief
+                    tone: entry.tone
+                    icon: entry.icon
+                    progress: entry.progress
+                    name: entry.name
+                    coverUrl: entry.coverUrl
+                    coverBg: entry.coverBg
+                    coverTitle: entry.coverTitle
+                    hasArtwork: entry.hasArtwork
                 }
                 Loader {
                     anchors.fill: parent
                     active: entry.intro
                     sourceComponent: StartCard {
-                        kind: entry.modelData.kind || ""
-                        title: entry.modelData.name || ""
+                        kind: entry.kind
+                        title: entry.name
                         selected: entry.selected && !root.modalOpen
                     }
                 }
@@ -130,19 +159,20 @@ Item {
         }
     }
     Cards {
-        visible: !browse.home && !(browse.search && browse.info.editing)
+        visible: !browse.home && !(browse.search && browse.searchInfo.editing)
         x: pane.contentInset
         y: browse.cardsY
-        cards: browse.info.cards || []
-        current: true
+        model: backend.searchTiles
+        current: browse.active && browse.search
+        selectedIndex: browse.searchInfo.index ?? 0
     }
     Label {
-        visible: browse.search && !browse.info.editing && browse.info.count === 0
+        visible: browse.search && !browse.searchInfo.editing && browse.searchInfo.count === 0
         x: pane.contentInset
         y: browse.cardsY + 28 * browse.u
         width: pane.width - 2 * pane.padding
         wrapMode: Text.Wrap
-        text: browse.info.status || ""
+        text: browse.searchInfo.status || ""
         color: Theme.muted
     }
     Item {
@@ -163,7 +193,7 @@ Item {
             objectName: "homeShelfFeed"
             width: parent.width
             height: shelves.count > 0 ? (shelves.count - 1) * viewport.pitch + viewport.cardTop + browse.cardSide : 0
-            readonly property int firstShelf: browse.info.first || 0
+            readonly property int firstShelf: browse.homeInfo.first || 0
             y: {
                 const atTop = pane.contentTop - viewport.y
                 const atBottom = pane.contentBottom - viewport.y - height
@@ -171,16 +201,16 @@ Item {
                 return Math.min(atTop, Math.max(atBottom, rowOffset))
             }
             Behavior on y {
-                enabled: browse.home && root.live
+                enabled: browse.active && browse.home && root.live
                 NumberAnimation { duration: 260; easing.type: Easing.InOutSine }
             }
             Repeater {
                 id: shelves
-                model: (browse.info.rows || []).length
+                model: (browse.homeInfo.rows || []).length
                 delegate: Item {
                     id: shelfRow
                     required property int index
-                    readonly property var row: (browse.info.rows || [])[index] || ({})
+                    readonly property var row: (browse.homeInfo.rows || [])[index] || ({})
                     x: 30 * browse.u
                     y: index * viewport.pitch
                     width: parent.width - 2 * x
@@ -202,12 +232,12 @@ Item {
                         // the row moves back into view, including mid-scroll reversals.
                         readonly property real bottomInView: feed.y + shelfRow.y + y + browse.cardSide
                         detailOpacity: Math.max(0, Math.min(1, (bottomInView - 90 * browse.u) / (90 * browse.u)))
-                        current: shelfRow.index === browse.info.current
+                        current: browse.active && browse.home && shelfRow.index === browse.homeInfo.current
                         selectedIndex: shelfRow.row.index ?? 0
-                        cards: shelfRow.row.cards || []
+                        model: backend.shelfModel(shelfRow.index)
                     }
                     Label {
-                        visible: (shelfRow.row.cards || []).length === 0
+                        visible: (shelfRow.row.count || 0) === 0
                         y: 100 * browse.u
                         width: parent.width
                         wrapMode: Text.Wrap
@@ -273,7 +303,7 @@ Item {
 
     Item {
         objectName: "homeHints"
-        visible: browse.home && root.tabFocus === "" && !root.modalOpen && !browse.optionsOpen && !!browse.hint.label
+        visible: browse.active && browse.home && root.tabFocus === "" && !root.modalOpen && !browse.optionsOpen && !!browse.hint.label
         x: pane.contentInset
         width: browse.width - 2 * x
         height: 44 * browse.u
@@ -323,7 +353,7 @@ Item {
         readonly property real keyGap: 10 * browse.u
         readonly property real columnPitch: (width + keyGap) / 12
         readonly property real rowPitch: 80 * browse.u
-        visible: browse.search && browse.info.editing === true
+        visible: browse.search && browse.searchInfo.editing === true
         anchors.left: searchField.left
         anchors.right: searchField.right
         y: 329 * browse.u
@@ -336,11 +366,11 @@ Item {
                 y: modelData.row * keyboard.rowPitch
                 width: modelData.span * keyboard.columnPitch - keyboard.keyGap
                 height: modelData.rowspan * keyboard.rowPitch - keyboard.keyGap
-                focused: browse.info.keyRow === modelData.row && browse.info.keyCol === modelData.col
+                focused: browse.active && browse.searchInfo.keyRow === modelData.row && browse.searchInfo.keyCol === modelData.col
                 fill: focused ? Theme.accent : Theme.raised
                 Label {
                     anchors.centerIn: parent
-                    text: parent.modelData.action === "done" ? "Search" : browse.info.shift ? parent.modelData.upper : parent.modelData.label
+                    text: parent.modelData.action === "done" ? "Search" : browse.searchInfo.shift ? parent.modelData.upper : parent.modelData.label
                     color: parent.labelColor
                 }
             }

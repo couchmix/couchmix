@@ -49,7 +49,6 @@ Item {
             id: pageArt
             pattern: picker.preview ? picker.info.wallpaper : backend.theme.wallpaper
             strength: picker.preview ? picker.info.strength : backend.theme.strength
-            libraryCover: pattern === "cover" && root.screen === "all" ? library.selectedCover : null
         }
     }
 
@@ -72,11 +71,7 @@ Item {
         AllGames { id: library; anchors.fill: parent; active: root.screen === "all" }
         Settings { anchors.fill: parent; active: root.screen === "settings" }
         ProfileMenu { anchors.fill: parent; active: root.profilePage }
-        Loader {
-            anchors.fill: parent
-            active: root.browsePage
-            sourceComponent: Component { BrowseShelves {} }
-        }
+        BrowseShelves { anchors.fill: parent; active: root.browsePage }
         GamePage { anchors.fill: parent; active: root.screen === "game" }
         Pairing { anchors.fill: parent; active: root.screen === "pairing" }
         Order { anchors.fill: parent; active: root.screen === "order" }

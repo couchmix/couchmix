@@ -23,6 +23,10 @@ Item {
     property string icon
     property real progress: -2
     property var cover: ({})
+    property string coverUrl: cover.url || ""
+    property string coverBg: cover.bg || ""
+    property string coverTitle: cover.title || ""
+    property bool hasArtwork: cover.hasArtwork === true
     property real detailOpacity: 1
     property bool ring: false
     readonly property real u: root.u
@@ -61,7 +65,8 @@ Item {
         height: tile.side
         scale: tile.size / tile.side
         transformOrigin: Item.TopLeft
-        spec: tile.art ? tile.cover : ({})
+        source: tile.art ? tile.coverUrl : ""
+        hasArtwork: tile.art && tile.hasArtwork
         shadeTitle: tile.name !== ""
         detailOpacity: tile.detailOpacity
     }
@@ -95,7 +100,7 @@ Item {
         maximumLineCount: 1
         textFormat: Text.PlainText
         text: tile.name
-        color: jacket.hasArtwork ? "#ffffff" : tile.art ? (tile.cover.title || Theme.text) : Theme.text
+        color: jacket.artworkReady ? "#ffffff" : tile.art ? (tile.coverTitle || Theme.text) : Theme.text
         font.family: Theme.sans
         font.weight: Theme.bold
         font.pixelSize: px

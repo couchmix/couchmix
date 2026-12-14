@@ -338,11 +338,16 @@ def clean_download(d, gid):
             "error": err if isinstance(err, dict) else None}
 
 
+@functools.lru_cache(maxsize=512)
+def _path_uri(path):
+    return pathlib.Path(path).as_uri()
+
+
 def cover_view(key, path=None):
     """Use the supervisor's installed or cached local artwork when available."""
     path = string(path)
     if path and os.path.isabs(path) and os.path.isfile(path):
-        return {"image": pathlib.Path(path).as_uri(), "title": "#ffffff", "bg": "#161820"}
+        return {"image": _path_uri(path), "title": "#ffffff", "bg": "#161820"}
     return covers.cover(key)
 
 
@@ -1063,12 +1068,14 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
             self.say(NOT_ANSWERING)
 
     def on_input(self, msg):
-        """A message from couchmix-input."""
+        """A message from couchmix-input. Returns False when the event is a no-op."""
         ev = msg.get("event")
+        if ev == "release":
+            return False
         if ev == "pads":
             self.pads_changed(msg.get("pads"))
         elif ev == "pad_state":
-            self.on_pad_state(msg)
+            return self.on_pad_state(msg)
         elif ev == "press":
             action, slot = msg.get("action"), msg.get("slot")
             if self.update_blocking():
@@ -1119,6 +1126,8 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
         elif msg.get("reply_to") == "test_pad" and not msg.get("ok") and self.screen == "padtest":
             self.log("test_refused", error=msg.get("error"))
             self.close_padtest("refused")
+        else:
+            return False
 
     def on_input_up(self):
         """couchmix-input (re)connected: it forgets a test and a sleep with
@@ -2817,7 +2826,7 @@ class Console(ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode
 
     def on_pad_state(self, msg):
         if not self.test or msg.get("key") != self.test["key"]:
-            return
+            return False
         if msg.get("gone"):
             return self.close_padtest("gone")
         buttons = msg.get("buttons")

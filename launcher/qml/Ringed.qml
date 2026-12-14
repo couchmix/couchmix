@@ -9,6 +9,7 @@ Item {
     property real radius: 18 * root.u
     property real focusOriginX: width / 2
     readonly property real u: root.u
+    z: focused ? 2 : 0
 
     transform: FocusLift { item: box; selected: box.focused; origin.x: box.focusOriginX }
 

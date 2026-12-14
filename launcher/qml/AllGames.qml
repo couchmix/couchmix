@@ -1,6 +1,6 @@
-// All games: the whole library as a grid, recently played first, then Add a
-// game. Six tiles per row. Scroll a row at a time, leaving a quarter of
-// the next row visible. Hide badges on that row until it scrolls into view.
+// All games: the whole library as a virtualized grid, recently played first,
+// then Add a game. Six tiles per row. Scroll a row at a time, leaving a quarter
+// of the next row visible. Hide badges on that row until it scrolls into view.
 //
 // Options on a game dims everything but its tile, as on home, and opens
 // its menu beside it.
@@ -13,9 +13,8 @@ Fader {
     readonly property var opts: backend.options
     readonly property bool menuOpen: opts.on === "all"
     readonly property int sel: menuOpen && opts.index !== undefined ? opts.index : (backend.allGames.focus || 0)
-    readonly property var selectedCover: sel < tiles.count ? tiles.itemAt(sel)?.cover : null
     readonly property int firstRow: backend.allGames.row || 0
-    readonly property bool ringOn: backend.allGames.ring === true
+    readonly property bool ringOn: active && backend.allGames.ring === true
     readonly property bool animate: active && root.live
     readonly property int cols: 6
     readonly property real tile: 246 * u
@@ -36,7 +35,6 @@ Fader {
 
     function colOf(i) { return i % cols }
     function rowOf(i) { return Math.floor(i / cols) }
-
 
     Text {
         objectName: "librarySelection"
@@ -84,47 +82,109 @@ Fader {
         clip: true
         z: all.menuOpen ? 2 : 0
 
-        Item {
-            id: grid
-            y: all.rowTop - all.viewTop - all.firstRow * all.pitch
-            width: view.width
+        GridView {
+            id: tiles
+            x: all.edge
+            y: all.rowTop - all.viewTop
+            width: all.cols * all.pitch
+            height: Math.max(0, view.height - y)
+            clip: false
+            interactive: false
+            boundsBehavior: Flickable.StopAtBounds
+            cellWidth: all.pitch
+            cellHeight: all.pitch
+            cacheBuffer: Math.ceil(all.pitch)
+            model: backend.allTiles
 
-            Behavior on y {
-                enabled: all.animate
-                NumberAnimation { id: slide; duration: Theme.quick; easing.type: Easing.OutCubic; onRunningChanged: backend.anim("focus", running) }
+            readonly property real targetY: all.firstRow * all.pitch
+            property int lastFirstRow: all.firstRow
+
+            NumberAnimation {
+                id: slide
+                target: tiles
+                property: "contentY"
+                duration: Theme.quick
+                easing.type: Easing.OutCubic
+                onRunningChanged: backend.anim("focus", running)
             }
 
-            Repeater {
-                id: tiles
-                model: backend.allTiles
+            function syncScroll(animated) {
+                if (animated && all.animate) {
+                    slide.to = targetY
+                    slide.restart()
+                } else {
+                    slide.stop()
+                    contentY = targetY
+                }
+            }
 
-                delegate: Tile {
+            onTargetYChanged: {
+                const rowChanged = all.firstRow !== lastFirstRow
+                lastFirstRow = all.firstRow
+                syncScroll(rowChanged)
+            }
+            Component.onCompleted: contentY = targetY
+            Component.onDestruction: if (slide.running) backend.anim("focus", false)
+
+            Connections {
+                target: all
+                function onAnimateChanged() {
+                    if (!all.animate && slide.running)
+                        tiles.syncScroll(false)
+                }
+            }
+            Connections {
+                target: backend.allTiles
+                function onModelReset() { tiles.syncScroll(false) }
+            }
+
+            delegate: Item {
+                id: cell
+                required property int index
+                required property string kind
+                required property string name
+                required property string badge
+                required property string brief
+                required property string tone
+                required property string icon
+                required property real progress
+                required property string coverUrl
+                required property string coverBg
+                required property string coverTitle
+                required property bool hasArtwork
+                readonly property bool focused: all.active && root.tabFocus === "" && index === all.sel
+                readonly property int r: all.rowOf(index)
+                readonly property bool peeking: r === all.firstRow + 2
+
+                width: all.pitch
+                height: all.pitch
+                z: focused && all.menuOpen ? 2 : 0
+
+                Tile {
                     id: t
-                    required property int index
-                    required property var model
-                    readonly property bool focused: root.tabFocus === "" && index === all.sel
-                    readonly property int r: all.rowOf(index)
-                    readonly property bool peeking: r === all.firstRow + 2
-
                     objectName: "allTile"
-                    kind: model.kind
-                    name: model.name
-                    badge: peeking ? "" : (model.badge || "")
-                    brief: model.brief
-                    tone: model.tone
-                    icon: model.icon
-                    progress: model.progress
-                    cover: model.cover
-                    target: focused ? all.tile + 2 * all.grow : all.tile
+                    readonly property bool focused: cell.focused
+                    kind: cell.kind
+                    name: cell.name
+                    badge: cell.peeking ? "" : cell.badge
+                    brief: cell.brief
+                    tone: cell.tone
+                    icon: cell.icon
+                    progress: cell.progress
+                    coverUrl: cell.coverUrl
+                    coverBg: cell.coverBg
+                    coverTitle: cell.coverTitle
+                    hasArtwork: cell.hasArtwork
+                    target: cell.focused ? all.tile + 2 * all.grow : all.tile
                     side: all.tile + 2 * all.grow
-                    x: all.edge + all.colOf(index) * all.pitch - (size - all.tile) / 2
-                    y: r * all.pitch - (size - all.tile) / 2
+                    x: -(size - all.tile) / 2
+                    y: -(size - all.tile) / 2
                     // The two rows in view and the one peeking in; while
                     // the grid slides, the row on its way out too.
-                    visible: r >= all.firstRow - (slide.running ? 1 : 0) && r <= all.firstRow + (slide.running ? 3 : 2)
-                    z: focused && all.menuOpen ? 2 : 0
-                    opacity: all.menuOpen && !focused ? 0.22 : 1
-                    ring: focused && all.ringOn && !root.modalOpen
+                    visible: cell.r >= all.firstRow - (slide.running ? 1 : 0)
+                             && cell.r <= all.firstRow + (slide.running ? 3 : 2)
+                    opacity: all.menuOpen && !cell.focused ? 0.22 : 1
+                    ring: cell.focused && all.ringOn && !root.modalOpen
 
                     Behavior on size {
                         enabled: all.animate

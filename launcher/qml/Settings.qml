@@ -34,10 +34,10 @@ Fader {
             spacing: 8 * set.u
 
             Repeater {
-                model: set.sections
+                model: set.sections.length
                 delegate: Ringed {
                     required property int index
-                    required property var modelData
+                    readonly property var item: set.sections[index] || ({})
                     readonly property bool here: index === (set.info.focus || 0)
                     objectName: "setSection"
                     focusOriginX: 20 * set.u
@@ -45,7 +45,7 @@ Fader {
                     width: sectionsColumn.width + focusOriginX
                     height: Math.min(84 * set.u, (panel.availableContentHeight
                         - (set.sections.length - 1) * sectionsColumn.spacing) / Math.max(1, set.sections.length))
-                    focused: !root.modalOpen && root.tabFocus === "" && here && !set.pane
+                    focused: set.active && !root.modalOpen && root.tabFocus === "" && here && !set.pane
                     fill: focused ? Theme.accent : here ? Theme.raised : "transparent"
 
                     Text {
@@ -55,7 +55,7 @@ Fader {
                         width: parent.width - x - 31 * set.u - (detail.visible ? detail.width + 20 * set.u : 0)
                         elide: Text.ElideRight
                         textFormat: Text.PlainText
-                        text: parent.modelData.label
+                        text: parent.item.label || ""
                         color: parent.labelColor
                         font.family: Theme.sans
                         font.weight: Theme.semibold
@@ -69,7 +69,7 @@ Fader {
                         anchors.verticalCenter: parent.verticalCenter
                         visible: text !== ""
                         textFormat: Text.PlainText
-                        text: parent.modelData.detail
+                        text: parent.item.detail || ""
                         color: parent.labelColor
                         font.family: Theme.sans
                         font.weight: Theme.medium
@@ -87,25 +87,26 @@ Fader {
             spacing: (set.info.focus === 0 || set.groups.length > 2 ? 22 : 48) * set.u
 
             Repeater {
-                model: set.groups
+                model: set.groups.length
                 delegate: Column {
                     id: group
-                    required property var modelData
-                    readonly property var rows: modelData.rows || []
+                    required property int index
+                    readonly property var gdata: set.groups[index] || ({})
+                    readonly property var rows: gdata.rows || []
                     width: side.width
                     spacing: 16 * set.u
 
                     // Its label (28 px, a line 1.2 high), and how far a long
                     // list has scrolled.
                     Item {
-                        visible: group.modelData.label !== ""
+                        visible: (group.gdata.label || "") !== ""
                         width: parent.width
                         height: 33.6 * set.u
                         Text {
                             objectName: "setLabel"
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
-                            text: group.modelData.label
+                            text: group.gdata.label || ""
                             color: Theme.text
                             font.family: Theme.sans
                             font.weight: Theme.semibold
@@ -115,7 +116,7 @@ Fader {
                             anchors.right: parent.right
                             anchors.verticalCenter: parent.verticalCenter
                             textFormat: Text.PlainText
-                            text: group.modelData.more
+                            text: group.gdata.more || ""
                             color: Theme.text
                             font.family: Theme.sans
                             font.weight: Theme.medium
@@ -139,11 +140,10 @@ Fader {
                             width: parent.width
                             spacing: 2 * set.u
                             Repeater {
-                                model: group.rows
+                                model: group.rows.length
                                 delegate: SettingRow {
                                     required property int index
-                                    required property var modelData
-                                    row: modelData
+                                    row: group.rows[index] || ({})
                                     first: index === 0
                                 }
                             }
@@ -155,8 +155,8 @@ Fader {
                         visible: text !== ""
                         width: parent.width
                         textFormat: Text.PlainText
-                        text: group.modelData.note
-                        color: set.ink(group.modelData.tone)
+                        text: group.gdata.note || ""
+                        color: set.ink(group.gdata.tone || "")
                         font.family: Theme.sans
                         font.weight: Theme.medium
                         font.pixelSize: 28 * set.u
@@ -191,8 +191,7 @@ Fader {
         objectName: "setRow"
         width: side.width
         height: r.fact ? r.factH : (kind === "bar" ? 112 : 80) * set.u
-        z: focused ? 1 : 0  // keep the enlarged row above its neighbors
-        focused: !root.modalOpen && row.focused === true
+        focused: set.active && !root.modalOpen && row.focused === true
         fill: focused ? Theme.accent : "transparent"
 
         Rectangle {
@@ -335,7 +334,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 36 * set.u
                 height: width
-                path: Theme.icons.check
+                path: visible ? Theme.icons.check : ""
                 color: r.labelColor
                 stroke: 2
             }
@@ -348,7 +347,7 @@ Fader {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 32 * set.u
                 height: width
-                path: Theme.icons.chevron
+                path: visible ? Theme.icons.chevron : ""
                 color: set.panelInk("muted", r.focused)
                 stroke: 2
             }
