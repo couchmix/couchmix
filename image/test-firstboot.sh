@@ -67,6 +67,10 @@ links() { "$@" find /etc/systemd -type l -printf '%p -> %l\n' | sort; }
 docker run --rm --platform "$IMAGE_PLATFORM" "$TAG" grep -Fxq LAYOUT=ab /etc/couchmix-release
 # Exercise the installed agetty, login and PAM on a pseudo-terminal. Replace
 # tty1 with stdin and report the session user as soon as the shell starts.
+# util-linux agetty unconditionally writes "\r\n" right before execing login
+# (which ONLCR expands to "\r\r\n" on the PTY), even with --skip-login,
+# --noissue, --nonewline, and --noclear. Allow at most that single blank line
+# and fail on any prompt, issue, MOTD, escape sequence, or extra blank line.
 echo "== silent console autologin"
 docker run --rm --network none --platform "$IMAGE_PLATFORM" "$TAG" bash -euc '
   echo "test issue" > /etc/issue
@@ -75,8 +79,13 @@ docker run --rm --network none --platform "$IMAGE_PLATFORM" "$TAG" bash -euc '
   cmd=$(sed -n "s/^ExecStart=-//p" /etc/systemd/system/getty@tty1.service.d/autologin.conf)
   out=$(timeout 10 script -qec "exec ${cmd% %I *} - linux" /dev/null)
   printf "autologin output: %q\n" "$out"
-  cr=$(printf "\r")
-  test "${out%"$cr"}" = couchmix'
+  printf -v plain "couchmix\r"
+  printf -v crlf "\r\ncouchmix\r"
+  printf -v crcrlf "\r\r\ncouchmix\r"
+  case "$out" in
+    "$plain"|"$crlf"|"$crcrlf") ;;
+    *) exit 1 ;;
+  esac'
 data_mount=(-v "$AB_DATA:/data")
 reboot_mount=(-v "$RC_DATA:/data")
 bash image/ab/test-persistence.sh "$DIR" "$NAME" "$TAG"
