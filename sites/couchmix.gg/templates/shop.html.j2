@@ -26,6 +26,8 @@
             <span class="shop-store-price" data-currency="{{ item.offer.currency }}" data-listed-price="{{ item.offer.price_label }}"{% if item.offer.price_usd is not none %} data-offer-usd="{{ item.offer.price_usd }}"{% endif %}>{{ item.offer.price_label }}</span>
             {% if item.offer.availability_label %}
             <span class="shop-store-stock shop-store-stock--{{ item.offer.availability }}">{{ item.offer.availability_label }}</span>
+            {% elif item.offer.source == "starry-hope" %}
+            <span class="shop-store-variant">via Starry Hope</span>
             {% endif %}
           </span>
           {% endif %}

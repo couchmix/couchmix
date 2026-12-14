@@ -427,11 +427,33 @@ class _HostPacer:
         return self._shopify_cache[js_url]
 
 
+def fetch_amazon_us_offer(asin, pacer, timeout):
+    """Starry Hope reports the new-item price in US cents and its UTC observation time."""
+    data = json.loads(pacer.get_html(f"https://www.starryhope.com/api/prices/{asin}", timeout=timeout))
+    if not isinstance(data, dict) or data.get("asin") != asin:
+        return None
+    cents = data.get("pn")
+    if type(cents) is not int or cents <= 0 or not isinstance(data.get("u"), str):
+        return None
+    checked = datetime.strptime(data["u"], "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+    return {
+        "price": cents / 100,
+        "currency": "USD",
+        "availability": "unknown",
+        "source": "starry-hope",
+        "checked_at": checked.strftime("%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+
 def fetch_offer(entry, pacer, timeout=15):
     """Fetch a single tracked retailer entry using structured data only."""
     url = entry["url"]
     variant_id = entry["variant_id"]
     variant = entry["variant"]
+
+    amazon = re.fullmatch(r"https://www\.amazon\.com/dp/([A-Z0-9]{10})/?", url)
+    if amazon:
+        return fetch_amazon_us_offer(amazon.group(1), pacer, timeout)
 
     html_text = pacer.get_html(url, timeout=timeout)
     parsed = extract_offer_from_html(html_text, variant_id=variant_id, variant=variant)
@@ -523,7 +545,7 @@ def refresh(dry_run=False, only=None, timeout=15, delay=0.4):
                 "price_usd": price_usd,
                 "availability": result["availability"],
                 "source": result["source"],
-                "checked_at": now_iso,
+                "checked_at": result.get("checked_at", now_iso),
             }
             refreshed_count += 1
             print(

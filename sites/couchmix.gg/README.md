@@ -102,10 +102,14 @@ attachments and failed delivery without contacting Sentry.
   configuration, fallback `price_usd`, `primary_variant` and retailer listings
   there. Plain URL strings stay untracked "Where to buy" links (good for category
   or search pages); structured `{ url, variant, variant_id }` entries (or a list
-  of variants for one store) are tracked in `offers.json`. Store countries and
-  compatible accessories live in `shop.toml`. An accessory’s name doubles as its
-  Google Shopping query. Add `search` if it needs a specific connector, model or
-  capacity. Its `price_usd` is a catalog estimate used by the slider.
+  of variants for one store) are tracked in `offers.json`. Set `track = false`
+  to label a variant when the retailer blocks automated price checks. Tracked
+  `https://www.amazon.com/dp/<ASIN>` links use Starry Hope’s new-item price and
+  observation time. Stock stays unknown because that feed only reports prices.
+  Store countries and compatible accessories live in `shop.toml`. An accessory’s
+  name doubles as its Google Shopping query. Add `search` if it needs a specific
+  connector, model or capacity. Its `price_usd` is a catalog estimate used by
+  the slider.
   Run `python sites/couchmix.gg/refresh_offers.py`
   to refresh tracked prices and stock from structured vendor data (Shopify JSON,
   Schema.org JSON-LD and OpenGraph) without wiping prior results on transient

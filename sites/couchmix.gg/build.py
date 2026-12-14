@@ -141,6 +141,7 @@ def resolve_retailer_offers(item_type, item_slug, retailers, offers_map):
                     "price_usd": raw.get("price_usd"),
                     "availability": availability,
                     "availability_label": AVAILABILITY_LABELS.get(availability, ""),
+                    "source": raw.get("source"),
                     "checked_at": raw.get("checked_at", ""),
                     "checked_label": format_checked_date(raw.get("checked_at")),
                 }

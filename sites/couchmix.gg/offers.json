@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-13T22:56:09Z",
+  "updated_at": "2026-12-14T17:17:08Z",
   "fx_usd": {
-    "date": "2026-12-13",
+    "date": "2026-12-14",
     "rates": {
-      "CAD": 1.4352,
-      "CNY": 6.6716,
-      "EUR": 0.92472,
-      "GBP": 0.77122,
-      "HKD": 7.8371,
+      "CAD": 1.4371,
+      "CNY": 6.6768,
+      "EUR": 0.9266,
+      "GBP": 0.77308,
+      "HKD": 7.8368,
       "USD": 1.0,
-      "VND": 26041.0
+      "VND": 26061.0
     }
   },
   "offers": {
@@ -52,6 +52,123 @@
       "availability": "out_of_stock",
       "source": "json-ld",
       "checked_at": "2026-12-13T22:56:09Z"
+    },
+    "device:minisforum-um780l-slim|Amazon US|16 GB / 1 TB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "Amazon US",
+      "variant": "16 GB / 1 TB",
+      "url": "https://www.amazon.com/dp/B0HKJ8VK39",
+      "price": 559.0,
+      "currency": "USD",
+      "price_usd": 559.0,
+      "availability": "unknown",
+      "source": "starry-hope",
+      "checked_at": "2026-12-14T16:01:22Z"
+    },
+    "device:minisforum-um780l-slim|Amazon US|16 GB / 500 GB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "Amazon US",
+      "variant": "16 GB / 500 GB",
+      "url": "https://www.amazon.com/dp/B0HKJL7VG9",
+      "price": 519.0,
+      "currency": "USD",
+      "price_usd": 519.0,
+      "availability": "unknown",
+      "source": "starry-hope",
+      "checked_at": "2026-12-14T17:01:25Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM CA|16 GB / 1 TB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM CA",
+      "variant": "16 GB / 1 TB",
+      "url": "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287493365",
+      "price": 822.98,
+      "currency": "CAD",
+      "price_usd": 572.67,
+      "availability": "out_of_stock",
+      "source": "shopify",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM CA|16 GB / 500 GB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM CA",
+      "variant": "16 GB / 500 GB",
+      "url": "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287427829",
+      "price": 705.2,
+      "currency": "CAD",
+      "price_usd": 490.71,
+      "availability": "out_of_stock",
+      "source": "shopify",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM DE|16 GB / 1 TB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM DE",
+      "variant": "16 GB / 1 TB",
+      "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867399534",
+      "price": 659.0,
+      "currency": "EUR",
+      "price_usd": 711.2,
+      "availability": "in_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM DE|16 GB / 500 GB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM DE",
+      "variant": "16 GB / 500 GB",
+      "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867366766",
+      "price": 589.0,
+      "currency": "EUR",
+      "price_usd": 635.66,
+      "availability": "in_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM UK|16 GB / 500 GB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM UK",
+      "variant": "16 GB / 500 GB",
+      "url": "https://www.minisforum.uk/products/um780l-slim-minipc?variant=51837557735702",
+      "price": 439.0,
+      "currency": "GBP",
+      "price_usd": 567.86,
+      "availability": "out_of_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM US|16 GB / 1 TB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM US",
+      "variant": "16 GB / 1 TB",
+      "url": "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc?variant=48786287493365",
+      "price": 559.0,
+      "currency": "USD",
+      "price_usd": 559.0,
+      "availability": "out_of_stock",
+      "source": "shopify",
+      "checked_at": "2026-12-14T17:17:08Z"
+    },
+    "device:minisforum-um780l-slim|MINISFORUM US|16 GB / 500 GB": {
+      "item_type": "device",
+      "item_slug": "minisforum-um780l-slim",
+      "retailer": "MINISFORUM US",
+      "variant": "16 GB / 500 GB",
+      "url": "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc?variant=48786287427829",
+      "price": 479.0,
+      "currency": "USD",
+      "price_usd": 479.0,
+      "availability": "out_of_stock",
+      "source": "shopify",
+      "checked_at": "2026-12-14T17:17:08Z"
     },
     "device:raspberry-pi-5|Adafruit|4 GB": {
       "item_type": "device",

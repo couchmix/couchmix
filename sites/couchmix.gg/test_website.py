@@ -194,6 +194,23 @@ class OfferExtractionTests(unittest.TestCase):
             {"price": 249.95, "currency": "USD", "availability": "out_of_stock", "source": "shopify"},
         )
 
+    def test_amazon_price_uses_the_matching_new_item_and_observation_time(self):
+        entry, = refresh_offers.iter_retailer_entries({
+            "Amazon US": {"url": "https://www.amazon.com/dp/B0HKJL7VG9", "variant": "16 GB / 500 GB"},
+        })
+        data = {"asin": "B0HKJL7VG9", "pn": 51900, "pu": 29900, "u": "2026-12-14 17:01:25"}
+        pacer = mock.Mock()
+        pacer.get_html.return_value = json.dumps(data)
+        self.assertEqual(refresh_offers.fetch_offer(entry, pacer), {
+            "price": 519.0, "currency": "USD", "availability": "unknown",
+            "source": "starry-hope", "checked_at": "2026-12-14T17:01:25Z",
+        })
+        pacer.get_html.assert_called_once_with("https://www.starryhope.com/api/prices/B0HKJL7VG9", timeout=15)
+        for invalid in ({"asin": "B0HKJ8VK39"}, {"pn": None}, {"pn": 0}, {"u": None}):
+            with self.subTest(invalid=invalid):
+                pacer.get_html.return_value = json.dumps(data | invalid)
+                self.assertIsNone(refresh_offers.fetch_offer(entry, pacer))
+
     def test_exchange_rate_refresh_covers_shop_currencies_and_keeps_last_complete_snapshot(self):
         quotes = [
             {"base": "USD", "quote": code, "date": "2026-12-11", "rate": rate + 0.1}
@@ -412,7 +429,7 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertIn('id="repair"', guide)
         tested = guide.split('<section id="tested"')[1]
         for slug, name in (("wo-we-h7", "wo-we H7"), ("minisforum-um780l-slim", "MINISFORUM UM780L Slim")):
-            self.assertIn(name, tested)
+            self.assertIn(f'href="../../devices/shop/?device={slug}">{name}</a>', tested)
             self.assertIn(f'href="devices/x86-64/">{name}</a>', home)
             self.assertNotIn(build.DIST / f"devices/{slug}/index.html", pages)
             self.assertNotIn(build.DIST / f"hardware/{slug}/index.html", pages)
@@ -420,14 +437,32 @@ class BuildIntegrationTests(unittest.TestCase):
                          "devices/shop/index.html", "sitemap.xml"):
                 self.assertNotIn(f"devices/{slug}/", pages[build.DIST / page])
 
-    def test_h7_keeps_its_shop_listing_and_tracked_offer(self):
+    def test_mini_pcs_have_their_own_shop_listings_and_tracked_offers(self):
         shop = build.render_pages()[build.DIST / "devices/shop/index.html"]
-        h7 = shop.split('data-models="wo-we-h7"')[1].split("</article>")[0]
-        self.assertIn('href="../../devices/x86-64/"', h7)
-        self.assertIn("Intermediate", h7)
-        self.assertIn("assets/wo-we-h7.webp", h7)
-        self.assertIn("assets/wo-we-h7-cutout.webp", shop)
-        self.assertTrue(any(entry["item_slug"] == "wo-we-h7" for entry in refresh_offers.collect_tracked_entries()))
+        tracked = {entry["item_slug"] for entry in refresh_offers.collect_tracked_entries()}
+        for slug in ("wo-we-h7", "minisforum-um780l-slim"):
+            with self.subTest(slug=slug):
+                card = shop.split(f'data-models="{slug}"')[1].split("</article>")[0]
+                self.assertIn('href="../../devices/x86-64/"', card)
+                self.assertIn("Intermediate", card)
+                self.assertIn(f"assets/{slug}.webp", card)
+                self.assertIn(f"assets/{slug}-cutout.webp", shop)
+                self.assertIn(slug, tracked)
+
+    def test_um780l_slim_links_both_storage_options_at_us_retailers(self):
+        shop = build.render_pages()[build.DIST / "devices/shop/index.html"]
+        stores = shop.split('id="retailers-minisforum-um780l-slim"')[1].split("</ul>")[0]
+        for domain, product_id, variant in (
+            ("amazon.com", "B0HKJL7VG9", "16 GB / 500 GB"),
+            ("amazon.com", "B0HKJ8VK39", "16 GB / 1 TB"),
+            ("newegg.com", "2SW-002G-00151", "16 GB / 500 GB"),
+            ("newegg.com", "2SW-002G-00152", "16 GB / 1 TB"),
+        ):
+            with self.subTest(product_id=product_id):
+                row, = [li for li in stores.split("</li>") if f'/{product_id}"' in li]
+                self.assertIn(f'href="https://www.{domain}/', row)
+                self.assertIn('data-countries="US"', row)
+                self.assertIn(variant, row)
 
     def test_odin_portal_routes_to_its_guide_and_handheld_setup(self):
         pages = build.render_pages()

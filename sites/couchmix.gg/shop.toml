@@ -16,7 +16,13 @@ ameriDroid = ["US"]
 "Arace Tech" = ["HK"]
 "ALLNET China" = ["CN"]
 BerryBase = ["DE"]
+"Best Buy" = ["US"]
 CanaKit = ["CA", "US"]
+"MINISFORUM US" = ["US"]
+"MINISFORUM CA" = ["CA"]
+"MINISFORUM DE" = ["DE"]
+"MINISFORUM UK" = ["GB"]
+Newegg = ["US"]
 "OrangePi.net" = ["VN"]
 "PiShop.us" = ["US"]
 Pimoroni = ["GB"]
@@ -28,7 +34,7 @@ wo-we = ["US"]
 slug = "switch-pro-controller"
 name = "Nintendo Switch Pro Controller"
 price_usd = 80
-devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b", "wo-we-h7"]
+devices = ["raspberry-pi-5", "rock-5c", "orange-pi-5b", "wo-we-h7", "minisforum-um780l-slim"]
 note = "Connect over USB or Bluetooth."
 
 [[accessories]]
@@ -110,7 +116,7 @@ slug = "sandisk-ultra-fit-usb"
 name = "SanDisk Ultra Fit USB drive"
 search = "SanDisk Ultra Fit 32GB USB 3.1 flash drive"
 price_usd = 17
-devices = ["wo-we-h7"]
+devices = ["wo-we-h7", "minisforum-um780l-slim"]
 note = "Write the Couchmix x86-64 installer to a 32 GB stick and keep it for recovery."
 
 [[accessories]]
@@ -124,8 +130,8 @@ note = "An optional second memory module for a 16 GB dual-channel setup."
 slug = "wired-usb-keyboard"
 name = "Wired USB keyboard"
 price_usd = 15
-devices = ["wo-we-h7"]
-note = "Use the keyboard to select the installer in the H7 boot menu."
+devices = ["wo-we-h7", "minisforum-um780l-slim"]
+note = "Use the keyboard to select the Couchmix USB stick in your PC’s boot menu."
 
 [[accessories]]
 slug = "ayn-usb-c-charger"

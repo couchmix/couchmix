@@ -266,6 +266,38 @@ price = { value = 530, label = "~$530" }
 
 [minisforum-um780l-slim.comparison]
 group = "couchmix"
+reference_offer = { retailer = "MINISFORUM US", variant = "16 GB / 500 GB" }
+
+[minisforum-um780l-slim.shop]
+price_usd = 479
+configuration = "Ryzen 7 7840HS · 16 GB RAM · 500 GB SSD"
+primary_variant = "16 GB / 500 GB"
+photo = { file = "minisforum-um780l-slim.webp", width = 900, height = 600, credit = "MINISFORUM", source = "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc" }
+install_note = "Boot from the Couchmix USB stick to try games without changing the internal SSD."
+
+[minisforum-um780l-slim.shop.retailers]
+"MINISFORUM US" = [
+  { url = "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc?variant=48786287427829", variant = "16 GB / 500 GB", variant_id = "48786287427829" },
+  { url = "https://store.minisforum.com/products/minisforum-um780l-slim-mini-pc?variant=48786287493365", variant = "16 GB / 1 TB", variant_id = "48786287493365" },
+]
+"Amazon US" = [
+  { url = "https://www.amazon.com/dp/B0HKJL7VG9", variant = "16 GB / 500 GB" },
+  { url = "https://www.amazon.com/dp/B0HKJ8VK39", variant = "16 GB / 1 TB" },
+]
+Newegg = [
+  { url = "https://www.newegg.com/minisforum-barebone-systems-mini-pc-amd-ryzen-7-7840hs-deskmini/p/2SW-002G-00151", variant = "16 GB / 500 GB", track = false },
+  { url = "https://www.newegg.com/minisforum-barebone-systems-mini-pc-amd-ryzen-7-7840hs-deskmini/p/2SW-002G-00152", variant = "16 GB / 1 TB", track = false },
+]
+"Best Buy" = "https://www.bestbuy.com/product/-/13190234"
+"MINISFORUM CA" = [
+  { url = "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287427829", variant = "16 GB / 500 GB", variant_id = "48786287427829" },
+  { url = "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287493365", variant = "16 GB / 1 TB", variant_id = "48786287493365" },
+]
+"MINISFORUM DE" = [
+  { url = "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867366766", variant = "16 GB / 500 GB", variant_id = "54753867366766" },
+  { url = "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867399534", variant = "16 GB / 1 TB", variant_id = "54753867399534" },
+]
+"MINISFORUM UK" = { url = "https://www.minisforum.uk/products/um780l-slim-minipc?variant=51837557735702", variant = "16 GB / 500 GB", variant_id = "51837557735702" }
 
 [xbox-series-s]
 name = "Xbox Series S"
