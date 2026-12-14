@@ -288,7 +288,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && env.PUBLIC_IMAGE == '1' }}
+        if: ${{ !cancelled() && (env.PUBLIC_IMAGE == '1' || (github.event_name == 'workflow_dispatch' && !inputs.publish)) }}
         with:
           name: couchmix-image-${{ matrix.board }}
           path: |
