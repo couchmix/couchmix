@@ -164,7 +164,8 @@ class PageContent:
         for tag in main.select("h1, .shop-flags, .shop-part .sr-only, .shop-actions .sr-only"):
             tag.decompose()
         for tag in main.select("br"):
-            tag.replace_with(" ")
+            # Markdown table rows must fit on one line. Keep their entries distinct.
+            tag.replace_with(" · " if tag.find_parent("td") else " ")
         for tag in main.select(".shop-stores li"):
             tag.a.string = " ".join(tag.a.stripped_strings)
             tag.a.insert_after(" (" + ", ".join(tag["data-countries"].split()) + ")")

@@ -345,7 +345,8 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
     render("terms/index.html", "terms.html.j2", "terms", "terms", "terms")
     render("faq/index.html", "faq.html.j2", "faq", "faq", "frequently asked questions")
-    render("compare/index.html", "compare.html.j2", "compare", "compare", "console comparison")
+    render("compare/index.html", "compare.html.j2", "compare", "compare", "console comparison",
+           sitemap_images=("assets/developer-laptop.webp",))
     redirect("developers/", DEVELOPER_URL + "docs/")
     # Inline the mark so the browser never waits for a logo download before redirecting.
     pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(

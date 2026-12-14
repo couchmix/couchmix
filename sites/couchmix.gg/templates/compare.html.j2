@@ -1,89 +1,81 @@
 {% extends "base.html.j2" %}
 {% set title = "Couchmix vs SteamOS, Bazzite, Batocera, RetroPie & Lakka" %}
-{% set description = "Compare six Linux gaming systems for your TV, Raspberry Pi or handheld. Find a fit for Steam games, retro emulation or building and sharing indie games." %}
+{% set description = "Compare game distribution, runtimes, hardware and licenses for six Linux consoles. Make games with AI on Couchmix and playtest them on your TV." %}
+{% block head_extra %}
+  <link rel="preload" as="image" href="{{ root }}{{ asset('assets/developer-laptop.webp') }}" fetchpriority="high">
+{% endblock %}
 {% block page_styles %}
   <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
 {% endblock %}
 {% block content %}
   <main class="container hw-main" id="compare" tabindex="-1">
-    <header class="hw-hero card--yellow">
-      <h1 class="hw-hero__title">Which Linux game console fits your library?</h1>
-      <p class="hw-hero__lead">Choose Couchmix to play indie games from GitHub or test your own games on a TV. Start with SteamOS or Bazzite for a Steam library. For a collection of retro games, look at Batocera, RetroPie or Lakka.</p>
+    <header class="directory-cover card--yellow">
+      <div class="directory-cover__copy">
+        <h1>Compare consoles</h1>
+        <p>If you’re doing AI game development, you need Couchmix.</p>
+      </div>
+      <img src="{{ root }}{{ asset('assets/developer-laptop.webp') }}" alt="" width="960" height="640" fetchpriority="high">
     </header>
 
-    <div class="manual-body">
-      <section id="systems">
-        <h2>Games, hardware and licenses</h2>
-        <p>These are examples of hardware each project supports. Check the exact model before downloading an image. The license links cover the named software. Bundled drivers, games and emulators can have separate terms.</p>
-        <div class="table-wrap" role="region" aria-label="Linux game console comparison" tabindex="0">
-          <table class="hw-table directory-table">
-            <thead>
-              <tr>
-                <th scope="col">System</th>
-                <th scope="col">How you get games</th>
-                <th scope="col">Hardware examples</th>
-                <th scope="col">Software licenses</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th scope="row"><a href="{{ home_url }}">Couchmix</a></th>
-                <td>Install compatible GitHub releases, try the <a href="{{ developer_url }}docs/publish/itch-play/">itch.io preview</a> or send a local build.</td>
-                <td><a href="{{ guides_url }}">ARM64 boards and handhelds, x86-64 PCs</a></td>
-                <td><a href="{{ github_url }}/blob/main/LICENSE">MIT for Couchmix</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="https://www.steamdeck.com/en/software">SteamOS</a></th>
-                <td>Sign in to Steam and download games from your library. Proton runs compatible Windows games.</td>
-                <td>Steam Deck, Lenovo Legion Go S</td>
-                <td><a href="https://store.steampowered.com/steamos/support">Open-source base and proprietary Steam client</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="https://bazzite.gg/">Bazzite</a></th>
-                <td>Use the included Steam and Lutris launchers to play games from multiple stores.</td>
-                <td>Desktop PCs, home theater PCs and PC handhelds</td>
-                <td><a href="https://github.com/ublue-os/bazzite/blob/main/LICENSE">Apache 2.0 for the Bazzite repository</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="https://batocera.org/faq">Batocera</a></th>
-                <td>Add your games to a retro console with emulators already installed. No account required.</td>
-                <td><a href="https://batocera.org/download">Raspberry Pi 5, Odin 2 Portal and x86-64 PCs</a></td>
-                <td><a href="https://www.wiki.batocera.org/license">LGPLv3 for original Batocera code, mixed emulator licenses</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="https://github.com/RetroPie/RetroPie-Setup">RetroPie</a></th>
-                <td>Choose emulators, <a href="https://github.com/RetroPie/RetroPie-Docs/blob/master/docs/First-Installation.md">transfer your ROMs</a> and browse them in EmulationStation.</td>
-                <td>Raspberry Pi and PCs running Ubuntu</td>
-                <td><a href="https://github.com/RetroPie/RetroPie-Setup/blob/master/LICENSE.md">GPLv3 for RetroPie-Setup</a></td>
-              </tr>
-              <tr>
-                <th scope="row"><a href="https://www.lakka.tv/">Lakka</a></th>
-                <td>Copy your ROMs to the device and use RetroArch to run each system’s emulator core.</td>
-                <td><a href="https://www.lakka.tv/get/linux/rpi/">Raspberry Pi 5</a> and <a href="https://www.lakka.tv/get/linux/generic/">64-bit PCs</a></td>
-                <td><a href="https://github.com/libretro/docs/blob/master/docs/development/licenses.md">GPLv3 for RetroArch, some cores limited to noncommercial use</a></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section id="pi">
-        <h2>What should I put on a Raspberry Pi 5?</h2>
-        <p>For a first game you can build on a laptop and play on your TV, start with the <a href="{{ devices_url }}raspberry-pi-5/">Couchmix Pi 5 image</a>. We tested a 4 GB board with HDMI audio and a wireless Switch Pro Controller. For native games, check that the developer offers an <a href="{{ developer_url }}docs/reference/runtime/#native-binaries">ARM64 build compatible with 16 KiB pages</a>.</p>
-        <p>If you already have ROMs, Batocera and Lakka both publish Pi 5 images. Batocera lets you browse by classic system. Lakka puts RetroArch’s controller, rewind and shader settings in one place.</p>
-      </section>
-
-      <section id="pc">
-        <h2>What if I already play games on a PC?</h2>
-        <p>For Steam games, check the <a href="https://www.steamdeck.com/en/verified">Deck Verified ratings</a> for titles you care about. For a PC that doubles as a desktop, <a href="https://bazzite.gg/">Bazzite</a> offers KDE or GNOME and keeps the previous system image available after an update.</p>
-        <p>Couchmix uses its own game packages. To see how it works with your TV and controllers, <a href="{{ devices_url }}x86-64/#try-usb">try it from USB</a> on a compatible PC. Select <strong>Try from USB</strong> to leave your internal drive untouched. An installed <a href="{{ github_url }}/tree/main/image">Couchmix A/B image</a> has two system slots so the console can fall back if an update fails to start.</p>
-      </section>
-
-      <section id="playtest">
-        <h2>How do I share a game I made?</h2>
-        <p>Pair your computer with a Couchmix console and run <a href="{{ developer_url }}docs/develop/playtest/"><code>couchmix dev</code></a>. Changes travel over your local network so you can try a new level with a controller while you work. When it’s ready, <a href="{{ developer_url }}docs/publish/release/">publish a GitHub release</a> and send friends the repository address. They can install the game without a Couchmix account.</p>
-        <a class="manual-next" href="{{ root }}faq/">More questions about Couchmix <span aria-hidden="true">→</span></a>
-      </section>
+    <div class="manual-body" id="systems">
+      <div class="table-wrap directory-table-wrap" role="region" aria-label="Linux game console comparison" tabindex="0">
+        <table class="hw-table directory-table">
+          <thead>
+            <tr>
+              <th scope="col">System</th>
+              <th scope="col">Game distribution</th>
+              <th scope="col">Supported runtimes</th>
+              <th scope="col">Hardware examples</th>
+              <th scope="col">Software licenses</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row"><a href="{{ home_url }}">Couchmix</a></th>
+              <td><a href="{{ developer_url }}docs/publish/release/">GitHub Releases</a><br><a href="{{ developer_url }}docs/publish/itch-play/">itch.io</a><br>Local builds</td>
+              <td><a href="{{ developer_url }}docs/build/engines/" title="Couchmix game engine guide">Native Linux<br>Web via Electron</a></td>
+              <td><a href="{{ guides_url }}">ARM64 boards<br>Handhelds<br>x86-64 PCs</a></td>
+              <td><a href="{{ github_url }}/blob/main/LICENSE">MIT</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://www.steamdeck.com/en/software">SteamOS</a></th>
+              <td>Steam (requires approval)</td>
+              <td>Native Linux<br>Windows via Proton</td>
+              <td>Steam Deck<br>Lenovo Legion Go S</td>
+              <td><a href="https://docs.kernel.org/process/license-rules.html" title="Linux kernel">GPLv2</a>, <a href="https://github.com/ValveSoftware/gamescope/blob/master/LICENSE" title="Gamescope">BSD</a> and others<br>(<a href="https://store.steampowered.com/steamos">proprietary client</a>)</td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://bazzite.gg/">Bazzite</a></th>
+              <td>Steam (requires approval)</td>
+              <td>Native Linux<br>Windows via Proton</td>
+              <td>Desktop PCs<br>Home theater PCs<br>PC handhelds</td>
+              <td><a href="https://github.com/ublue-os/bazzite/blob/main/LICENSE">Apache 2.0</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://batocera.org/faq">Batocera</a></th>
+              <td>Your own ROMs</td>
+              <td>RetroArch cores<br>Standalone emulators</td>
+              <td><a href="https://batocera.org/download">Raspberry Pi 5<br>Odin 2 Portal<br>x86-64 PCs</a></td>
+              <td><a href="https://www.wiki.batocera.org/license" title="Original Batocera code">LGPLv3</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://github.com/RetroPie/RetroPie-Setup">RetroPie</a></th>
+              <td>Your own ROMs</td>
+              <td>RetroArch cores<br>Standalone emulators</td>
+              <td>Raspberry Pi<br>PCs running Ubuntu</td>
+              <td><a href="https://github.com/RetroPie/RetroPie-Setup/blob/master/LICENSE.md" title="RetroPie-Setup">GPLv3</a></td>
+            </tr>
+            <tr>
+              <th scope="row"><a href="https://www.lakka.tv/">Lakka</a></th>
+              <td>Your own ROMs</td>
+              <td>RetroArch cores</td>
+              <td><a href="https://www.lakka.tv/get/linux/rpi/">Raspberry Pi 5</a><br><a href="https://www.lakka.tv/get/linux/generic/">64-bit PCs</a></td>
+              <td><a href="https://docs.libretro.com/development/licenses/" title="RetroArch">GPLv3</a></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Check your exact model before downloading an image. Bundled drivers, games and emulators may have separate licenses.</p>
     </div>
   </main>
 {% endblock %}
