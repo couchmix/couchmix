@@ -674,10 +674,31 @@ class SupervisorHardeningTests(unittest.TestCase):
         with self.assertRaises(OSError):
             os.fstat(fd)  # fd really closed
 
-        # Missing or root-only node silently no-ops without raising.
-        missing = sup_mod.CpuDmaLatency(path=os.path.join(self.tmp, "missing"))
-        missing.set_active(True)
-        self.assertFalse(missing.active)
+        # Missing or root-only node logs one event via Supervisor and does not spam repeats.
+        missing_path = os.path.join(self.tmp, "missing")
+        self.sup.cpu_dma_latency = sup_mod.CpuDmaLatency(
+            path=missing_path, on_error=self.sup._log_cpu_dma_latency_error
+        )
+        self.sup.set_state("launching")
+        self.sup.set_state("paused")
+        self.sup.set_state("running")
+        self.sup.set_state("idle")
+        self.assertFalse(self.sup.cpu_dma_latency.active)
+        unavail = [e for e in self._read_events() if e["kind"] == "cpu_dma_latency_unavailable"]
+        self.assertEqual(len(unavail), 1)
+        self.assertEqual(unavail[0]["path"], missing_path)
+        self.assertIsInstance(unavail[0]["errno"], int)
+
+        # If the node becomes available later and fails again, logging re-arms.
+        open(missing_path, "wb").close()
+        self.sup.set_state("running")
+        self.assertTrue(self.sup.cpu_dma_latency.active)
+        self.sup.set_state("idle")
+        os.unlink(missing_path)
+        self.sup.set_state("running")
+        self.sup.set_state("idle")
+        unavail = [e for e in self._read_events() if e["kind"] == "cpu_dma_latency_unavailable"]
+        self.assertEqual(len(unavail), 2)
 
         # Supervisor state transitions hold PM QoS only while launching/running,
         # and release it immediately on pause, idle, or game process exit.

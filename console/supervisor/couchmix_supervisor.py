@@ -572,15 +572,17 @@ class CpuDmaLatency:
     """Hold /dev/cpu_dma_latency open while a game is actively launching/running.
 
     Closing the fd (including on supervisor crash) lets the kernel immediately
-    restore deep C-states. Silently no-ops when the node is absent or root-only
-    (e.g. ARM boards and battery handhelds).
+    restore deep C-states. Logs once via on_error when the node can't be opened
+    or written (e.g. root-only on ARM/handhelds or missing udev rule on x86_64).
     """
 
-    def __init__(self, path="/dev/cpu_dma_latency", target_us=CPU_DMA_LATENCY_US):
+    def __init__(self, path="/dev/cpu_dma_latency", target_us=CPU_DMA_LATENCY_US, on_error=None):
         self.path = path
         self.target_us = target_us
+        self.on_error = on_error
         self._lock = threading.Lock()
         self._fd = None
+        self._error_logged = False
 
     @property
     def active(self):
@@ -588,6 +590,7 @@ class CpuDmaLatency:
             return self._fd is not None
 
     def set_active(self, active):
+        err = None
         with self._lock:
             if active:
                 if self._fd is not None:
@@ -598,8 +601,11 @@ class CpuDmaLatency:
                     os.write(fd, struct.pack("i", self.target_us))
                     self._fd = fd
                     fd = None
-                except OSError:
-                    pass
+                    self._error_logged = False
+                except OSError as exc:
+                    if not self._error_logged:
+                        self._error_logged = True
+                        err = exc
                 finally:
                     if fd is not None:
                         try:
@@ -608,6 +614,11 @@ class CpuDmaLatency:
                             pass
             else:
                 self._close_locked()
+        if err is not None and self.on_error is not None:
+            try:
+                self.on_error(err)
+            except Exception:  # noqa: BLE001
+                pass
 
     def release(self):
         with self._lock:
@@ -625,10 +636,13 @@ class CpuDmaLatency:
 class Supervisor:
     def __init__(self, args, audio_fader=None, cpu_dma_latency=None):
         self.audio_fader = audio_fader if audio_fader is not None else GameAudioFader()
-        self.cpu_dma_latency = cpu_dma_latency if cpu_dma_latency is not None else CpuDmaLatency()
         self.args = args
         args.results = args.results or os.path.join(args.home, "results")
         self.events = EventLog(os.path.join(args.results, "events.jsonl"), parse_bytes(args.log_max))
+        self.cpu_dma_latency = (
+            cpu_dma_latency if cpu_dma_latency is not None
+            else CpuDmaLatency(on_error=self._log_cpu_dma_latency_error)
+        )
         self.run_dir = os.path.join(args.results, "runs")
         self.run_log_max = parse_bytes(args.run_log_max)
         self.prune_lock = threading.Lock()
@@ -806,6 +820,14 @@ class Supervisor:
             os.write(self.wake_w, b"x")
         except OSError:
             pass  # full: it's awake already
+
+    def _log_cpu_dma_latency_error(self, exc):
+        self.events.write(
+            "cpu_dma_latency_unavailable",
+            path=self.cpu_dma_latency.path,
+            errno=exc.errno,
+            error=str(exc),
+        )
 
     def set_state(self, state):
         if state != "launching":
