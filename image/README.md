@@ -67,7 +67,7 @@ First boot generates host keys and enables key-only SSH. Pair a computer on the 
 
 ## Hardware checks
 
-[Claim the shared Pi](../CLAUDE.md#claim-the-pi-before-you-use-it) before testing it. Record the image checksum, firmware version, display mode and output of `couchmix-hw-check --json`. Run a [native game](../console/README.md#native-diagnostics), check display and sound, and pair a Bluetooth controller while Wi-Fi is busy. On the Pi, check [display scanout](../system/pi/check_display.py) and compare frame times with the same game and settings.
+[Claim the shared Pi](../console/README.md#sharing-the-pi) before testing it. Record the image checksum, firmware version, display mode and output of `couchmix-hw-check --json`. Run a [native game](../console/README.md#native-diagnostics), check display and sound, and pair a Bluetooth controller while Wi-Fi is busy. On the Pi, check [display scanout](../system/pi/check_display.py) and compare frame times with the same game and settings.
 
 Keep a known save on DATA and verify it survives a failed trial boot, a successful update, rollback and repair. Follow the [A/B hardware procedure](spike/README.md#full-gated-candidate) on Pi 5 and ROCK 5C. On a PC, test [repair from the live USB](https://couchmix.gg/devices/x86-64/#repair).
 

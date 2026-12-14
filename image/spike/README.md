@@ -40,7 +40,7 @@ These commands use Bash brace expansion. B consumes the files on boot. Verify ea
 
 ## Bootloader fault tests
 
-One SD card can qualify both boards in sequence. If it holds an installation you want to keep, power down and save a full-card backup on the computer first. Flash the first board’s image, finish its tests including repair, and save its serial logs and checksums on the computer. Power down before moving the card, then flash the second board’s image and repeat. Each board needs a serial console or equivalent source of boot logs and a way to cut power. If using the shared Pi, take the [hardware claim](../../CLAUDE.md) first. Capture the tested image's SHA-256, storage medium, firmware build/revision, board model and power source with the results. On the Pi, record `vcgencmd bootloader_version` and `vcgencmd bootloader_config`. On the ROCK, save the U-Boot banner and first-stage slot selection from the serial console.
+One SD card can qualify both boards in sequence. If it holds an installation you want to keep, power down and save a full-card backup on the computer first. Flash the first board’s image, finish its tests including repair, and save its serial logs and checksums on the computer. Power down before moving the card, then flash the second board’s image and repeat. Each board needs a serial console or equivalent source of boot logs and a way to cut power. If using the shared Pi, take the [hardware claim](../../console/README.md#sharing-the-pi) first. Capture the tested image's SHA-256, storage medium, firmware build/revision, board model and power source with the results. On the Pi, record `vcgencmd bootloader_version` and `vcgencmd bootloader_config`. On the ROCK, save the U-Boot banner and first-stage slot selection from the serial console.
 
 The Pi’s EEPROM reads `autoboot.txt` from the shared FAT and exposes the resulting selection in the device tree. Check the EEPROM’s `BOOT_WATCHDOG_TIMEOUT` when interpreting a hang before kernel handoff. [Raspberry Pi A/B boot configuration](https://www.raspberrypi.com/documentation/computers/config_txt.html#autoboot-txt) · [EEPROM watchdog settings](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#BOOT_WATCHDOG_TIMEOUT)
 
@@ -91,7 +91,7 @@ The hardware test kit runs from this clone. On a Pi use USB boot mode for eMMC o
 
 ### Signed installation and health
 
-1. Take the [shared Pi claim](../../CLAUDE.md) where applicable. Select one board, e.g. `board=pi5`. Flash the older factory image to the identified spare device. The interactive command reports the target before writing.
+1. Take the [shared Pi claim](../../console/README.md#sharing-the-pi) where applicable. Select one board, e.g. `board=pi5`. Flash the older factory image to the identified spare device. The interactive command reports the target before writing.
 
    ```bash
    factory=("$work/builds/${tags[0]}/$board"/*.img.xz)
