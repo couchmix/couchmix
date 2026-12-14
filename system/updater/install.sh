@@ -20,4 +20,5 @@ install -D -m 0644 "${COUCHMIX_AB_SIGNERS:-$repo/image/update-keys/update-signer
 install -D -o root -g polkitd -m 0640 "$here/50-couchmix-updates.rules" /etc/polkit-1/rules.d/50-couchmix-updates.rules
 for unit in "$here"/*.service; do install -D -m 0644 "$unit" "/etc/systemd/system/$(basename "$unit")"; done
 install -D -m 0644 "$here/couchmix-update-emergency.conf" /etc/systemd/system/emergency.service.d/50-couchmix.conf
+install -D -m 0644 "$here/couchmix-boot-logind.conf" /etc/systemd/logind.conf.d/50-couchmix-no-autovt.conf
 systemctl enable couchmix-update-confirm.service couchmix-update-deadline.service

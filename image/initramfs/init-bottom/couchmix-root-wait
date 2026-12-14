@@ -1,0 +1,15 @@
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "${1:-}" in
+    prereqs) prereqs; exit 0 ;;
+esac
+
+rm -f /run/couchmix-root-wait.count
+if [ -e /run/couchmix-root-wait.shown ]; then
+    rm -f /run/couchmix-root-wait.shown
+    if [ -c /dev/tty1 ]; then
+        printf '\033[2J\033[H' > /dev/tty1 2>/dev/null || true
+    fi
+fi
+exit 0

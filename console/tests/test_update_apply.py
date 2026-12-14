@@ -415,6 +415,132 @@ class UpdateApply(unittest.TestCase):
         journal.assert_called_once()
         reboot.assert_called_once_with(["systemctl", "reboot", "--force"], check=True)
 
+    def test_emergency_reboots_on_trial_and_reveals_before_sulogin_otherwise(self):
+        with (patch.object(early, "early_trial", return_value=True),
+              patch.object(early, "keep_journal") as journal,
+              patch.object(early, "reveal") as reveal,
+              patch.object(early.os, "execv") as execv):
+            early.emergency()
+        journal.assert_called_once()
+        reveal.assert_not_called()
+        execv.assert_called_once_with("/usr/bin/systemctl", ["systemctl", "reboot", "--force"])
+
+        with (patch.object(early, "early_trial", return_value=False),
+              patch.object(early, "reveal", side_effect=RuntimeError("boom")) as reveal,
+              patch.object(early.os, "execv") as execv):
+            early.emergency()
+        reveal.assert_called_once_with("emergency mode", show_cursor=True, mirror_stderr=True, include_session=False)
+        execv.assert_called_once_with("/usr/lib/systemd/systemd-sulogin-shell", ["systemd-sulogin-shell", "emergency"])
+
+    def test_reveal_skips_trial_and_writes_sanitized_summary_to_tty3(self):
+        with (patch.object(early, "early_trial", return_value=True),
+              patch.object(early, "activate_vt") as activate,
+              patch.object(early, "_write_tty") as write_tty):
+            self.assertFalse(early.reveal())
+        activate.assert_not_called()
+        write_tty.assert_not_called()
+
+        # Once a trial is confirmed, reveal must work for the remainder of that boot.
+        early.CONFIRMED.touch()
+        tty3 = self.work / "tty3"
+        tty3.write_bytes(b"")
+        order = []
+        with (patch.object(early, "early_trial", return_value=True),
+              patch.object(early, "REVEAL_TTY", tty3),
+              patch.object(early, "_write_tty", side_effect=lambda *_a: order.append("write") or True),
+              patch.object(early, "activate_vt", side_effect=lambda *_a: order.append("activate") or True),
+              patch.object(early, "_run", return_value=""),
+              patch.object(early, "_user_account", return_value=None)):
+            self.assertTrue(early.reveal())
+        self.assertEqual(order, ["write", "activate"])
+        early.CONFIRMED.unlink()
+
+        release = self.work / "couchmix-release"
+        release.write_text("BOARD=pi5\nVERSION=0.3.0\nSLOT=A\nLAYOUT=ab\n")
+        console_active = self.work / "console-active"
+        console_active.write_text("ttyFIQ0\n")
+
+        def fake_run(cmd, **_kwargs):
+            if cmd[:2] == ["ip", "-o"]:
+                return "2: eth0    inet 192.168.1.42/24 brd 192.168.1.255 scope global eth0\n"
+            if cmd[:2] == ["systemctl", "--failed"]:
+                return "getty@tty1.service loaded failed failed Getty on tty1\n"
+            if "tail" in cmd:
+                return "\x1b[31mEGL init failed\x1b[0m\x07\na\u009b2Jb\n"
+            if cmd[:1] == ["journalctl"]:
+                return "[   12.345] \x1b]0;title\x07kernel: bad display\n-- No entries --\n"
+            if "--user" in cmd:
+                return "couchmix-launcher.service loaded failed failed Launcher\n"
+            return ""
+
+        account = Mock(pw_uid=1000, pw_name="couchmix", pw_dir="/home/couchmix")
+        stderr = io.StringIO()
+        stderr.isatty = lambda: True
+
+        with (patch.object(early, "early_trial", return_value=False),
+              patch.object(early, "RELEASE", release),
+              patch.object(early, "REVEAL_TTY", tty3),
+              patch.object(early, "CONSOLE_ACTIVE", console_active),
+              patch.object(early, "activate_vt", return_value=True) as activate,
+              patch.object(early, "_run", side_effect=fake_run),
+              patch.object(early, "_user_account", return_value=account),
+              patch.object(Path, "is_socket", return_value=True),
+              patch.object(early.sys, "stderr", stderr)):
+            self.assertTrue(early.reveal("emergency mode", show_cursor=True, mirror_stderr=True, include_session=True))
+
+        activate.assert_called_once_with(early.REVEAL_VT)
+        written = tty3.read_text()
+        self.assertTrue(written.startswith("\x1b[?25h\n"))
+        self.assertIn("Couchmix did not boot cleanly (emergency mode)", written)
+        self.assertIn("Board: pi5  Version: 0.3.0  Slot: A  Layout: ab  IP: 192.168.1.42", written)
+        self.assertIn("getty@tty1.service loaded failed failed Getty on tty1", written)
+        self.assertIn("couchmix-launcher.service loaded failed failed Launcher", written)
+        self.assertIn("EGL init failed", written)
+        self.assertIn("  ab\n", written)
+        self.assertIn("kernel: bad display", written)
+        self.assertNotIn("\x1b[31m", written)
+        self.assertNotIn("\x07", written)
+        self.assertNotIn("\u009b", written)
+        self.assertNotIn("-- No entries --", written)
+        # Serial-only console (RK3588) also mirrors to stderr.
+        self.assertIn("Board: pi5", stderr.getvalue())
+
+        # When tty3 is already in console/active (Pi, UEFI, x86_64), do not duplicate on stderr.
+        console_active.write_text("ttyS0 tty3\n")
+        stderr2 = io.StringIO()
+        stderr2.isatty = lambda: True
+        with (patch.object(early, "early_trial", return_value=False),
+              patch.object(early, "RELEASE", release),
+              patch.object(early, "REVEAL_TTY", tty3),
+              patch.object(early, "CONSOLE_ACTIVE", console_active),
+              patch.object(early, "activate_vt", return_value=True),
+              patch.object(early, "_run", return_value=""),
+              patch.object(early, "_user_account", return_value=None),
+              patch.object(early.sys, "stderr", stderr2)):
+            self.assertTrue(early.reveal("emergency mode", mirror_stderr=True, include_session=False))
+        self.assertEqual(stderr2.getvalue(), "")
+
+    def test_reveal_tolerates_invalid_utf8_and_c1_controls(self):
+        out = early._run([sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'ok \\xff bad\\n')"])
+        self.assertEqual(out, "ok \ufffd bad\n")
+        self.assertEqual(early._sanitize_lines("a\u009b2Jb\n\u0084ok\u009b\n", max_lines=5), ["ab", "ok"])
+        with (patch.object(early, "_addresses", side_effect=RuntimeError("boom")),
+              patch.object(early, "_run", side_effect=RuntimeError("boom")),
+              patch.object(early, "_user_account", side_effect=RuntimeError("boom"))):
+            report = early.diagnostic_report("emergency mode", include_session=True)
+        self.assertIn("Couchmix did not boot cleanly (emergency mode)", report)
+        self.assertIn("IP: none", report)
+
+    def test_reveal_handles_missing_vt_devices_cleanly(self):
+        missing = self.work / "no-such-device"
+        with (patch.object(early, "early_trial", return_value=False),
+              patch.object(early, "TTY0", missing),
+              patch.object(early, "REVEAL_TTY", missing),
+              patch.object(early, "_run", return_value=""),
+              patch.object(early, "_user_account", return_value=None)):
+            self.assertTrue(early.reveal())
+        self.assertFalse(missing.exists())
+
 
 class HealthTests(unittest.TestCase):
     def test_display_audio_and_legacy_name_report_the_same_hardware(self):

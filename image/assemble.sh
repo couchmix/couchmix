@@ -15,6 +15,11 @@ mkdir -p "$home/couchmix"/{dev,github,itch,results,saves,data} /boot/couchmix-ca
 # Both the in-chroot BSP and the offline A/B packer consume these defaults.
 source "$CM_REPO/image/families/lib.sh"
 quiet_boot_args "$PACKER" > /boot/couchmix-args
+# Reveal a missing root on tty1 after 10 s in initramfs, and clear it if root appears.
+install -D -o root -g root -m 0755 "$CM_REPO/image/initramfs/local-block/couchmix-root-wait" \
+    /etc/initramfs-tools/scripts/local-block/couchmix-root-wait
+install -D -o root -g root -m 0755 "$CM_REPO/image/initramfs/init-bottom/couchmix-root-wait" \
+    /etc/initramfs-tools/scripts/init-bottom/couchmix-root-wait
 # Existing DATA volumes bypass factory seeding. The supervisor also creates
 # these paths on upgrade, with the same private mode for profile credentials.
 install -d -m 0700 "$home/couchmix/.itch-credentials"

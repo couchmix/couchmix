@@ -2,9 +2,11 @@
 
 # Keep tty1 empty for labwc. The Rockchip boot script supplies a serial
 # console itself. PCs also log to serial, with /dev/console on tty3.
+# systemd.show_status=auto stays silent on a clean boot while still writing
+# failed units and slow start jobs to /dev/console (tty3 or serial) if needed.
 quiet_boot_args() {
     local args=(quiet loglevel=3 logo.nologo vt.global_cursor_default=0 fbcon=nodefer
-                systemd.show_status=0 rd.udev.log_level=3 udev.log_level=3)
+                systemd.show_status=auto rd.udev.log_level=3 udev.log_level=3)
     case ${1:?packer} in
         rk3588) ;;
         x86_64) args+=("console=ttyS0,115200n8" console=tty3) ;;

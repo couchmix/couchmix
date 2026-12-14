@@ -14,6 +14,7 @@ ExecStart=/bin/sh -c 'mkdir -p "$2/couchmix/results"; \
   up=$(cut -d. -f1 /proc/uptime); \
   if [ "$up" -lt 300 ] && [ ! -e /run/couchmix-update-trial ] && [ ! -e "$2/.config/couchmix/reboot-dry-run" ]; then \
     echo "$(date -Is) not rebooting: $1 failed repeatedly, but booted $up s ago, staying up to avoid a reboot loop" >> "$2/couchmix/results/reboot.log"; \
+    systemctl --no-ask-password --no-block start couchmix-boot-reveal.service 2>/dev/null || true; \
   elif [ -e "$2/.config/couchmix/reboot-dry-run" ]; then \
     echo "$(date -Is) would reboot: $1 failed repeatedly" >> "$2/couchmix/results/reboot.log"; \
   else \

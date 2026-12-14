@@ -473,7 +473,7 @@ def check_code(img):
 
 def check_quiet_boot(name, args, family):
     required = {"quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "fbcon=nodefer",
-                "systemd.show_status=0", "rd.udev.log_level=3", "udev.log_level=3"}
+                "systemd.show_status=auto", "rd.udev.log_level=3", "udev.log_level=3"}
     # Armbian builds its own serial console argument outside extraargs.
     consoles = {"rk3588": [], "debian-amd64": ["console=ttyS0,115200n8", "console=tty3"]}
     check(f"{name} keeps tty1 clear for labwc",
@@ -1111,6 +1111,10 @@ def check_ab(img, repo, board):
         (lib + "/board_slot.py", f"image/boards/{board}/slot.py", 0o644),
         *platform_files(board),
         (systemd + "/emergency.service.d/50-couchmix.conf", "system/updater/couchmix-update-emergency.conf", 0o644),
+        (systemd + "/couchmix-boot-reveal.service", "system/updater/couchmix-boot-reveal.service", 0o644),
+        ("/etc/systemd/logind.conf.d/50-couchmix-no-autovt.conf", "system/updater/couchmix-boot-logind.conf", 0o644),
+        ("/etc/initramfs-tools/scripts/local-block/couchmix-root-wait", "image/initramfs/local-block/couchmix-root-wait", 0o755),
+        ("/etc/initramfs-tools/scripts/init-bottom/couchmix-root-wait", "image/initramfs/init-bottom/couchmix-root-wait", 0o755),
         ("/etc/couchmix/update-keys/update-signers", None, 0o644),
     ]
     if board != "x86_64":
@@ -1127,6 +1131,8 @@ def check_ab(img, repo, board):
         name = f"couchmix-update-{unit}.service"
         files.append((f"{systemd}/{name}", f"system/updater/{name}", 0o644))
         check(f"{name} enablement", bool(img.wanted(name)) == (unit in ("confirm", "deadline")))
+    check("couchmix-boot-reveal.service not enabled (started on failure or through polkit)",
+          not img.wanted("couchmix-boot-reveal.service"))
     for name in ("couchmix-data.service", "couchmix-profile.service", "couchmix-profile.path", "couchmix-wifi-restore.service"):
         files.append((f"{systemd}/{name}", f"image/ab/{name}", 0o644))
     check_root_files(img, repo, files)

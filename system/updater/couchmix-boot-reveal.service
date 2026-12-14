@@ -1,0 +1,11 @@
+[Unit]
+Description=Show boot diagnostics on tty3 after an unclean startup
+DefaultDependencies=no
+After=systemd-journald.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/libexec/couchmix-updater-root reveal
+TimeoutStartSec=20

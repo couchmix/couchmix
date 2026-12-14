@@ -517,6 +517,97 @@ class HardeningAndAudioTest(unittest.TestCase):
         with open(os.path.join(tmp, "couchmix", "results", "reboot.log")) as f:
             self.assertIn(evil_instance, f.read())
 
+    @unittest.skipUnless(shutil.which("sh"), "needs sh")
+    def test_unclean_boot_reveal_wiring_and_initramfs_root_wait(self):
+        getty = read("console", "setup", "boot", "getty-tty1.conf")
+        self.assertIn("OnFailure=couchmix-boot-reveal.service", getty)
+
+        reveal_unit = read("system", "updater", "couchmix-boot-reveal.service")
+        self.assertIn("ExecStart=/usr/local/libexec/couchmix-updater-root reveal", reveal_unit)
+        self.assertNotIn("[Install]", reveal_unit)
+
+        logind_conf = read("system", "updater", "couchmix-boot-logind.conf")
+        self.assertIn("NAutoVTs=0", logind_conf)
+        self.assertIn("ReserveVT=0", logind_conf)
+        self.assertIn("50-couchmix-no-autovt.conf", read("system", "updater", "install.sh"))
+
+        rules = read("system", "updater", "50-couchmix-updates.rules")
+        self.assertIn('unit == "couchmix-boot-reveal.service"', rules)
+
+        reboot = read("console", "setup", "systemd", "couchmix-reboot@.service")
+        self.assertIn("systemctl --no-ask-password --no-block start couchmix-boot-reveal.service", reboot)
+
+        local_src = read("image", "initramfs", "local-block", "couchmix-root-wait")
+        bottom_src = read("image", "initramfs", "init-bottom", "couchmix-root-wait")
+        for rel in ("image/initramfs/local-block/couchmix-root-wait", "image/initramfs/init-bottom/couchmix-root-wait"):
+            path = os.path.join(REPO, rel)
+            self.assertTrue(os.stat(path).st_mode & 0o111, rel)
+            subprocess.run(["sh", "-n", path], check=True)
+            out = subprocess.check_output(["sh", path, "prereqs"], text=True)
+            self.assertEqual(out.strip(), "")
+
+        tmp = tempfile.mkdtemp(prefix="root-wait-")
+        self.addCleanup(shutil.rmtree, tmp)
+        run_dir = os.path.join(tmp, "run")
+        os.mkdir(run_dir)
+        cmdline = os.path.join(tmp, "cmdline")
+        tryboot = os.path.join(tmp, "tryboot")
+        tty = os.path.join(tmp, "tty1")
+        tty_path = Path(tty)
+        tty_path.write_text("")
+
+        def patch_script(src, name):
+            # Replace kernel device paths with temp paths and relax -c for a regular test file.
+            patched = (src.replace("/run/", run_dir + "/")
+                          .replace("/proc/cmdline", cmdline)
+                          .replace("/proc/device-tree/chosen/bootloader/tryboot", tryboot)
+                          .replace("[ -c /dev/tty1 ]", f"[ -e {tty} ]")
+                          .replace("/dev/tty1", tty))
+            dest = os.path.join(tmp, name)
+            Path(dest).write_text(patched)
+            os.chmod(dest, 0o755)
+            return dest
+
+        local_sh = patch_script(local_src, "local-block")
+        bottom_sh = patch_script(bottom_src, "init-bottom")
+
+        # Trial boots (cmdline or Pi tryboot) stay silent even after 10+ iterations.
+        Path(cmdline).write_text("root=PARTLABEL=ROOT_B couchmix.trial=1\n")
+        for _ in range(12):
+            subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_B"], check=True)
+        self.assertEqual(tty_path.read_text(), "")
+
+        Path(cmdline).write_text("root=PARTLABEL=ROOT_A quiet\n")
+        Path(tryboot).write_bytes(b"\x00\x00\x00\x01")
+        for _ in range(12):
+            subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_A"], check=True)
+        self.assertEqual(tty_path.read_text(), "")
+
+        # Non-trial boot (including Pi tryboot=0): silent for 9s, prints once at 10s, stays single line.
+        Path(tryboot).write_bytes(b"\x00\x00\x00\x00")
+        for _ in range(9):
+            subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_A"], check=True)
+        self.assertEqual(tty_path.read_text(), "")
+        subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_A"], check=True)
+        first = tty_path.read_text()
+        self.assertIn("Couchmix: waiting for root device (PARTLABEL=ROOT_A)...", first)
+        for _ in range(3):
+            subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_A"], check=True)
+        self.assertEqual(tty_path.read_text(), first)
+
+        # If root eventually appears, init-bottom clears tty1 and cleans up /run state.
+        subprocess.run(["sh", bottom_sh], check=True)
+        self.assertEqual(tty_path.read_text(), "\x1b[2J\x1b[H")
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "couchmix-root-wait.count")))
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "couchmix-root-wait.shown")))
+
+        # If local-block never printed, init-bottom leaves tty1 untouched.
+        tty_path.write_text("")
+        subprocess.run(["sh", local_sh, "PARTLABEL=ROOT_A"], check=True)
+        subprocess.run(["sh", bottom_sh], check=True)
+        self.assertEqual(tty_path.read_text(), "")
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "couchmix-root-wait.count")))
+
     @unittest.skipUnless(shutil.which("bash"), "needs bash")
     def test_deploy_and_claim_validate_host_arguments(self):
         for script in ("deploy-component.sh", "claim.sh"):

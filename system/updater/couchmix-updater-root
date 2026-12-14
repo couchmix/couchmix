@@ -8,12 +8,14 @@ if len(sys.argv) != 2:
     sys.exit("usage: couchmix-updater-root ACTION")
 try:
     action = sys.argv[1]
-    if action in ("deadline", "emergency"):
+    if action in ("deadline", "emergency", "reveal"):
         import earlyboot
         if action == "deadline":
             earlyboot.deadline()
-        else:
+        elif action == "emergency":
             earlyboot.emergency()
+        else:
+            earlyboot.reveal()
     else:
         import service
         service.main(action)
