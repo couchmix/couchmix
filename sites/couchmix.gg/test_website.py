@@ -235,6 +235,16 @@ class OfferExtractionTests(unittest.TestCase):
 
 
 class BuildIntegrationTests(unittest.TestCase):
+    def test_discord_links_go_through_the_public_invite_page(self):
+        pages = build.render_pages(site_url="https://couchmix.gg/")
+        for path, root in (("index.html", ""), ("devices/guides/index.html", "../../")):
+            self.assertEqual(pages[build.DIST / path].count(f'href="{root}discord/"'), 2)
+        invite = pages[build.DIST / "discord/index.html"]
+        self.assertIn(f'<meta http-equiv="refresh" content="0;url={build.DISCORD_INVITE_URL}">', invite)
+        self.assertIn(f'<a href="{build.DISCORD_INVITE_URL}">', invite)
+        self.assertNotIn("<script", invite)
+        self.assertNotIn("/discord/", pages[build.DIST / "sitemap.xml"])
+
     def test_developer_links_and_legacy_redirect(self):
         pages = build.render_pages(site_url="https://couchmix.gg/")
         docs = "https://developer.couchmix.gg/docs/"

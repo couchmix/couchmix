@@ -1,4 +1,4 @@
-{% set discord_url = "https://discord.gg/couchmix" %}
+{% set discord_url = root ~ "discord/" %}
 {% set github_url = "https://github.com/couchmix/couchmix" %}
 {% macro setup_difficulty(rating) -%}
 <span class="setup-difficulty setup-difficulty--{{ rating.level | lower }}">{{ rating.level }}</span>

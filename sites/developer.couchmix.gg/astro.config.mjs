@@ -29,7 +29,7 @@ export default defineConfig({
       ],
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/couchmix/couchmix' },
-        { icon: 'discord', label: 'Discord', href: 'https://discord.gg/couchmix' },
+        { icon: 'discord', label: 'Discord', href: 'https://couchmix.gg/discord/' },
       ],
       customCss: ['./src/styles/docs.css', './src/styles/code.css'],
       components: {

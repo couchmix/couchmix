@@ -60,6 +60,7 @@ AVAILABILITY_LABELS = {
 }
 DEFAULT_SITE_URL = "https://couchmix.github.io/couchmix/"
 DEVELOPER_URL = "https://developer.couchmix.gg/"
+DISCORD_INVITE_URL = "https://discord.gg/yQrHM7BPfd"
 
 
 def normalize_site_url(site_url):
@@ -301,6 +302,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "report privacy")
     redirect("developers/", DEVELOPER_URL + "docs/")
+    pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(invite_url=DISCORD_INVITE_URL)
     listings = {device["slug"]: device for device in devices if "shop" in device}
     with SHOP.open("rb") as source:
         shop = tomllib.load(source)
