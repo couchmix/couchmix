@@ -375,68 +375,11 @@
 
 #compare .directory-table {
   font-size: clamp(.825rem, 1.75vw, .9rem);
+  white-space: nowrap;
 }
 
 #compare tbody :is(th, td) {
   vertical-align: top;
-}
-
-/* Keep each system’s details together on narrow screens. */
-@media (max-width: 760px) {
-  #compare thead {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-
-  #compare tbody tr {
-    display: grid;
-    gap: .4rem;
-    height: auto;
-    padding-bottom: 1rem;
-    border-bottom: 1px solid var(--line);
-  }
-
-  #compare tbody tr + tr {
-    padding-top: 1rem;
-  }
-
-  #compare tbody :is(th, td) {
-    padding: 0;
-    border: 0;
-  }
-
-  #compare tbody th {
-    font-size: 1.1rem;
-  }
-
-  #compare tbody td {
-    position: relative;
-    padding-inline-start: 5.7em;
-    font-size: .85rem;
-  }
-
-  #compare td::before {
-    content: "Games" / "";
-    position: absolute;
-    inset-inline-start: 0;
-    color: var(--ink);
-    font-weight: 700;
-  }
-
-  #compare td:nth-of-type(2)::before {
-    content: "Runtimes" / "";
-  }
-
-  #compare td:nth-of-type(3)::before {
-    content: "Hardware" / "";
-  }
-
-  #compare td:last-child::before {
-    content: "License" / "";
-  }
 }
 
 @media (max-width: 720px) {
