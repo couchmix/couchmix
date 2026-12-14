@@ -9,6 +9,8 @@ esac
 . /usr/share/initramfs-tools/hook-functions
 
 fw=/usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin
-if [ -r "$fw" ]; then
+if [ -r "$fw" ] && [ ! -e "${DESTDIR}/usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin" ] && \
+   [ ! -e "${DESTDIR}/lib/firmware/arm/mali/arch12.8/mali_csffw.bin" ]; then
     copy_file firmware "$fw"
 fi
+exit 0
