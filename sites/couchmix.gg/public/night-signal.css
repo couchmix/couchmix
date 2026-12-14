@@ -21,10 +21,6 @@
   color: var(--headline);
 }
 
-.icon-link:hover {
-  background: #2c3852;
-}
-
 .hero-stage__img {
   filter: hue-rotate(-40deg) saturate(.9) drop-shadow(0 0 6px #8abaff38);
 }
