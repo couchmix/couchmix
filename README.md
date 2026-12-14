@@ -28,6 +28,16 @@ to find a device that fits your budget.
 - [Orange Pi 5B](https://couchmix.gg/devices/orange-pi-5b/)
 - [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/)
 
+## Features
+
+- Run on ARM and x86 hardware, including Pi boards, AYN, and mini PCs.
+- Publish and install games through GitHub.
+- Use your console as a dev kit.
+- Play with Xbox, PlayStation, and Switch Pro controllers.
+- Sell games on itch.io or accept tips through GitHub.
+- Set parental controls for games and internet access.
+- Build with your favorite native or web game engine.
+
 ## Make a game
 
 Get started at [developer.couchmix.gg](https://developer.couchmix.gg/).
