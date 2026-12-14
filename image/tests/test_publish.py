@@ -74,6 +74,14 @@ class PublishTests(unittest.TestCase):
         self.publish()
         self.assertEqual(self.mutations, ["create", "upload", "edit"])
 
+    def test_release_notes_include_warranty_and_license_notices(self):
+        self.publish()
+        notes = self.record["body"]
+        self.assertIn("as is, without warranty", notes)
+        self.assertIn("https://couchmix.gg/terms/", notes)
+        self.assertIn("Couchmix code is licensed under the MIT License", notes)
+        self.assertIn(publish.THIRD_PARTY_NOTICE, notes)
+
     def test_corrupted_upload_never_published(self):
         self.corrupt = True
         with self.assertRaisesRegex(ValueError, "differs"):

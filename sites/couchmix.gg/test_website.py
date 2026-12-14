@@ -271,9 +271,31 @@ class BuildIntegrationTests(unittest.TestCase):
                 ("https://developer.couchmix.gg/", "Developers"),
                 (root + "faq/", "FAQ"),
                 (root + "privacy/", "Privacy"),
+                (root + "terms/", "Terms"),
                 (github + "/blob/main/LICENSE", "License"),
             ])
             self.assertNotIn("github.com/topics/couchmix-game", html)
+
+    def test_terms_and_installation_warnings(self):
+        pages = build.render_pages()
+        self.assertIn("https://couchmix.gg/terms/", pages[build.DIST / "sitemap.xml"])
+        terms = pages[build.DIST / "terms/index.md"]
+        for disclosure in ("Weldloop LLC", "dev kit", "websites", "without warranty", "safe for your hardware",
+                           "data loss", "warranty coverage", "independent retailers", "Third-party games",
+                           "MIT License", "trademarks of Weldloop LLC", "merchantability",
+                           "fitness for a particular purpose", "rights you cannot waive"):
+            self.assertIn(disclosure, terms)
+
+        for device in build.load_devices():
+            if "guide" not in device:
+                continue
+            with self.subTest(slug=device["slug"]):
+                guide = pages[build.DIST / "devices" / device["slug"] / "index.html"]
+                before_steps = guide.split('<section id="setup"', 1)[1].split("<h3", 1)[0]
+                self.assertIn("without warranty", before_steps)
+                self.assertIn("hardware safety", before_steps)
+                self.assertIn("at your own risk", before_steps)
+                self.assertIn('href="../../terms/"', before_steps)
 
     def test_legacy_developer_redirect(self):
         pages = build.render_pages(site_url="https://couchmix.gg/")
@@ -424,6 +446,9 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertIn(f"devices/{slug}/", pages[build.DIST / "sitemap.xml"])
             self.assertIn(f'href="../../devices/shop/?device={slug}"', details)
             self.assertIn('href="../../devices/x86-64/"', details)
+            after_try_steps = details.split('<section id="try">')[1].split("</ol>")[1].split('class="manual-next"')[0]
+            self.assertIn('href="../../terms/"', after_try_steps)
+            self.assertNotIn('href="../../terms/"', details.split('<section id="try">')[1].split("<ol>")[0])
             self.assertNotIn("couchmix flash", details)
             self.assertNotIn(build.DIST / f"hardware/{slug}/index.html", pages)
             directory = pages[build.DIST / "devices/guides/index.html"]
@@ -472,6 +497,9 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertEqual(guide.count('id="first-game"'), 1)
         self.assertIn('href="../../first-time-setup/#network"', guide)
         self.assertIn('id="network"', pages[build.DIST / "first-time-setup/index.html"])
+        before_flash = guide.split('<h3 id="enter-fastboot">')[1].split('<h3 id="write-storage">')[0]
+        self.assertIn("may no longer boot", before_flash)
+        self.assertIn("warranty may not cover", before_flash)
 
 
 class SeoTests(unittest.TestCase):
@@ -501,7 +529,7 @@ class SeoTests(unittest.TestCase):
             "image": "http://www.google.com/schemas/sitemap-image/1.1",
         }
         locs = [el.text for el in sitemap_root.findall("sm:url/sm:loc", ns)]
-        self.assertEqual(len(locs), 15)
+        self.assertEqual(len(locs), 16)
         modified = {item.findtext("sm:loc", namespaces=ns): item.findtext("sm:lastmod", namespaces=ns)
                     for item in sitemap_root.findall("sm:url", ns)}
 
@@ -775,7 +803,11 @@ class SeoTests(unittest.TestCase):
         empty.update(offers={}, updated_at=None)
         with mock.patch.object(build, "load_offers", return_value=empty):
             pages = build.render_pages()
-        shop = self._graph_by_type(self._extract_json_ld(pages[build.DIST / "devices/shop/index.html"]))
+        html = pages[build.DIST / "devices/shop/index.html"]
+        self.assertNotIn('id="price-note"', html)
+        self.assertIn("doesn’t sell or warrant", html)
+        self.assertIn('href="../../terms/#third-party"', html)
+        shop = self._graph_by_type(self._extract_json_ld(html))
         self.assertNotIn("Product", shop)
         catalog = next(n for n in shop["ItemList"] if n["@id"].endswith("#device-catalog"))
         for entry in catalog["itemListElement"]:

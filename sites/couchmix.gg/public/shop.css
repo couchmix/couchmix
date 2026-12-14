@@ -600,6 +600,8 @@
 }
 
 .shop-footnote {
+  display: grid;
+  gap: .5rem;
   padding: 1rem clamp(20px, 2.8vw, 28px);
   border-radius: var(--radius);
   background: var(--surface);
@@ -608,7 +610,16 @@
   line-height: 1.5;
 }
 
-#catalog:has(#devices[hidden]) + .shop-footnote {
+.shop-footnote a {
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+
+.shop-footnote a:hover {
+  color: var(--ink);
+}
+
+#catalog:has(#devices[hidden]) + .shop-footnote #price-note {
   display: none;
 }
 

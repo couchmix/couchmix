@@ -119,7 +119,7 @@ def publish(tag, dist, repository=REPO, *, images_dir=None, sha=None, ota=False)
                 image_lines.extend((f"{name}  {image_digests[name]}", f"{record.name}  sha256:{hashes[record.name]}"))
         notes += ("\n- [Choose a console image](https://couchmix.gg/devices/guides/) for your board or x86-64 PC.\n\n"
                   f"## Console images\n\n[Source revision](https://github.com/{REPO}/commit/{sha})\n\n"
-                  + image_publish.THIRD_PARTY_NOTICE + "\n\nEach image's .records.zip lists the installed "
+                  f"{image_publish.IMAGE_NOTICE}\n\nEach image's .records.zip lists the installed "
                   "packages, versions and APT sources. ARM archives also identify the board inputs and their upstream sources.")
         notes += "\n\n### Verified images and build records (SHA-256)\n\n```text\n" + "\n".join(image_lines) + "\n```"
     if ota:

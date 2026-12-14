@@ -440,6 +440,13 @@ class FastbootCliTests(unittest.TestCase):
             # --yes without --install-openabl refuses to flash bootloader partitions.
             self.fail_cli("--board", "odin2portal", "--image", img, "--yes", text="--install-openabl")
             install_abl.assert_not_called()
+            with mock.patch.object(flash.sys.stdin, "isatty", return_value=True), \
+                 mock.patch("builtins.input", return_value="n"):
+                self.fail_cli("--board", "odin2portal", "--image", img, text="cancelled before writing")
+            self.assertIn("unable to boot", self.out.getvalue())
+            self.assertIn("without warranty", self.out.getvalue())
+            self.assertIn("at your own risk", self.out.getvalue())
+            install_abl.assert_not_called()
             # With --install-openabl and --panel icna3512, OpenABL installs and panel propagates.
             self.assertEqual(
                 self.run_cli("--board", "odin2portal", "--image", img, "--panel", "icna3512",
@@ -484,6 +491,7 @@ class FastbootCliTests(unittest.TestCase):
             events.clear()
             self.assertEqual(self.run_cli("--console", "1995", "--image", img, "--keep-data", "--yes"), 0)
             self.assertEqual(events, ["read_console", "reboot_console", "wait_fb", ("flash_board", True)])
+            self.assertNotIn("unable to boot", self.out.getvalue())
 
             # A live panel wins over the cache, an explicit choice over both.
             layout["panel"] = "icna3512"
@@ -496,6 +504,7 @@ class FastbootCliTests(unittest.TestCase):
                                                   "--keep-android", "0", "--bootstrap", boot, *flags, "--yes"), 0)
                     self.assertEqual(flashed.call_args.kwargs["panel"], expected)
                     self.assertEqual(fb.load_layout(target.serial)["panel"], expected)
+            self.assertIn("unable to boot", self.out.getvalue())
 
     def test_console_repair_flow(self):
         candidate = self.home / "couchmix-ota-odin2portal-v1.2.3.tar.zst"

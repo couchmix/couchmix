@@ -1,0 +1,35 @@
+{% extends "base.html.j2" %}
+{% set title = "Terms — Couchmix" %}
+{% set description = "Couchmix comes without warranty. Read about hardware safety, data loss, third-party devices and games, and the licenses that apply to Couchmix." %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{{ root }}{{ asset('hardware-manual.css') }}">
+{% endblock %}
+{% block content %}
+  <main class="container hw-main" id="terms" tabindex="-1">
+    <header class="hw-hero card--emerald">
+      <h1 class="hw-hero__title">Terms</h1>
+      <p class="hw-hero__lead">Weldloop LLC provides Couchmix software, OS images, dev kit, setup guides and websites “as is” without warranty. Install and use Couchmix at your own risk.</p>
+    </header>
+
+    <div class="manual-body">
+      <section id="hardware">
+        <h2>Your hardware and data</h2>
+        <p>We can’t guarantee that Couchmix is compatible with your device or safe for your hardware. Two devices with the same model name can have different parts. Compare yours with the tested hardware in your <a href="{{ guides_url }}">setup guide</a> and back up your data before you start.</p>
+        <p>Writing an image can erase an entire drive. Replacing a bootloader or repartitioning storage can leave your device unable to boot. Your manufacturer’s warranty may not cover damage caused by these changes.</p>
+      </section>
+
+      <section id="third-party">
+        <h2>Devices and games from others</h2>
+        <p>Our <a href="{{ shop_url }}">shop</a> links to independent retailers. We don’t sell or warrant the hardware they offer. Contact the seller or manufacturer about warranty coverage.</p>
+        <p>Third-party games on GitHub and itch.io have their own terms and licenses. We don’t provide a warranty for those games.</p>
+      </section>
+
+      <section id="license">
+        <h2>Licenses and liability</h2>
+        <p>Couchmix code is available under the <a href="{{ github_url }}/blob/main/LICENSE">MIT License</a>. Third-party software and firmware in our images keep their own licenses. Couchmix and the Couchmix logo are trademarks of Weldloop LLC.</p>
+        <p><strong>To the extent the law allows, Weldloop LLC disclaims all express and implied warranties, including merchantability, fitness for a particular purpose and non-infringement, and accepts no liability for harm caused by installing or using Couchmix or following our guides.</strong> This includes hardware damage, boot failure, data loss and loss of warranty coverage.</p>
+        <p>Nothing in these terms limits rights you cannot waive under applicable law.</p>
+      </section>
+    </div>
+  </main>
+{% endblock %}

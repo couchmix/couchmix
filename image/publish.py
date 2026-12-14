@@ -18,6 +18,9 @@ PUBLIC_BOARDS = tuple(profiles(Path(__file__).resolve().parents[1], release=True
 THIRD_PARTY_NOTICE = ("Third-party software and firmware retain their upstream licenses. See "
                       "/usr/share/doc/<package>/copyright on the console for notices. To request corresponding "
                       "source for GPL-covered software in this release, open a repository issue with the tag and package name.")
+IMAGE_NOTICE = ("These images are provided as is, without warranty. "
+                "See the [Couchmix terms](https://couchmix.gg/terms/).\n\n"
+                f"Couchmix code is licensed under the MIT License. {THIRD_PARTY_NOTICE}")
 KEEP_PRERELEASES = 3
 PRERELEASE_TAG = re.compile(r"images-([0-9]+)-([0-9]+)")
 
@@ -112,7 +115,8 @@ def publish(root, boards, repo, sha, tag, *, keep=None):
     if not re.fullmatch(r"[0-9a-f]{40}", sha) or not PRERELEASE_TAG.fullmatch(tag):
         raise ValueError("invalid workflow commit or image release tag")
     paths, hashes = candidates(root, boards, sha)
-    notes = (f"Couchmix board images verified at commit {sha} by the root filesystem and first-boot checks.\n\n{THIRD_PARTY_NOTICE}\n\n"
+    notes = (f"Couchmix board images verified at commit {sha} by the root filesystem and first-boot checks.\n\n"
+             f"{IMAGE_NOTICE}\n\n"
              + "\n".join(f"{name}  {hashes[name]}" for name in sorted(paths) if name.endswith(".img.xz")))
 
     def release():

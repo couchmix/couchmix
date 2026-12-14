@@ -256,6 +256,7 @@ class Release(unittest.TestCase):
         self.assertIn("https://developer.couchmix.gg/docs/start/install/", self.remote["body"])
         self.assertIn("https://couchmix.gg/devices/guides/", self.remote["body"])
         self.assertIn(f"https://github.com/{release.REPO}/commit/{sha}", self.remote["body"])
+        self.assertIn(release._load_image_publish().IMAGE_NOTICE, self.remote["body"])
         for img_name in expected_images:
             self.assertIn(img_name, self.remote["body"])
             archive = self.asset_files[img_name.removesuffix(".img.xz") + ".records.zip"]

@@ -85,5 +85,7 @@ information.
 
 ## License
 
-Couchmix is open source under the [MIT License](LICENSE). Couchmix and
-the Couchmix logo are trademarks of Weldloop LLC.
+Couchmix is open source under the [MIT License](LICENSE). It's provided
+as is, without warranty. See the [Couchmix terms](https://couchmix.gg/terms/).
+
+Couchmix and the Couchmix logo are trademarks of Weldloop LLC.

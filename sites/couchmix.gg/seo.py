@@ -636,7 +636,7 @@ def build_structured_data(
             crumbs.append(("Devices", f"{site_url}devices/"))
             name = device["full_name"]
         else:
-            name = {"privacy": "Privacy", "faq": "Couchmix FAQ", "compare": "Compare consoles"}[page]
+            name = {"privacy": "Privacy", "terms": "Terms", "faq": "Couchmix FAQ", "compare": "Compare consoles"}[page]
         crumbs.append((name, canonical_url))
         graph.append(_breadcrumb_node(canonical_url, crumbs))
         webpage = {
@@ -647,7 +647,7 @@ def build_structured_data(
             "description": description,
             "inLanguage": "en",
             "isPartOf": {"@id": f"{site_url}#website"},
-            "about": {"@id": site_url + ("#organization" if page == "privacy" else "#software")},
+            "about": {"@id": site_url + ("#organization" if page in ("privacy", "terms") else "#software")},
             "breadcrumb": {"@id": f"{canonical_url}#breadcrumb"},
             "primaryImageOfPage": og_image,
         }
@@ -773,6 +773,7 @@ def render_llms_txt(*, site_url, developer_url, guides, listings, chart, accesso
         f"- [Shop Devices & Accessories]({site_url}devices/shop/index.md): Last checked retailer prices, stock status, country filters, hardware specs, and compatible accessories.",
         f"- [First-Time Setup]({site_url}first-time-setup/index.md): Pair Switch Pro, Xbox Wireless, DualSense, or DualShock 4 controllers, configure TV display and Wi-Fi, create player profiles, and install your first game.",
         f"- [Privacy]({site_url}privacy/index.md): Local-first profiles and saves, zero website tracking cookies or analytics, and problem report disclosure (operated by Weldloop LLC).",
+        f"- [Terms]({site_url}terms/index.md): No warranty, hardware and data risks, third-party products and software licenses.",
         "",
         "## Supported Hardware & Setup Guides",
         "",

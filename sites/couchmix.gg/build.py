@@ -343,6 +343,7 @@ def render_pages(site_url=DEFAULT_SITE_URL):
                "assets/pairing-dualsense.webp",
            ))
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
+    render("terms/index.html", "terms.html.j2", "terms", "terms", "terms")
     render("faq/index.html", "faq.html.j2", "faq", "faq", "frequently asked questions")
     render("compare/index.html", "compare.html.j2", "compare", "compare", "console comparison")
     redirect("developers/", DEVELOPER_URL + "docs/")

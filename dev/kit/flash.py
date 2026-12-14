@@ -220,8 +220,10 @@ def require_board(expected, actual):
         raise Fail(f"board mismatch: selected {expected}, found {actual}")
 
 
-def confirm(target, yes, system):
+def confirm(target, yes, system, onboard=False):
     say(f"Erase and replace all data on {target}." + (" Enable passwordless sudo on the console." if system else ""))
+    if onboard:
+        say("Couchmix comes without warranty. Proceed at your own risk.")
     if not yes:
         if not sys.stdin.isatty():
             raise Fail("use --yes to confirm this operation in a script")
@@ -625,6 +627,9 @@ def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, pr
             lines.append(f"Select {flags['panel']} OLED panel device tree in EFI/couchmix/slots.cfg.")
         if args.system:
             lines.append("Enable passwordless sudo on the console.")
+        if needs_openabl or needs_repartition:
+            lines.append("WARNING: Flashing can leave your device unable to boot. "
+                         "Couchmix comes without warranty. Proceed at your own risk.")
         confirm_prompt(lines, "Proceed with Fastboot flash?", args.yes)
 
         if console is not None:
@@ -773,7 +778,7 @@ def run(args, command, pair_key, *, console_factory=None):
         if total > capacity:
             raise Fail(f"{total:,}-byte image exceeds target capacity of {capacity:,} bytes")
         say(f"Image: {clean_text(path.name, 255)} ({part.board}, {total:,} bytes)")
-        confirm(label, args.yes, args.system)
+        confirm(label, args.yes, args.system, rock)
         check_source()
         provision = nullcontext((None, None)) if args.no_prepare else card.provision(
             part.board, *pair_key(), wifi, args.system)

@@ -218,6 +218,7 @@ class FlashCommand(unittest.TestCase):
         self.assertEqual(self.written[0], self.stock[:512] + b"".join(files.values()).ljust(1024, b"\0") + self.stock[-512:])
         self.assertEqual(lzma.decompress(image.read_bytes()), self.stock)
         self.assertIn(self.disk.path, self.out.getvalue())
+        self.assertNotIn("without warranty", self.out.getvalue())
         self.check_no_secrets_disclosed()
 
     def test_explicit_orange_pi_uses_shared_loader(self):
@@ -235,6 +236,8 @@ class FlashCommand(unittest.TestCase):
         self.assertEqual(set(files), {card.PUB, card.SECRET})
         self.assertEqual(self.rock_media, self.stock[:512] + b"".join(files.values()).ljust(1024, b"\0") + self.stock[-512:])
         self.assertEqual(len(card.pending()), 1)
+        self.assertIn("without warranty", self.out.getvalue())
+        self.assertIn("at your own risk", self.out.getvalue())
         self.disk_writer.assert_not_called()
         self.check_no_secrets_disclosed()
 

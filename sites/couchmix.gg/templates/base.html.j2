@@ -1,6 +1,9 @@
 {%- set discord_url = root ~ "discord/" -%}
 {%- set github_url = "https://github.com/couchmix/couchmix" -%}
 {%- set reddit_url = "https://www.reddit.com/r/couchmix" -%}
+{%- macro install_notice() -%}
+<p>Couchmix comes without warranty or any guarantee of hardware safety. Install and use it at your own risk. <a href="{{ root }}terms/">Read the terms</a>.</p>
+{%- endmacro -%}
 {%- macro setup_difficulty(rating) -%}
 <span class="setup-difficulty setup-difficulty--{{ rating.level | lower }}">{{ rating.level }}</span>
 {% if rating.method is defined %}<span class="setup-method">({{ rating.method }})</span>{% endif %}
@@ -134,6 +137,7 @@
           <li><a href="{{ developer_url }}">Developers</a></li>
           <li><a href="{{ root }}faq/">FAQ</a></li>
           <li><a href="{{ root }}privacy/">Privacy</a></li>
+          <li><a href="{{ root }}terms/">Terms</a></li>
           <li><a href="{{ github_url }}/blob/main/LICENSE" target="_blank" rel="noopener">License</a></li>
         </ul>
       </div>

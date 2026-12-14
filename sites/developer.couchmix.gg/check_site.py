@@ -142,8 +142,6 @@ def check():
     assert "/docs/" in pages and "/docs/" in home.a_links
     assert "/markdown/" in home.a_links and "/markdown/" in pages["/docs/"].a_links
     assert "/llms.txt" in home.a_links
-    assert "https://couchmix.gg/privacy/" in home.links, "Missing Privacy link on landing page"
-    assert "https://couchmix.gg/privacy/" in pages["/docs/"].links, "Missing Privacy link in docs footer"
     # Verify every sitemap page is reachable from "/" via HTML <a> links (no orphan pages).
     reachable = {"/"}
     queue = ["/"]
@@ -162,6 +160,9 @@ def check():
     errors = []
     svg_ids = {}
     for path, page in pages.items():
+        for link in ("https://couchmix.gg/privacy/", "https://couchmix.gg/terms/"):
+            if link not in page.a_links:
+                errors.append(f"{path} is missing a link to {link}")
         if page.canonical != ORIGIN + path:
             errors.append(f"{path} has canonical URL {page.canonical}")
         if path not in DIRECTORY_ONLY and path not in pages["/docs/"].links:

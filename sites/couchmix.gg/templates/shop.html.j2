@@ -239,11 +239,12 @@
         <button type="button">Clear filters</button>
       </div>
     </div>
-    {% if offers_updated_label %}
-    <aside id="price-note" class="shop-footnote" aria-label="Pricing information">
-      <p>Device prices and stock last checked {{ offers_updated_label }}. Converted prices are estimates.</p>
+    <aside class="shop-footnote" aria-label="Prices and warranties">
+      {% if offers_updated_label %}
+      <p id="price-note">Device prices and stock last checked {{ offers_updated_label }}. Converted prices are estimates.</p>
+      {% endif %}
+      <p>Weldloop LLC doesn’t sell or warrant these devices or accessories. Retailers may ship a different hardware revision than the one we tested. <a href="{{ root }}terms/#third-party">Read the terms</a>.</p>
     </aside>
-    {% endif %}
   </main>
 {% endblock %}
 {% block scripts %}
