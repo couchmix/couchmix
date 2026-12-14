@@ -30,7 +30,6 @@ apt-get install -y --no-install-recommends "$deb"
 test -s "/boot/initrd.img-${kernel#linux-image-}"
 test -s /usr/lib/firmware/arm/mali/arch12.8/mali_csffw.bin
 install_arm64_grub
-python3 "$CM_REPO/image/install-blank-cursor.py" /usr/share/icons
 
 # Select the connected Linlon DRM engine and Panthor render node before
 # /etc/profile.d/couchmix-session.sh launches labwc.

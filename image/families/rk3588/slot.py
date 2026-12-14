@@ -75,7 +75,9 @@ def configure_boot(boot, slot):
     vendor = boot / "boot.cmd"
     if not vendor.is_file():
         vendor = boot.parent / "usr/share/armbian/boot.cmd"
-    source = vendor.read_text()
+    # Older cards keep their original FAT selector across updates. Route
+    # the vendor script's load and overlay messages to serial here too.
+    source = "setenv stdout serial\nsetenv stderr serial\n" + vendor.read_text()
     anchor = 'setenv bootargs "root=${rootdev} '
     if source.count(anchor) != 1:
         raise ValueError("unrecognized vendor boot.cmd: expected exactly one root argument")

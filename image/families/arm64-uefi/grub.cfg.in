@@ -1,3 +1,4 @@
+clear
 # The boot device comes from the loaded EFI binary. Labels can repeat across
 # internal UFS LUNs, SD cards and USB drives; only inspect GPT entries on this
 # same disk.

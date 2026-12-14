@@ -57,14 +57,13 @@ dpkg-deb --fsys-tarfile "$bsp/firmware-atheros" | tar -xO ./usr/share/doc/firmwa
 chmod 0644 "$doc/firmware-qcom-soc.copyright" "$doc/firmware-atheros.copyright"
 install -m 0644 "$bsp/modules/audioreach-topology.copyright" "$doc/audioreach-topology.copyright"
 
-# Install board helpers, blank cursor theme, and static /etc configs (udev rules,
+# Install board helpers and static /etc configs (udev rules,
 # SDL gamepad mapping, OLED backlight clamp, s2idle sleep, RT-isolated PipeWire
 # drop-ins, initramfs firmware hook, and systemd services).
 install -D -o root -g root -m 0755 "$board_dir/extract-firmware.py" \
     /usr/local/libexec/couchmix-odin2portal-firmware
 install -D -o root -g root -m 0755 "$board_dir/tune-odin2portal.py" \
     /usr/local/libexec/couchmix-odin2portal-tune
-python3 "$CM_REPO/image/install-blank-cursor.py" /usr/share/icons
 install_rootfs_tree "$board_dir/rootfs"
 systemctl enable \
     couchmix-odin2portal-firmware.service \

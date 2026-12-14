@@ -1,3 +1,7 @@
+# Keep the selector's progress and diagnostics on the UART.
+setenv stdout serial
+setenv stderr serial
+
 # First script on p1. The pinned vendor distro boot sets these to the medium
 # and partition from which it loaded us, including for NVMe and USB.
 setenv cmx_card ${devnum}:${distro_bootpart}
@@ -56,7 +60,6 @@ if test "${cmx_value}" = A || test "${cmx_value}" = B; then
         # A host repair may install a previous ROCK release, which reads
         # the spike_* spellings. Both pairs describe this same handoff.
         setenv extraboardargs "couchmix.trial=${cmx_trial} couchmix.slot=${cmx_slot} couchmix.spike_trial=${cmx_trial} couchmix.spike_slot=${cmx_slot}"
-        echo Couchmix booting ROOT_${cmx_slot} on ${devtype} ${devnum}:${distro_bootpart}
         if load ${devtype} ${devnum}:${distro_bootpart} 0x09100000 /boot/boot.scr; then
             source 0x09100000
         fi

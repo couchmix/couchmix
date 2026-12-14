@@ -175,9 +175,12 @@ def configure_boot(boot, slot):
     version = kernel.removeprefix("vmlinuz-")
     if not re.fullmatch(r"[A-Za-z0-9.+~_-]+", version) or not (boot / f"initrd.img-{version}").is_file():
         raise ValueError("slot has no matching kernel/initrd")
+    boot_args = (boot / "couchmix-args").read_text().strip()
+    if not boot_args or "\n" in boot_args:
+        raise ValueError("slot has invalid couchmix-args")
     durable_write(boot / "couchmix-slot.cfg",
-                  (f"linux /boot/{kernel} root=PARTUUID=$couchmix_root_uuid ro quiet rootwait "
-                   f"console=ttyS0,115200n8 console=tty0 cgroup_enable=memory panic=10 oops=panic systemd.crash_action=reboot "
+                  (f"linux /boot/{kernel} root=PARTUUID=$couchmix_root_uuid ro rootwait {boot_args} "
+                   f"cgroup_enable=memory panic=10 oops=panic systemd.crash_action=reboot "
                    f"couchmix.slot={slot} $couchmix_trial_arg\n"
                    f'if [ "$?" = 0 ]; then\n  if initrd /boot/initrd.img-{version}; then boot; fi\nfi\n'
                    'if [ -n "$couchmix_trial_arg" ]; then reboot; fi\nhalt\n').encode())

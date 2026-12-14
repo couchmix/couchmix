@@ -36,9 +36,11 @@ mapfile -t kernels < <(cd "$root/boot" && ls -1 vmlinuz-* | sort -V)
 kernel=${kernels[-1]}
 initrd=initrd.img-${kernel#vmlinuz-}
 test -f "$root/boot/$initrd"
+read -r boot_args < "$root/boot/couchmix-args"
 cat >"$esp/EFI/BOOT/grub.cfg" <<GRUB
+clear
 search --no-floppy --fs-uuid --set=root $fsuuid
-linux /boot/$kernel root=PARTUUID=$uuid rw rootwait quiet console=ttyS0,115200n8 console=tty0 cgroup_enable=memory panic=10 oops=panic systemd.crash_action=reboot couchmix.live=1
+linux /boot/$kernel root=PARTUUID=$uuid rw rootwait $boot_args cgroup_enable=memory panic=10 oops=panic systemd.crash_action=reboot couchmix.live=1
 initrd /boot/$initrd
 boot
 GRUB

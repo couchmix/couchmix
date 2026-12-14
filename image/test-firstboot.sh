@@ -65,6 +65,18 @@ boot() {
 links() { "$@" find /etc/systemd -type l -printf '%p -> %l\n' | sort; }
 
 docker run --rm --platform "$IMAGE_PLATFORM" "$TAG" grep -Fxq LAYOUT=ab /etc/couchmix-release
+# Exercise the installed agetty, login and PAM on a pseudo-terminal. Replace
+# tty1 with stdin and report the session user as soon as the shell starts.
+echo "== silent console autologin"
+docker run --rm --network none --platform "$IMAGE_PLATFORM" "$TAG" bash -euc '
+  echo "test issue" > /etc/issue
+  echo "test MOTD" > /etc/motd
+  printf "id -un\nexit\n" > /etc/profile.d/00-test-session.sh
+  cmd=$(sed -n "s/^ExecStart=-//p" /etc/systemd/system/getty@tty1.service.d/autologin.conf)
+  out=$(timeout 10 script -qec "exec ${cmd% %I *} - linux" /dev/null)
+  printf "autologin output: %q\n" "$out"
+  cr=$(printf "\r")
+  test "${out%"$cr"}" = couchmix'
 data_mount=(-v "$AB_DATA:/data")
 reboot_mount=(-v "$RC_DATA:/data")
 bash image/ab/test-persistence.sh "$DIR" "$NAME" "$TAG"

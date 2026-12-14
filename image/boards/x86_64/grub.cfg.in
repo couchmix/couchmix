@@ -1,3 +1,4 @@
+clear
 # The boot device comes from the loaded EFI binary. Labels can repeat on USBs
 # and other internal drives; only inspect GPT entries on this same disk.
 if ! regexp --set=1:cmx_disk '^([^,]+),gpt1$' "$root"; then

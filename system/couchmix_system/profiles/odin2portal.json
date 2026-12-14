@@ -24,7 +24,7 @@
       "vtdr6130",
       "icna3512"
     ],
-    "kargs": "clk_ignore_unused pd_ignore_unused arm64.nopauth efi=noruntime console=tty1 cgroup_enable=memory"
+    "kargs": "clk_ignore_unused pd_ignore_unused arm64.nopauth efi=noruntime cgroup_enable=memory"
   },
   "install": {
     "method": "fastboot"

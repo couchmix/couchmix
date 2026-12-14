@@ -3,7 +3,6 @@ from pathlib import Path
 import re
 import runpy
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
@@ -14,21 +13,6 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class OrangePi6(unittest.TestCase):
-    def test_default_cursor_is_one_transparent_pixel(self):
-        install = runpy.run_path(str(REPO / "image/install-blank-cursor.py"))["install"]
-        with tempfile.TemporaryDirectory() as tmp:
-            icons = Path(tmp)
-            install(icons)
-            install(icons)  # Reinstall over existing aliases.
-            self.assertEqual((icons / "default/index.theme").read_text(),
-                             "[Icon Theme]\nInherits=couchmix-blank\n")
-            theme = icons / "couchmix-blank/cursors"
-            for name in ("default", "left_ptr", "grab", "grabbing", "text", "nw-resize"):
-                self.assertEqual((theme / name).readlink(), Path("blank"))
-            data = (theme / "default").read_bytes()
-            self.assertEqual(struct.unpack_from("<4s6I", data), (b"Xcur", 16, 65536, 1, 0xfffd0002, 1, 28))
-            self.assertEqual(struct.unpack("<10I", data[28:]), (36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0, 0))
-
     def test_audio_buffering_only_matches_sky1_hdmi_outputs(self):
         rule = (REPO / "image/boards/opi6/60-couchmix-opi6-hdmi.conf").read_text()
         pattern = re.search(r'node\.name\s*=\s*"~([^"]+)"', rule).group(1)

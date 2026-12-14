@@ -42,6 +42,8 @@ install_rk3588_kernel() {
     mkimage -A arm64 -O linux -T ramdisk -C none -n uInitrd -d "/boot/initrd.img-$abi" "/boot/uInitrd-$abi"
     ln -sfn "uInitrd-$abi" /boot/uInitrd
     install -D -m 644 "$CM_REPO/image/families/rk3588/couchmix-no-hdmi-cec.dtbo" /boot/overlay-user/couchmix-no-hdmi-cec.dtbo
+    local boot_args
+    read -r boot_args < /boot/couchmix-args
     cat >/boot/armbianEnv.txt <<BOOT
 verbosity=1
 console=serial
@@ -53,7 +55,7 @@ fdtfile=rockchip/$dtb.dtb
 overlay_prefix=rockchip-rk3588
 overlays=panthor-gpu
 user_overlays=couchmix-no-hdmi-cec
-extraargs=cma=256M cgroup_enable=memory video=HDMI-A-1:1920x1080@60 quiet
+extraargs=cma=256M cgroup_enable=memory video=HDMI-A-1:1920x1080@60 $boot_args
 BOOT
     install_rk3588_tuning
 }

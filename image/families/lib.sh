@@ -1,5 +1,18 @@
 # Shared helpers for family and board BSP scripts running inside the target chroot.
 
+# Keep tty1 empty for labwc. The Rockchip boot script supplies a serial
+# console itself. PCs also log to serial, with /dev/console on tty3.
+quiet_boot_args() {
+    local args=(quiet loglevel=3 logo.nologo vt.global_cursor_default=0 fbcon=nodefer
+                systemd.show_status=0 rd.udev.log_level=3 udev.log_level=3)
+    case ${1:?packer} in
+        rk3588) ;;
+        x86_64) args+=("console=ttyS0,115200n8" console=tty3) ;;
+        *) args+=(console=tty3) ;;
+    esac
+    printf '%s\n' "${args[*]}"
+}
+
 install_rootfs_tree() {
     local src=${1:?rootfs tree} dest=${2:-/} file rel mode owner=()
     [ -d "$src" ] || return 0

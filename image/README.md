@@ -55,6 +55,14 @@ The two Rockchip boards share the MaskROM USB ID `2207:350b`. Select the board e
 
 Pi 5 selects the root partition by label. Disconnect other disks with a `ROOT_A` or `ROOT_B` partition before booting. RK3588, ARM64 UEFI boards and installed PCs select the root by partition UUID, so disconnect any byte-for-byte clones.
 
+### Quiet boot
+
+During normal startup the screen stays black until the launcher draws Home or first-time setup. Firmware and early bootloader messages can still appear. The [shared kernel arguments](families/lib.sh) keep `tty1` free for the silent Couchmix login and labwc. Linux sends console output to `tty3` on Pi and UEFI images, with an additional serial console on PCs. Rockchip boards use serial only. Filesystem checks and the existing reboot and rollback policies still run.
+
+For diagnostics on a running console, use `journalctl -b` and `journalctl -k -b` with system access. For early bring-up on a spare image, change `console=tty3` to `console=tty1` and remove the quiet flags in `quiet_boot_args` before building. The boot configuration, login settings and transparent cursor ship in the OS update. On existing Rockchip cards, the shared FAT selector keeps its original boot messages until the card is reflashed.
+
+### Developer access
+
 First boot generates host keys and enables key-only SSH. Pair a computer on the TV or use `couchmix prepare-card` to provision it through the shared FAT volume. System access is required to develop the OS. After pairing, use `console/setup/deploy.sh`, `launcher/deploy.sh` or `system/deploy.sh` with the destination user and host. A deploy copies code into `/data/dev-override` and overlays it at `/opt/couchmix`. To return to the shipped application, run `sudo /usr/local/libexec/couchmix-dev-override disable` on the console.
 
 ## Hardware checks

@@ -27,11 +27,19 @@ class Arm64Uefi(unittest.TestCase):
         boot.mkdir()
         (boot / "vmlinuz-6.18-cix").write_bytes(b"kernel")
         (boot / "initrd.img-6.18-cix").write_bytes(b"initrd")
+        (boot / "couchmix-args").write_text("quiet console=tty3 vt.global_cursor_default=0\n")
         (self.root / "etc/couchmix").mkdir(parents=True)
         (self.root / "etc/couchmix-release").write_text("BOARD=opi6\n")
         shutil.copyfile(BOARDS / "opi6/device.json", self.root / "etc/couchmix/device.json")
         tool = self.updater / "board_slot.py"
         shutil.copyfile(BOARDS / "opi6/slot.py", tool)
+        for bad in ("", " \n", "quiet\nconsole=tty3\n"):
+            (boot / "couchmix-args").write_text(bad)
+            bad_run = subprocess.run([sys.executable, "-I", tool, "configure-boot", boot, "A"],
+                                     capture_output=True, text=True)
+            self.assertNotEqual(bad_run.returncode, 0)
+            self.assertIn("couchmix-args", bad_run.stderr)
+        (boot / "couchmix-args").write_text("quiet console=tty3 vt.global_cursor_default=0\n")
         for slot in ("A", "B"):
             subprocess.run([sys.executable, "-I", tool, "configure-boot", boot, slot], check=True)
             config = boot / "couchmix-slot.cfg"
@@ -39,6 +47,9 @@ class Arm64Uefi(unittest.TestCase):
             self.assertEqual(lines[0].split()[:3], ["linux", "/boot/vmlinuz-6.18-cix",
                                                     "root=PARTUUID=$couchmix_root_uuid"])
             self.assertIn(f"couchmix.slot={slot} $couchmix_trial_arg", lines[0])
+            self.assertIn("quiet console=tty3 vt.global_cursor_default=0", lines[0])
+            self.assertEqual([w for w in lines[0].split() if w.startswith("console=")], ["console=tty3"])
+            self.assertEqual(lines[0].split().count("quiet"), 1)
             self.assertIn("acpi=force", lines[0].split())
             self.assertIn("clk_ignore_unused", lines[0].split())
             self.assertIn("rt_group_sched=0", lines[0].split())

@@ -1,5 +1,6 @@
 # Environment for labwc and everything it starts.
 XDG_CURRENT_DESKTOP=labwc:wlroots
 XDG_SESSION_TYPE=wayland
-# No pointer on the couch.
+# Hide the compositor's pointer before the launcher opens its first window.
+XCURSOR_THEME=couchmix-blank
 XCURSOR_SIZE=1

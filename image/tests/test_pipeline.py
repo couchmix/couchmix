@@ -4,7 +4,9 @@
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -27,6 +29,26 @@ def excludes(text, dest):
 
 
 class Layout(unittest.TestCase):
+    def test_labwc_cursor_is_one_transparent_pixel(self):
+        install = runpy.run_path(os.path.join(REPO, "image/install-blank-cursor.py"))["install"]
+        env = read("console/setup/labwc/environment").splitlines()
+        self.assertIn("XCURSOR_THEME=couchmix-blank", env)
+        with tempfile.TemporaryDirectory() as tmp:
+            icons = Path(tmp)
+            default = icons / "default/index.theme"
+            default.parent.mkdir()
+            default.write_text("[Icon Theme]\nInherits=Adwaita\n")
+            install(icons)
+            install(icons)  # Reinstall over existing aliases.
+            self.assertEqual(default.read_text(), "[Icon Theme]\nInherits=Adwaita\n")
+            theme = icons / "couchmix-blank/cursors"
+            for name in ("default", "left_ptr", "arrow", "pointer", "wait", "progress",
+                         "grab", "grabbing", "text", "nw-resize"):
+                self.assertEqual((theme / name).readlink(), Path("blank"))
+            data = (theme / "default").read_bytes()
+            self.assertEqual(struct.unpack_from("<4s6I", data), (b"Xcur", 16, 65536, 1, 0xfffd0002, 1, 28))
+            self.assertEqual(struct.unpack("<10I", data[28:]), (36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0, 0))
+
     def test_loop_allocated_after_container_start(self):
         entry = next(Path("/sys/class/block").glob("loop[0-9]*/dev"), None)
         if entry is None:

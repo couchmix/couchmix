@@ -13,6 +13,19 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 class BoardRegistryConsistency(unittest.TestCase):
+    def test_quiet_boot_console_routing_for_each_board(self):
+        with patch.object(sys, "path", [str(REPO / "image/check"), *sys.path]):
+            import check_rootfs
+        for board, meta in check_rootfs.load_boards(REPO).items():
+            with self.subTest(board=board):
+                args = subprocess.check_output(
+                    ["bash", "-euc", 'source "$1"; quiet_boot_args "$2"', "_",
+                     REPO / "image/families/lib.sh", meta["PACKER"]], text=True)
+                self.assertEqual(len(args.splitlines()), 1)
+                with patch.object(check_rootfs, "check") as check:
+                    check_rootfs.check_quiet_boot(board, args.split(), meta["BOARD_FAMILY"])
+                    self.assertTrue(check.call_args.args[1], args)
+
     def test_board_sets_agree_across_image_system_updater_and_flash_kit(self):
         with patch.object(sys, "path", [
             str(REPO / "image"),

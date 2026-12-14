@@ -25,7 +25,7 @@ class PiFactory(unittest.TestCase):
         for name in ("kernel_2712.img", "bcm2712-rpi-5-b.dtb", "LICENCE.broadcom", "initramfs_2712"):
             (self.firmware / name).write_bytes(name.encode() + b"\n")
         (self.firmware / "config.txt").write_text("[all]\nauto_initramfs=1\n")
-        (self.firmware / "cmdline.txt").write_text("console=tty1 root=PARTLABEL=ROOT_A rw\n")
+        (self.firmware / "cmdline.txt").write_text("console=tty3 root=PARTLABEL=ROOT_A ro quiet vt.global_cursor_default=0\n")
 
     def test_missing_notice_or_symlink_stops_before_publication(self):
         out = self.work / "boot.img"
@@ -47,7 +47,9 @@ class PiFactory(unittest.TestCase):
             image = self.work / filename
             pack.firmware_image(self.firmware, slot, image)
             self.assertEqual(original, (self.firmware / "cmdline.txt").read_bytes())
-            self.assertIn(f"root=PARTLABEL=ROOT_{slot}".encode(), read(image, "cmdline.txt").split())
+            args = read(image, "cmdline.txt").split()
+            self.assertIn(f"root=PARTLABEL=ROOT_{slot}".encode(), args)
+            self.assertTrue({b"console=tty3", b"quiet", b"vt.global_cursor_default=0"} <= set(args))
             self.assertIn(b"kernel_watchdog_timeout=60", read(image, "config.txt").splitlines())
             self.assertEqual(image.stat().st_size, 256 * pack.MIB)
             for name in ("kernel_2712.img", "bcm2712-rpi-5-b.dtb", "initramfs_2712", "LICENCE.broadcom"):

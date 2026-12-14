@@ -19,17 +19,17 @@ def install(icons):
         + struct.pack("<9II", 36, 0xfffd0002, 1, 1, 1, 1, 0, 0, 0, 0x00000000)
     )
     blank.chmod(0o644)
-    for name in ("default", "left_ptr", "grab", "grabbing", "text",
+    # labwc selects this theme explicitly. Leave the system's default theme
+    # alone (its index.theme can be a symlink managed by Debian alternatives).
+    for name in ("default", "left_ptr", "arrow", "pointer", "hand2",
+                 "wait", "watch", "progress", "left_ptr_watch",
+                 "grab", "grabbing", "text", "move", "crosshair",
                  "e-resize", "n-resize", "ne-resize", "nw-resize",
                  "s-resize", "se-resize", "sw-resize", "w-resize"):
         link = cursors / name
         if link.exists() or link.is_symlink():
             link.unlink()
         link.symlink_to("blank")
-    default_theme = icons / "default"
-    default_theme.mkdir(parents=True, exist_ok=True)
-    (default_theme / "index.theme").write_text("[Icon Theme]\nInherits=couchmix-blank\n", encoding="ascii")
-    (default_theme / "index.theme").chmod(0o644)
 
 
 if __name__ == "__main__":

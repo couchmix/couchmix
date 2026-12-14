@@ -135,6 +135,13 @@ stop_guest() { guest 'sudo -n systemctl --no-block poweroff' || true; wait_stopp
 
 install_disk() {
   guest python3 - "$1" < "$here/check/install_rpc.py"
+  # The installer RPC runs after autologin. Inspect the text console under
+  # labwc for any boot messages or banners left on the player's display.
+  rootsh <<'QUIET'
+grep -qw 'vt.global_cursor_default=0' /proc/cmdline
+grep -qw 'console=tty3' /proc/cmdline
+python3 -c 'from pathlib import Path; text = Path("/dev/vcs1").read_bytes().strip(); assert not text, text[:200]'
+QUIET
 }
 
 status() { guest 'sudo -n /usr/local/libexec/couchmix-updater-root status'; }

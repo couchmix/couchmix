@@ -209,6 +209,9 @@ def check_units(img):
     check("getty@tty1 enabled", bool(img.wanted("getty@tty1.service")), ", ".join(img.wanted("getty@tty1.service")))
     auto = img.read("/etc/systemd/system/getty@tty1.service.d/autologin.conf", "")
     check("autologin as the user on tty1", f"--autologin {USER} " in auto, auto.strip().replace("\n", " | "))
+    hush = re.findall(r"^HUSHLOGIN_FILE[ \t]+(\S+)", img.read("/etc/login.defs", ""), re.M)
+    check("silent login for the console user in the OS slot",
+          hush == ["/etc/hushlogins"] and img.read("/etc/hushlogins", "").splitlines() == [USER])
     bad_dropins = []
     tty1_exec = None
     merged_dropins = {}
@@ -229,8 +232,9 @@ def check_units(img):
         if "--autologin root" in img.read(rel, ""):
             bad_dropins.append(rel)
     check("no root autologin drop-ins", not bad_dropins, ", ".join(bad_dropins))
-    check("effective tty1 ExecStart autologins as the user",
-          tty1_exec is not None and f"--autologin {USER} " in tty1_exec, tty1_exec or "none")
+    check("effective tty1 ExecStart silently autologins as the user",
+          tty1_exec is not None and f"--autologin {USER} " in tty1_exec
+          and {"--skip-login", "--noissue", "--nonewline"} <= set(tty1_exec.split()), tty1_exec or "none")
     fb = img.wanted("couchmix-firstboot.service")
     check("couchmix-firstboot enabled", fb == ["multi-user.target.wants/couchmix-firstboot.service"], ", ".join(fb))
     unit = img.read("/etc/systemd/system/couchmix-firstboot.service", "")
@@ -326,6 +330,11 @@ def check_session(img, repo):
     for f in ("rc.xml", "autostart", "environment"):
         with open(os.path.join(repo, "console/setup/labwc", f)) as fh:
             check(f"labwc {f}", img.read(f"/etc/xdg/labwc/{f}", "") == fh.read())
+    cursors = "/usr/share/icons/couchmix-blank/cursors"
+    check("labwc uses the transparent cursor theme",
+          "XCURSOR_THEME=couchmix-blank" in img.read("/etc/xdg/labwc/environment", "").splitlines()
+          and all(img.link(f"{cursors}/{name}") == "blank" for name in ("default", "left_ptr", "grab", "wait")))
+    check_root_files(img, repo, [(f"{cursors}/blank", None, 0o644)])
     check("labwc on the autologin tty", "couchmix-labwc" in img.read("/etc/profile.d/couchmix-session.sh", ""))
     with open(os.path.join(repo, "console/setup/boot/getty-tty1.conf")) as f:
         check("getty@tty1 drop-in", img.read("/etc/systemd/system/getty@tty1.service.d/couchmix-boot.conf", "")
@@ -463,6 +472,16 @@ def check_code(img):
           r.stderr.strip()[-300:])
 
 
+def check_quiet_boot(name, args, family):
+    required = {"quiet", "loglevel=3", "logo.nologo", "vt.global_cursor_default=0", "fbcon=nodefer",
+                "systemd.show_status=0", "rd.udev.log_level=3", "udev.log_level=3"}
+    # Armbian builds its own serial console argument outside extraargs.
+    consoles = {"rk3588": [], "debian-amd64": ["console=ttyS0,115200n8", "console=tty3"]}
+    check(f"{name} keeps tty1 clear for labwc",
+          required <= set(args) and [w for w in args if w.startswith("console=")] == consoles.get(family, ["console=tty3"]),
+          " ".join(args))
+
+
 def check_system(img, repo, family):
     for r in UDEV_RULES:
         if r == "64-couchmix-aic8800-usb.rules" and image_board(img) != "rock5c":
@@ -547,7 +566,8 @@ def check_system(img, repo, family):
     check("Wi-Fi radio on (world regulatory domain)", "WirelessEnabled=true" in state, state.strip().replace("\n", " | "))
     if family == "rpi":
         cmdline = open(os.path.join(img.boot, "cmdline.txt")).read().split()
-        for want in ("cgroup_enable=memory", "video=HDMI-A-1:1920x1080@60", "quiet", "root=PARTLABEL=ROOT_A", "console=tty1"):
+        check_quiet_boot("cmdline.txt", cmdline, family)
+        for want in ("cgroup_enable=memory", "video=HDMI-A-1:1920x1080@60", "root=PARTLABEL=ROOT_A"):
             check(f"cmdline.txt {want}", want in cmdline)
         check("Pi initially mounts ext4 read-only for root fsck", "ro" in cmdline and "rw" not in cmdline
               and "rootfstype=ext4" in cmdline)
@@ -562,7 +582,8 @@ def check_system(img, repo, family):
             extra = kv.get("extraargs", "").split()
             overlays = kv.get("overlays", "").split()
             user_overlays = kv.get("user_overlays", "").split()
-            for want in ("cgroup_enable=memory", "video=HDMI-A-1:1920x1080@60", "quiet"):
+            check_quiet_boot("armbianEnv.txt extraargs", extra, family)
+            for want in ("cgroup_enable=memory", "video=HDMI-A-1:1920x1080@60"):
                 check(f"armbianEnv.txt extraargs {want}", want in extra, kv.get("extraargs", ""))
             check("armbianEnv.txt: panthor-gpu overlay enabled",
                   "panthor-gpu" in overlays and kv.get("overlay_prefix") == "rockchip-rk3588",
@@ -574,12 +595,21 @@ def check_system(img, repo, family):
             for overlay in ("couchmix-watchdog", "couchmix-no-hdmi-cec"):
                 check(f"{overlay} overlay enabled and installed", overlay in user_overlays
                       and Path(img.boot, "overlay-user", overlay + ".dtbo").is_file())
-            check("armbianEnv.txt: quiet serial console", kv.get("verbosity") == "1" and kv.get("console") == "serial",
-                  f"verbosity={kv.get('verbosity')} console={kv.get('console')}")
+            check("armbianEnv.txt: quiet serial console", kv.get("verbosity") == "1" and kv.get("console") == "serial"
+                  and kv.get("serialcon") == "ttyFIQ0" and kv.get("bootlogo") == "false",
+                  f"verbosity={kv.get('verbosity')} console={kv.get('console')} "
+                  f"serialcon={kv.get('serialcon')} bootlogo={kv.get('bootlogo')}")
             check("armbianEnv.txt: no Wi-Fi country",
                   not any(w.startswith("cfg80211.ieee80211_regdom=") for w in extra), kv.get("extraargs", ""))
         else:
             check("RK3588 boot configuration (armbianEnv.txt)", False, f"none in {img.boot}")
+    else:
+        slot = img.read("/boot/couchmix-slot.cfg", "")
+        check_quiet_boot("GRUB slot", slot.partition("\n")[0].split(), family)
+        if family == "debian-amd64":
+            live = Path(img.card, "EFI/BOOT/grub.cfg").read_text()
+            check_quiet_boot("GRUB live USB", next((line.split() for line in live.splitlines()
+                                                   if line.startswith("linux ")), []), family)
     seeds = [s for s in SEEDS if os.path.lexists(os.path.join(img.boot, s))]
     check("no Imager or cloud-init seed files on the boot partition", not seeds, ", ".join(seeds))
     check_card_mount(img)
@@ -983,12 +1013,7 @@ def check_unified(img, repo, board, records):
               and marker.read_text().splitlines()[:2] == ["couchmix-boot 1", f"board={board}"])
     if board in ("odin2portal", "opi6"):
         sources = "families/sm8550" if board == "odin2portal" else f"boards/{board}"
-        cursors = "/usr/share/icons/couchmix-blank/cursors"
-        check("labwc uses the transparent cursor theme",
-              "Inherits=couchmix-blank" in img.read("/usr/share/icons/default/index.theme", "").splitlines()
-              and all(img.link(f"{cursors}/{name}") == "blank" for name in ("default", "left_ptr", "grab")))
         check_root_files(img, repo, [
-            (f"{cursors}/blank", None, 0o644),
             ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/families/arm64-uefi/grub.cfg.in", 0o644),
             ("/usr/local/lib/couchmix-updater/BOOTAA64.EFI", None, 0o644),
             ("/usr/share/doc/couchmix-bsp/sources", f"image/{sources}/sources", 0o644),

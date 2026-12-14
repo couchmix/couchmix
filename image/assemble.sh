@@ -2,7 +2,7 @@
 # Stage 2 runs in the target chroot. The builder stages sources and native
 # helpers directly in /opt; only the user's settings and data live in /home.
 set -euo pipefail
-: "${CM_REPO:?}" "${BOARD:?}" "${BOARD_FAMILY:?}" "${OUT_NAME:?}" "${COUCHMIX_AB_REVISION:?}"
+: "${CM_REPO:?}" "${BOARD:?}" "${BOARD_FAMILY:?}" "${PACKER:?}" "${OUT_NAME:?}" "${COUCHMIX_AB_REVISION:?}"
 export CM_USER=couchmix
 useradd -m -u 1000 -s /bin/bash couchmix
 usermod -p '!' root
@@ -12,6 +12,9 @@ echo couchmix >/etc/hostname
 printf '127.0.0.1 localhost\n127.0.1.1 couchmix\n::1 localhost ip6-localhost\n' >/etc/hosts
 home=/home/couchmix
 mkdir -p "$home/couchmix"/{dev,github,itch,results,saves,data} /boot/couchmix-card /data
+# Both the in-chroot BSP and the offline A/B packer consume these defaults.
+source "$CM_REPO/image/families/lib.sh"
+quiet_boot_args "$PACKER" > /boot/couchmix-args
 # Existing DATA volumes bypass factory seeding. The supervisor also creates
 # these paths on upgrade, with the same private mode for profile credentials.
 install -d -m 0700 "$home/couchmix/.itch-credentials"
@@ -23,6 +26,7 @@ for f in boot session devices network time helpers; do source "$steps/$f.sh"; do
 step_session_boot
 step_hardware_check
 step_labwc_session
+python3 "$CM_REPO/image/install-blank-cursor.py" /usr/share/icons
 step_user_units
 step_device_groups
 step_pad_touchpads

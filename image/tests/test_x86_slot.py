@@ -127,8 +127,16 @@ class Selector(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "initrd"):
             slot.configure_boot(boot, "B")
         (boot / "initrd.img-6.12").touch()
+        for bad in ("", " \n", "quiet\nconsole=tty3\n"):
+            (boot / "couchmix-args").write_text(bad)
+            with self.assertRaisesRegex(ValueError, "couchmix-args"):
+                slot.configure_boot(boot, "B")
+        (boot / "couchmix-args").write_text("quiet console=ttyS0,115200n8 console=tty3\n")
         slot.configure_boot(boot, "B")
         config = (boot / "couchmix-slot.cfg").read_text()
+        self.assertEqual([w for w in config.split() if w.startswith("console=")],
+                         ["console=ttyS0,115200n8", "console=tty3"])
+        self.assertEqual(config.split().count("quiet"), 1)
         self.assertIn("root=PARTUUID=$couchmix_root_uuid", config)
         self.assertIn("couchmix.slot=B $couchmix_trial_arg", config)
         self.assertIn("initrd /boot/initrd.img-6.12", config)

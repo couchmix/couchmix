@@ -76,4 +76,5 @@ dtparam=audio=on
 [cm5]
 dtoverlay=dwc2,dr_mode=host
 CONFIG
-echo 'console=tty1 root=PARTLABEL=ROOT_A rootfstype=ext4 rootwait ro quiet cgroup_enable=memory video=HDMI-A-1:1920x1080@60' > "$boot/cmdline.txt"
+read -r boot_args < /boot/couchmix-args
+echo "root=PARTLABEL=ROOT_A rootfstype=ext4 rootwait ro $boot_args cgroup_enable=memory video=HDMI-A-1:1920x1080@60" > "$boot/cmdline.txt"
