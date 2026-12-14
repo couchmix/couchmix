@@ -35,6 +35,7 @@ class FlashCommand(unittest.TestCase):
         stack.enter_context(mock.patch.dict(os.environ, {
             "XDG_CONFIG_HOME": str(self.home / "config"),
             "XDG_CACHE_HOME": str(self.home / "cache"),
+            "LOCALAPPDATA": str(self.home / "cache"),
         }))
         if hasattr(os, "geteuid"):
             stack.enter_context(mock.patch.object(os, "geteuid", return_value=1001))

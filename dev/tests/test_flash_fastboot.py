@@ -383,6 +383,7 @@ class FastbootCliTests(unittest.TestCase):
         stack.enter_context(mock.patch.dict(os.environ, {
             "XDG_CONFIG_HOME": str(self.home / "config"),
             "XDG_CACHE_HOME": str(self.home / "cache"),
+            "LOCALAPPDATA": str(self.home / "cache"),
         }))
         stack.enter_context(mock.patch.object(fb, "cache_root", return_value=self.home / "cache" / "couchmix"))
         if hasattr(os, "geteuid"):
