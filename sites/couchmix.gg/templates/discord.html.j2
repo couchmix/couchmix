@@ -3,11 +3,51 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#101527" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
   <meta name="robots" content="noindex">
   <title>Join Couchmix on Discord</title>
   <meta http-equiv="refresh" content="0;url={{ invite_url }}">
+  <style>
+    :root {
+      --bg: #ffffff;
+      --ink: #0a0a0c;
+      background: var(--bg);
+    }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #101527; --ink: #effaff; }
+    }
+    body { margin: 0; }
+    main {
+      min-height: 100vh;
+      min-height: 100dvh;
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      gap: 1rem;
+      animation: reveal 0s 2s backwards;
+    }
+    /* Hide only during the delay. Without animations the link stays usable. */
+    @keyframes reveal {
+      from { visibility: hidden; }
+    }
+    a {
+      padding: 0.75rem 1.5rem;
+      border-radius: 8px;
+      background: var(--ink);
+      color: var(--bg);
+      font: 700 1rem/1.25 system-ui, sans-serif;
+      text-decoration: none;
+    }
+    a:hover { opacity: 0.85; }
+    a:focus-visible { outline: 2px solid var(--ink); outline-offset: 4px; }
+  </style>
 </head>
 <body>
-  <a href="{{ invite_url }}">Join Couchmix on Discord</a>
+  <main>
+    {{ logo|indent(4) }}
+    <a href="{{ invite_url }}">Open Discord</a>
+  </main>
 </body>
 </html>

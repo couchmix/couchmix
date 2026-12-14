@@ -302,7 +302,11 @@ def render_pages(site_url=DEFAULT_SITE_URL):
     render("first-time-setup/index.html", "first-time-setup.html.j2", "first-setup", "setup", "first-time setup")
     render("privacy/index.html", "privacy.html.j2", "privacy", "privacy", "privacy statement")
     redirect("developers/", DEVELOPER_URL + "docs/")
-    pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(invite_url=DISCORD_INVITE_URL)
+    # Inline the mark so the browser never waits for a logo download before redirecting.
+    pages[DIST / "discord/index.html"] = env.get_template("discord.html.j2").render(
+        invite_url=DISCORD_INVITE_URL,
+        logo=Markup((PUBLIC / "assets/favicon.svg").read_text(encoding="utf-8")),
+    )
     listings = {device["slug"]: device for device in devices if "shop" in device}
     with SHOP.open("rb") as source:
         shop = tomllib.load(source)

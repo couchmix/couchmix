@@ -252,7 +252,11 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertEqual(pages[build.DIST / path].count(f'href="{root}discord/"'), 2)
         invite = pages[build.DIST / "discord/index.html"]
         self.assertIn(f'<meta http-equiv="refresh" content="0;url={build.DISCORD_INVITE_URL}">', invite)
-        self.assertIn(f'<a href="{build.DISCORD_INVITE_URL}">', invite)
+        self.assertIn(f'<a href="{build.DISCORD_INVITE_URL}">Open Discord</a>', invite)
+        self.assertIn("animation: reveal 0s 2s backwards;", invite)
+        self.assertIn('<svg ', invite)
+        self.assertNotIn(' src=', invite)
+        self.assertNotIn('rel="stylesheet"', invite)
         self.assertNotIn("<script", invite)
         self.assertNotIn("/discord/", pages[build.DIST / "sitemap.xml"])
 
