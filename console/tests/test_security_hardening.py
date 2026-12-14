@@ -8,6 +8,7 @@ import shutil
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -648,6 +649,61 @@ class SupervisorHardeningTests(unittest.TestCase):
                     self.assertTrue(g.exited.is_set())
                     self.assertIsNone(self.sup.game)
                     self.assertEqual(self.sup.state, "idle")
+
+    def test_cpu_dma_latency_holds_fd_only_while_game_is_active(self):
+        # Exercise CpuDmaLatency against a regular file (checking write payload,
+        # O_CLOEXEC, idempotency, release, and graceful no-op when unreadable).
+        node = os.path.join(self.tmp, "cpu_dma_latency")
+        open(node, "wb").close()
+        qos = sup_mod.CpuDmaLatency(path=node, target_us=10)
+        self.addCleanup(qos.release)
+        self.assertFalse(qos.active)
+
+        qos.set_active(True)
+        self.assertTrue(qos.active)
+        fd = qos._fd
+        self.assertFalse(os.get_inheritable(fd))
+        self.assertEqual(Path(node).read_bytes(), struct.pack("i", 10))
+
+        # Second activate is a no-op keeping the same fd.
+        qos.set_active(True)
+        self.assertEqual(qos._fd, fd)
+
+        qos.set_active(False)
+        self.assertFalse(qos.active)
+        with self.assertRaises(OSError):
+            os.fstat(fd)  # fd really closed
+
+        # Missing or root-only node silently no-ops without raising.
+        missing = sup_mod.CpuDmaLatency(path=os.path.join(self.tmp, "missing"))
+        missing.set_active(True)
+        self.assertFalse(missing.active)
+
+        # Supervisor state transitions hold PM QoS only while launching/running,
+        # and release it immediately on pause, idle, or game process exit.
+        self.sup.cpu_dma_latency = qos
+        self.sup.set_state("launching")
+        self.assertTrue(qos.active)
+        self.sup.set_state("running")
+        self.assertTrue(qos.active)
+        self.sup.set_state("paused")
+        self.assertFalse(qos.active)
+        self.sup.set_state("running")
+        self.assertTrue(qos.active)
+
+        g = self.sup.new_game(
+            "dev:qos", "dev:qos", "default", "qos",
+            os.path.join(self.saves, "default", "dev", "qos"),
+            os.path.join(self.tmp, "caches", "default", "dev", "qos"),
+        )
+        g.proc = mock.Mock()
+        g.proc.wait.return_value = 0
+        g.pid = 991235
+        g.jail = mock.Mock()
+        self.sup.game = g
+        self.sup.wait_game(g)
+        self.assertFalse(qos.active)
+        self.assertEqual(self.sup.state, "idle")
 
 
 if __name__ == "__main__":

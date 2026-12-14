@@ -565,9 +565,67 @@ class Client:
         self.makes_pads = False  # couchmix-input: a launch may wait for its pads_ready
 
 
+CPU_DMA_LATENCY_US = 10  # blocks AMD C2/C3 (18/350 us) and Intel C6+ (>=100 us); keeps C1/C1E
+
+
+class CpuDmaLatency:
+    """Hold /dev/cpu_dma_latency open while a game is actively launching/running.
+
+    Closing the fd (including on supervisor crash) lets the kernel immediately
+    restore deep C-states. Silently no-ops when the node is absent or root-only
+    (e.g. ARM boards and battery handhelds).
+    """
+
+    def __init__(self, path="/dev/cpu_dma_latency", target_us=CPU_DMA_LATENCY_US):
+        self.path = path
+        self.target_us = target_us
+        self._lock = threading.Lock()
+        self._fd = None
+
+    @property
+    def active(self):
+        with self._lock:
+            return self._fd is not None
+
+    def set_active(self, active):
+        with self._lock:
+            if active:
+                if self._fd is not None:
+                    return
+                fd = None
+                try:
+                    fd = os.open(self.path, os.O_WRONLY | os.O_CLOEXEC)
+                    os.write(fd, struct.pack("i", self.target_us))
+                    self._fd = fd
+                    fd = None
+                except OSError:
+                    pass
+                finally:
+                    if fd is not None:
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+            else:
+                self._close_locked()
+
+    def release(self):
+        with self._lock:
+            self._close_locked()
+
+    def _close_locked(self):
+        if self._fd is not None:
+            try:
+                os.close(self._fd)
+            except OSError:
+                pass
+            self._fd = None
+
+
 class Supervisor:
-    def __init__(self, args, audio_fader=None):
+    def __init__(self, args, audio_fader=None, cpu_dma_latency=None):
         self.audio_fader = audio_fader if audio_fader is not None else GameAudioFader()
+        self.cpu_dma_latency = cpu_dma_latency if cpu_dma_latency is not None else CpuDmaLatency()
         self.args = args
         args.results = args.results or os.path.join(args.home, "results")
         self.events = EventLog(os.path.join(args.results, "events.jsonl"), parse_bytes(args.log_max))
@@ -753,6 +811,9 @@ class Supervisor:
         if state != "launching":
             self.raise_hold = False
         self.state = state
+        qos = getattr(self, "cpu_dma_latency", None)
+        if qos is not None:
+            qos.set_active(state in ("launching", "running"))
         cart = self.game.cart if self.game else None
         gid = self.game.game_id if self.game else None
         self.events.write("state", state=state, cart=cart, game=gid)
@@ -1084,6 +1145,9 @@ class Supervisor:
             self.release_install(g)
             if self.game is g:
                 self.game = None
+            qos = getattr(self, "cpu_dma_latency", None)
+            if qos is not None:
+                qos.release()
             self.write_pidfile()
             return {"ok": False, "error": "internal_error", "detail": repr(e)}
 
@@ -1869,6 +1933,9 @@ class Supervisor:
                 log_err("proc_wait", exc)
             game.exited.set()
             game.save_scan.set()
+            qos = getattr(self, "cpu_dma_latency", None)
+            if qos is not None:
+                qos.release()
             # bwrap killed by itself leaves its jail running: the rest of its
             # process group, which the jail is in. Empty when the game ended.
             try:
@@ -1919,6 +1986,9 @@ class Supervisor:
         finally:
             game.exited.set()
             game.save_scan.set()
+            qos = getattr(self, "cpu_dma_latency", None)
+            if qos is not None:
+                qos.release()
             if getattr(game, "jail", None) is not None and not jail_released:
                 jail_released = True
                 try:
@@ -2973,6 +3043,9 @@ class Supervisor:
                                 self.reply(c, {**resp, "reply_to": msg.get("cmd")})
         finally:
             self.probe_stop.set()
+            qos = getattr(self, "cpu_dma_latency", None)
+            if qos is not None:
+                qos.release()
             for key in list(sel.get_map().values()):
                 c = key.data
                 if isinstance(c, Client):

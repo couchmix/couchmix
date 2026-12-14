@@ -261,6 +261,10 @@ class X86PerformanceTuning(unittest.TestCase):
         self.assertIn("vm.dirty_bytes = 134217728", sysctl)
         unit = (rootfs / "etc/systemd/system/couchmix-x86-tune.service").read_text()
         self.assertIn("ExecStart=/usr/local/libexec/couchmix-x86-tune", unit)
+        udev = (rootfs / "etc/udev/rules.d/65-couchmix-x86-pm-qos.rules").read_text()
+        self.assertIn('KERNEL=="cpu_dma_latency"', udev)
+        self.assertIn('GROUP="video"', udev)
+        self.assertIn('MODE="0660"', udev)
         # Boot script must stay scoped to memory/ZRAM (no unconditional CPU governor or C-state clamp).
         non_comments = "\n".join(
             ln for ln in tune.read_text().splitlines() if not ln.lstrip().startswith("#")

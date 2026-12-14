@@ -1,0 +1,5 @@
+# Allow the unprivileged couchmix-supervisor user service (in group video) to
+# hold /dev/cpu_dma_latency while a game is actively running so deep C-states
+# (AMD ACPI C2/C3 CC6, Intel C6+) don't add ~500-1000 us timer wakeup jitter.
+# Jailed games use a minimal --dev /dev and cannot see or hold this node.
+ACTION=="add|change", SUBSYSTEM=="misc", KERNEL=="cpu_dma_latency", GROUP="video", MODE="0660"

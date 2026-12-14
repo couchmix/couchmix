@@ -1004,6 +1004,8 @@ def check_unified(img, repo, board, records):
              "image/boards/x86_64/rootfs/etc/sysctl.d/60-couchmix-x86-perf.conf", 0o644),
             ("/etc/systemd/system/couchmix-x86-tune.service",
              "image/boards/x86_64/rootfs/etc/systemd/system/couchmix-x86-tune.service", 0o644),
+            ("/etc/udev/rules.d/65-couchmix-x86-pm-qos.rules",
+             "image/boards/x86_64/rootfs/etc/udev/rules.d/65-couchmix-x86-pm-qos.rules", 0o644),
         ])
         check("x86_64 performance tuning service enabled", bool(img.wanted("couchmix-x86-tune.service")))
         slot = img.read("/boot/couchmix-slot.cfg", "")
