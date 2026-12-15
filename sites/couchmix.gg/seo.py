@@ -9,13 +9,6 @@ REDDIT_URL = "https://www.reddit.com/r/couchmix"
 LICENSE_URL = f"{GITHUB_URL}/blob/main/LICENSE"
 RELEASES_URL = f"{GITHUB_URL}/releases/latest"
 
-SCHEMA_AVAILABILITY = {
-    "in_stock": "https://schema.org/InStock",
-    "limited": "https://schema.org/LimitedAvailability",
-    "backorder": "https://schema.org/BackOrder",
-    "out_of_stock": "https://schema.org/OutOfStock",
-}
-
 KNOWN_FLASHING_TOOLS = (
     "Couchmix CLI",
     "Raspberry Pi Imager",
@@ -155,90 +148,16 @@ def _device_description(device):
     return " ".join(desc_parts)
 
 
-def _build_shop_item_node(site_url, shop_canonical_url, slug, device):
+def _device_node(site_url, device, *, node_id, url):
     shop = device["shop"]
-    specs = device.get("specs", {})
-    photo = shop["photo"]
-    product_url = (f"{shop_canonical_url}?device={slug}" if "guide" in device
-                   else f"{site_url}devices/{slug}/")
-
-    resolved = shop.get("resolved_retailers", [])
-    offer_objs = []
-    usd_prices = []
-    for item in resolved:
-        raw = item.get("offer")
-        if not raw or raw.get("price") is None or not raw.get("currency"):
-            continue
-        offer = {
-            "@type": "Offer",
-            "url": item["url"],
-            "price": round(float(raw["price"]), 2),
-            "priceCurrency": raw["currency"],
-            "itemCondition": "https://schema.org/NewCondition",
-            "seller": {"@type": "Organization", "name": item["retailer"]},
-        }
-        if item.get("variant") and item["variant"] != "Standard":
-            offer["name"] = item["variant"]
-        avail = SCHEMA_AVAILABILITY.get(raw.get("availability"))
-        if avail:
-            offer["availability"] = avail
-        offer_objs.append(offer)
-        if raw.get("price_usd") is not None:
-            usd_prices.append(round(float(raw["price_usd"]), 2))
-
-    if not offer_objs:
-        # Without a verified retailer offer, emit Thing rather than an invalid bare Product.
-        return {
-            "@type": "Thing",
-            "@id": f"{shop_canonical_url}#device-{slug}",
-            "name": shop.get("title", device["full_name"]),
-            "url": product_url,
-            "image": f"{site_url}assets/{photo['file']}",
-            "description": _device_description(device),
-        }
-
-    properties = [
-        {"@type": "PropertyValue", "name": "Best for", "value": device["tier"]},
-        {"@type": "PropertyValue", "name": "Architecture", "value": device["arch"]},
-        {"@type": "PropertyValue", "name": "Setup difficulty", "value": shop["difficulty"]["level"]},
-    ]
-    if specs.get("processor"):
-        properties.append({"@type": "PropertyValue", "name": "CPU", "value": specs["processor"]})
-    if isinstance(specs.get("gpu"), dict) and specs["gpu"].get("label"):
-        properties.append({"@type": "PropertyValue", "name": "GPU", "value": specs["gpu"]["label"]})
-    if isinstance(specs.get("ram"), dict) and specs["ram"].get("label"):
-        properties.append({"@type": "PropertyValue", "name": "Memory", "value": specs["ram"]["label"]})
-    if isinstance(specs.get("bw"), dict) and specs["bw"].get("label"):
-        properties.append({"@type": "PropertyValue", "name": "Bandwidth", "value": specs["bw"]["label"]})
-    if shop.get("configuration"):
-        properties.append({"@type": "PropertyValue", "name": "Tested configuration", "value": shop["configuration"]})
-
-    if len(offer_objs) > 1 and usd_prices:
-        offers = {
-            "@type": "AggregateOffer",
-            "priceCurrency": "USD",
-            "lowPrice": min(usd_prices),
-            "highPrice": max(usd_prices),
-            "offerCount": len(offer_objs),
-            "offers": offer_objs,
-        }
-    else:
-        offers = offer_objs[0]
-
-    product = {
-        "@type": "Product",
-        "@id": f"{shop_canonical_url}#product-{slug}",
+    return {
+        "@type": "Thing",
+        "@id": node_id,
         "name": shop.get("title", device["full_name"]),
-        "url": product_url,
-        "image": f"{site_url}assets/{photo['file']}",
+        "url": url,
+        "image": f"{site_url}assets/{shop['photo']['file']}",
         "description": _device_description(device),
-        "category": device["type"],
-        "additionalProperty": properties,
-        "offers": offers,
     }
-    if device.get("brand"):
-        product["brand"] = {"@type": "Brand", "name": device["brand"]}
-    return product
 
 
 def build_structured_data(
@@ -421,19 +340,23 @@ def build_structured_data(
             ("Shop", canonical_url),
         ]
         graph.append(_breadcrumb_node(canonical_url, crumbs))
-        product_items = []
+        # This catalog compares devices sold elsewhere. Retailer quotes belong in
+        # the offers dataset, even when we have a current price for a device.
+        device_items = []
         for idx, (slug, dev) in enumerate((listings or {}).items(), start=1):
-            product_items.append({
+            url = (f"{canonical_url}?device={slug}" if "guide" in dev
+                   else f"{site_url}devices/{slug}/")
+            device_items.append({
                 "@type": "ListItem",
                 "position": idx,
-                "item": _build_shop_item_node(site_url, canonical_url, slug, dev),
+                "item": _device_node(site_url, dev, node_id=f"{canonical_url}#device-{slug}", url=url),
             })
         catalog = {
             "@type": "ItemList",
             "@id": f"{canonical_url}#device-catalog",
             "name": "Tested Couchmix Devices",
-            "numberOfItems": len(product_items),
-            "itemListElement": product_items,
+            "numberOfItems": len(device_items),
+            "itemListElement": device_items,
         }
         graph.append({
             "@type": "CollectionPage",
@@ -660,14 +583,7 @@ def build_structured_data(
                 height=photo.get("height"),
                 caption=photo.get("alt"),
             )
-            device_node = {
-                "@type": "Thing",
-                "@id": f"{canonical_url}#device",
-                "name": device["shop"].get("title", device["full_name"]),
-                "url": canonical_url,
-                "image": f"{site_url}assets/{photo['file']}",
-                "description": _device_description(device),
-            }
+            device_node = _device_node(site_url, device, node_id=f"{canonical_url}#device", url=canonical_url)
             graph.append(device_node)
             graph.append({
                 "@type": "TechArticle",

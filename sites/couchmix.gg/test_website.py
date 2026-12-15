@@ -545,10 +545,19 @@ class SeoTests(unittest.TestCase):
     @staticmethod
     def _graph_by_type(payload):
         by_type = {}
-        for node in payload["@graph"]:
-            types = node["@type"]
-            for name in types if isinstance(types, list) else [types]:
-                by_type.setdefault(name, []).append(node)
+
+        def visit(node):
+            if isinstance(node, dict):
+                types = node.get("@type", [])
+                for name in types if isinstance(types, list) else [types]:
+                    by_type.setdefault(name, []).append(node)
+                for child in node.values():
+                    visit(child)
+            elif isinstance(node, list):
+                for child in node:
+                    visit(child)
+
+        visit(payload["@graph"])
         return by_type
 
     def test_default_site_url_and_all_indexable_pages_head_metadata(self):
@@ -612,14 +621,8 @@ class SeoTests(unittest.TestCase):
                 for kind in ("Dataset", "SoftwareApplication"):
                     for node in by_type.get(kind, []):
                         self.assertEqual(node["dateModified"], modified[url])
-                # Every Product node (top-level or nested in ItemList) must carry verified offers.
                 for product in by_type.get("Product", []):
                     self.assertIn("offers", product, url)
-                for item_list in by_type.get("ItemList", []):
-                    for entry in item_list.get("itemListElement", []):
-                        item = entry.get("item")
-                        if isinstance(item, dict) and item.get("@type") == "Product":
-                            self.assertIn("offers", item, url)
                 self.assertIn("Organization", by_type)
                 self.assertIn("WebSite", by_type)
                 self.assertTrue("WebPage" in by_type or "CollectionPage" in by_type)
@@ -682,37 +685,43 @@ class SeoTests(unittest.TestCase):
                 else:
                     self.assertEqual(howto["estimatedCost"]["currency"], "USD")
 
-    def test_shop_products_schema_and_descriptive_product_alt_text(self):
+    def test_shop_keeps_retailer_prices_in_the_page_and_feed_only(self):
+        quotes = build.load_offers()
+        key = refresh_offers.offer_key("device", "raspberry-pi-5", "Adafruit", "4 GB")
+        quotes["offers"][key] = {"price": 123.45, "currency": "USD", "price_usd": 123.45}
+        with mock.patch.object(build, "load_offers", return_value=quotes):
+            pages = build.render_pages(site_url=self.SITE_URL)
+        shop_html = pages[build.DIST / "devices/shop/index.html"]
+        self.assertIn('data-listed-price="$123.45"', shop_html)
+        feed = json.loads(pages[build.DIST / "data/offers.json"])
+        self.assertTrue(any(row["retailer"] == "Adafruit" and row["price"] == 123.45
+                            for row in feed["offers"]))
+        by_type = self._graph_by_type(self._extract_json_ld(shop_html))
+        for kind in ("Product", "Offer", "AggregateOffer"):
+            self.assertNotIn(kind, by_type.keys())
+
+    def test_shop_device_catalog_and_descriptive_alt_text(self):
         pages = build.render_pages(site_url=self.SITE_URL)
         shop_html = pages[build.DIST / "devices/shop/index.html"]
         payload = self._extract_json_ld(shop_html)
         by_type = self._graph_by_type(payload)
-        shop_count = sum(1 for d in build.load_devices() if "shop" in d)
-        catalog = by_type["ItemList"][0]
-        self.assertEqual(catalog["numberOfItems"], shop_count)
-        for entry in catalog["itemListElement"]:
-            product = entry["item"]
-            self.assertIn(product["@type"], ("Product", "Thing"))
-            self.assertTrue(product["image"].startswith(f"{self.SITE_URL}assets/"))
-            if product["@type"] == "Thing":
-                self.assertNotIn("offers", product)
-                continue
-            self.assertIn("brand", product)
-            offers = product["offers"]
-            self.assertIn(offers["@type"], ("Offer", "AggregateOffer"))
-            if offers["@type"] == "AggregateOffer":
-                self.assertLessEqual(offers["lowPrice"], offers["highPrice"])
-                for sub in offers["offers"]:
-                    self.assertIn("price", sub)
-                    self.assertIn("priceCurrency", sub)
-                    if "availability" in sub:
-                        self.assertTrue(sub["availability"].startswith("https://schema.org/"))
-            else:
-                self.assertIn("price", offers)
-                self.assertIn("priceCurrency", offers)
+        devices = [d for d in build.load_devices() if "shop" in d]
+        catalog = next(n for n in by_type["ItemList"] if n["@id"].endswith("#device-catalog"))
+        self.assertEqual(by_type["CollectionPage"][0]["mainEntity"]["@id"], catalog["@id"])
+        self.assertEqual(catalog["numberOfItems"], len(devices))
+        for device, entry in zip(devices, catalog["itemListElement"], strict=True):
+            item = entry["item"]
+            slug = device["slug"]
+            self.assertEqual(item["@type"], "Thing")
+            self.assertNotIn("offers", item)
+            self.assertEqual(item["name"], device["shop"].get("title", device["full_name"]))
+            self.assertEqual(item["image"], f"{self.SITE_URL}assets/{device['shop']['photo']['file']}")
+            self.assertIn(device["arch"], item["description"])
+            route = f"shop/?device={slug}" if "guide" in device else f"{slug}/"
+            self.assertEqual(item["url"], f"{self.SITE_URL}devices/{route}")
 
         product_imgs = re.findall(r'<div class="shop-photo">\s*<img\s+([^>]+)>', shop_html)
-        self.assertEqual(len(product_imgs), shop_count)
+        self.assertEqual(len(product_imgs), len(devices))
         for attrs in product_imgs:
             alt = re.search(r'alt="([^"]*)"', attrs)
             self.assertIsNotNone(alt)
@@ -815,7 +824,6 @@ class SeoTests(unittest.TestCase):
         self.assertGreaterEqual(devices["updated_at"], offers["updated_at"])
         self.assertTrue(offers["offers"])
         self.assertTrue(all(r["device"] in targets and r["markets"] for r in offers["offers"]))
-        self.assertEqual(len(nodes.get("Product", [])), 0)
         acc_list = next(n for n in nodes["ItemList"] if n["@id"].endswith("#accessories-catalog"))
         self.assertEqual(acc_list["numberOfItems"], len(devices["accessories"]))
         for accessory, entry in zip(devices["accessories"], acc_list["itemListElement"]):
