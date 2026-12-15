@@ -46,6 +46,7 @@ candidate() {
 candidate --console = 010203040506 ru
 candidate new --agen
 candidate fla
+candidate upd
 candidate flash --board ro
 candidate flash --no-p
 candidate completion ba
@@ -54,7 +55,7 @@ candidate use 'Player\'\''s\ L'
 candidate -C dem
 """)
         self.assertEqual([s.rstrip() for s in matches],
-                         ["run", "--agents", "flash", "rock5c", "--no-prepare", "bash", r"Player\'s\ Living\ Room",
+                         ["run", "--agents", "flash", "update", "rock5c", "--no-prepare", "bash", r"Player\'s\ Living\ Room",
                           r"Player\'s\ Living\ Room", r"demo\ project/"])
 
     @unittest.skipUnless(shutil.which("zsh"), "requires zsh")
@@ -71,6 +72,7 @@ zpty -w z 'zle-accept-line() { print -r -- "LINE=$BUFFER"; BUFFER=""; zle .accep
 zpty -r z _ '*__READY__> *'
 for input in \
     $'couchmix-dev ch\t\n' \
+    $'couchmix-dev upd\t\n' \
     $'couchmix-dev --console 010203040506 ch\t\n' \
     $'couchmix-dev new --agen\t\n' \
     $'couchmix-dev --console=010\t\n' \
@@ -87,6 +89,7 @@ zpty -d z
         lines = [line.split("LINE=", 1)[1].strip() for line in proc.stdout.splitlines() if "LINE=" in line]
         self.assertEqual(lines, [
             "couchmix-dev check",
+            "couchmix-dev update",
             "couchmix-dev --console 010203040506 check",
             "couchmix-dev new --agents",
             "couchmix-dev --console=010203040506",
@@ -96,12 +99,12 @@ zpty -d z
     @unittest.skipUnless(shutil.which("fish"), "requires fish")
     def test_fish(self):
         matches = self.run_shell("fish", """
-for line in 'couchmix-dev ch' 'couchmix-dev --console 010203040506 ru' 'couchmix-dev run --console 010' \
+for line in 'couchmix-dev ch' 'couchmix-dev upd' 'couchmix-dev --console 010203040506 ru' 'couchmix-dev run --console 010' \
             'couchmix-dev forget Play' 'couchmix-dev completion bash '
     complete -C "$line"
 end
 """)
-        self.assertEqual([s.partition("\t")[0] for s in matches], ["check", "run", "010203040506", NAME])
+        self.assertEqual([s.partition("\t")[0] for s in matches], ["check", "update", "run", "010203040506", NAME])
 
 
 if __name__ == "__main__":

@@ -36,6 +36,7 @@ class PowerShellCompletion(unittest.TestCase):
                 "couchmix --console 010203040506 ch": "check",
                 "couchmix new --agen": "--agents",
                 "couchmix fla": "flash",
+                "couchmix upd": "update",
                 "couchmix flash --board pi": "pi5",
                 "couchmix flash --no-p": "--no-prepare",
                 "couchmix completion po": "powershell",

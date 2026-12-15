@@ -221,6 +221,6 @@ or [submit by hand](/docs/publish/discovery/#submit-by-hand).
 | Command | What it does |
 | --- | --- |
 | `couchmix --version` | Show the installed version. |
-| `couchmix upgrade` | Install the latest release. |
+| `couchmix upgrade` | Install the latest release (alias: `couchmix update`). |
 | `couchmix completion --install` | Set up completion for detected shells. |
 | `couchmix uninstall` | List the files it plans to remove and ask for confirmation. |

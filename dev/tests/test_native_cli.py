@@ -180,7 +180,7 @@ class NativeCLI(unittest.TestCase):
             with self.subTest(shell=shell):
                 script = subprocess.check_output([sys.executable, "-I", app, "completion", shell],
                                                  cwd=self.root, text=True)
-                for word in ("couchmix", "uninstall", "prepare-card", "check", "push"):
+                for word in ("couchmix", "upgrade", "update", "uninstall", "prepare-card", "check", "push"):
                     self.assertIn(word, script)
                 for hidden in ("--seconds", "--static"):
                     self.assertNotIn(hidden, script)
@@ -192,12 +192,29 @@ class NativeCLI(unittest.TestCase):
         for heading in ("Develop", "Playtest & inspect on the TV", "Pair a TV & deploy"):
             self.assertIn(heading, help_text)
         self.assertIn("upgrade", help_text)
+        self.assertIn("(alias: update)", help_text)
+        self.assertNotIn("Other commands", help_text)
         self.assertIn("uninstall", help_text)
         self.assertIn("  new ", help_text)
         self.assertNotIn("  build ", help_text)
         outside = subprocess.run([sys.executable, TOOL, "dev"], cwd=self.root, capture_output=True, text=True)
         self.assertNotEqual(outside.returncode, 0)
         self.assertIn("couchmix init", outside.stderr)
+
+    def test_update_alias_runs_upgrade(self):
+        with patch.object(self.cli, "cmd_upgrade", return_value=0) as run_upgrade:
+            self.assertEqual(self.cli.main(["update"]), 0)
+        run_upgrade.assert_called_once()
+        self.assertEqual(run_upgrade.call_args.args[0].command, "update")
+
+        with redirect_stdout(io.StringIO()) as help_out, self.assertRaises(SystemExit) as exited:
+            self.cli.main(["update", "--help"])
+        self.assertEqual(exited.exception.code, 0)
+        self.assertIn("usage:", help_out.getvalue())
+
+        checkout = subprocess.run([sys.executable, TOOL, "update"], cwd=self.root, capture_output=True, text=True)
+        self.assertNotEqual(checkout.returncode, 0)
+        self.assertIn("Upgrade a release kit with couchmix upgrade", checkout.stderr)
 
     def test_pairing_and_discovery_show_the_installed_command(self):
         from test_pair import CLIENT_KEY, FakeConsole, ID

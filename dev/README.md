@@ -189,7 +189,7 @@ The kit skips nested game directories when watching, syncing or packing a game's
 | `couchmix logs --no-follow` | Print the latest run’s log. The default follows new output. |
 | `couchmix stats --once --json` | Report CPU time, memory and GPU memory when available. |
 
-Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a local pairing. `couchmix upgrade` updates the installed kit and `couchmix uninstall` removes it.
+Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a local pairing. `couchmix upgrade` (or `couchmix update`) updates the installed kit and `couchmix uninstall` removes it.
 
 ## Publish on itch.io
 

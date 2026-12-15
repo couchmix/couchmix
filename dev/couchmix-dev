@@ -3295,11 +3295,15 @@ class Commands:
     def __init__(self, parser):
         self.subparsers = parser.add_subparsers(dest="command", required=True, metavar="COMMAND")
         self.descriptions = {}
+        self.aliases = {}
 
     def add_parser(self, name, *, help=None, **kwargs):
         if help is not None:
             self.descriptions[name] = help
-            for alias in kwargs.get("aliases", ()):
+            aliases = tuple(kwargs.get("aliases", ()))
+            if aliases:
+                self.aliases[name] = aliases
+            for alias in aliases:
                 self.descriptions[alias] = help
         return self.subparsers.add_parser(name, **kwargs)
 
@@ -3311,9 +3315,19 @@ class Commands:
             ("Publish", ("rate", "pack", "publish-target", "release", "submit")),
         ]
         grouped = {name for _, names in groups for name in names}
-        groups.append(("Other commands", [name for name in self.descriptions if name not in grouped]))
+        aliases = {alias for names in self.aliases.values() for alias in names}
+        groups.append(("Other commands", [name for name in self.descriptions
+                                          if name not in grouped and name not in aliases]))
+
+        def describe(name):
+            text = self.descriptions[name]
+            if name in self.aliases:
+                label = "alias" if len(self.aliases[name]) == 1 else "aliases"
+                text = f"{text} ({label}: {', '.join(self.aliases[name])})"
+            return f"  {name:12} {text}"
+
         return "\n\n".join(label + "\n" + "\n".join(
-            f"  {name:12} {self.descriptions[name]}" for name in names if name in self.descriptions)
+            describe(name) for name in names if name in self.descriptions)
             for label, names in groups if any(name in self.descriptions for name in names))
 
 
@@ -3366,7 +3380,7 @@ def main(argv=None):
     s.add_argument("--agents", action="store_true", help="write the TV playtest loop in AGENTS.md")
     s.set_defaults(fn=cmd_new)
 
-    s = sub.add_parser("upgrade", help="install the latest Couchmix development kit")
+    s = sub.add_parser("upgrade", aliases=("update",), help="install the latest Couchmix development kit")
     s.set_defaults(fn=cmd_upgrade)
     s = sub.add_parser("uninstall", help="remove the installed Couchmix CLI and its local data")
     s.add_argument("-y", "--yes", action="store_true", help="skip the confirmation prompt")
