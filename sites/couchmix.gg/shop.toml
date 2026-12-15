@@ -122,7 +122,7 @@ note = "Choose the M.2 2230 card for the short slot underneath the board."
 [[accessories]]
 slug = "opi6-heatsink"
 name = "Orange Pi 6 heatsink and fan"
-search = '"Orange Pi 6" heatsink 5V PWM fan -Plus -Pro'
+search = '"Orange Pi 6" heatsink 5V PWM fan -Plus'
 price_usd = 15
 devices = ["orange-pi-6"]
 note = "Check whether your board comes with a cooler before buying one."

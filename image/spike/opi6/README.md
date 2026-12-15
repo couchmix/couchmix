@@ -1,6 +1,6 @@
 # Orange Pi 6 bring-up
 
-`opi6` targets the **standard Orange Pi 6** with the CIX P1 (CD8180) ARM64 SoC and Immortalis-G720 MC10 GPU. It is experimental and has no public image or OTA channel. Use the standard board's firmware. The 6 Plus and Pro are outside this target. [Board specifications](http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/details/Orange-Pi-6.html) · [Orange Pi build target](https://github.com/orangepi-xunlong/orangepi-build/blob/next/external/config/boards/orangepi6.conf)
+`opi6` targets the **standard Orange Pi 6** with the CIX P1 (CD8180) ARM64 SoC and Immortalis-G720 MC10 GPU. It is experimental and has no public image or OTA channel. Use the standard board's firmware. This target doesn’t support the Orange Pi 6 Plus. [Board specifications](http://www.orangepi.org/html/hardWare/computerAndMicrocontrollers/details/Orange-Pi-6.html) · [Orange Pi build target](https://github.com/orangepi-xunlong/orangepi-build/blob/next/external/config/boards/orangepi6.conf)
 
 ## Current status on BIOS 0.8
 
