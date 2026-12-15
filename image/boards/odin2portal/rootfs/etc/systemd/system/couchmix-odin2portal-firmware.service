@@ -1,11 +1,13 @@
 # Extract device-signed AYN firmware from local UFS partitions on first boot,
-# deferring qcom_q6v5_pas until /data is mounted and extraction completes.
+# publish the GPU ZAP initrd overlay onto the ESP, and defer qcom_q6v5_pas
+# until /data is mounted and extraction completes.
 [Unit]
 Description=Extract Odin 2 Portal device firmware and start Qualcomm DSPs
 ConditionVirtualization=!container
+RequiresMountsFor=/boot/couchmix-card
 After=local-fs.target couchmix-data.service
 Wants=couchmix-data.service
-Before=multi-user.target getty@tty1.service sound.target
+Before=multi-user.target getty@tty1.service sound.target couchmix-firstboot.service
 
 [Service]
 Type=oneshot

@@ -183,15 +183,39 @@ def configure_boot(boot, slot):
     else:
         # Let Linux use the ACPI tables supplied by the board's UEFI firmware.
         handoff = "    boot\n"
+    overlay = boot_cfg.get("initrd_overlay")
+    if overlay is not None:
+        if not isinstance(overlay, str) or not re.fullmatch(r"[A-Za-z0-9._-]+", overlay) or overlay in (".", ".."):
+            raise ValueError(f"invalid boot.initrd_overlay {overlay!r}")
+        initrd_block = (
+            "  set cmx_initrd_ok=0\n"
+            f'  if [ -n "$cmx_state" -a -f "$cmx_state/{overlay}" ]; then\n'
+            f'    if initrd /boot/initrd.img-{version} "$cmx_state/{overlay}"; then\n'
+            "      set cmx_initrd_ok=1\n"
+            "    fi\n"
+            "  fi\n"
+            '  if [ "$cmx_initrd_ok" = 0 ]; then\n'
+            f"    if initrd /boot/initrd.img-{version}; then\n"
+            "      set cmx_initrd_ok=1\n"
+            "    fi\n"
+            "  fi\n"
+            '  if [ "$cmx_initrd_ok" = 1 ]; then\n'
+            f"{handoff}"
+            "  fi\n"
+        )
+    else:
+        initrd_block = (
+            f"  if initrd /boot/initrd.img-{version}; then\n"
+            f"{handoff}"
+            "  fi\n"
+        )
     durable_write(
         boot / "couchmix-slot.cfg",
         (
             f"linux /boot/{kernel} root=PARTUUID=$couchmix_root_uuid ro rootwait {boot_args} "
             f"{kargs} panic=10 oops=panic systemd.crash_action=reboot couchmix.slot={slot} $couchmix_trial_arg\n"
             'if [ "$?" = 0 ]; then\n'
-            f"  if initrd /boot/initrd.img-{version}; then\n"
-            f"{handoff}"
-            "  fi\n"
+            f"{initrd_block}"
             "fi\n"
             'if [ -n "$couchmix_trial_arg" ]; then reboot; fi\n'
             "halt\n"

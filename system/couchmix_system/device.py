@@ -56,7 +56,7 @@ def _validate_leds(leds):
             raise ValueError("invalid device capability leds.stick_lights.devices")
 
 
-OPTIONAL_BOOT_FIELDS = ("grow_data", "shared_disk", "esp_sector_size", "dtb", "panels", "kargs")
+OPTIONAL_BOOT_FIELDS = ("grow_data", "shared_disk", "esp_sector_size", "dtb", "initrd_overlay", "panels", "kargs")
 
 
 def _validate(doc):
@@ -95,6 +95,10 @@ def _validate(doc):
     if "dtb" in boot and (not isinstance(boot["dtb"], str) or not boot["dtb"]
                           or boot["dtb"].startswith("/") or ".." in Path(boot["dtb"]).parts):
         raise ValueError("invalid device capability boot.dtb")
+    if "initrd_overlay" in boot and (not isinstance(boot["initrd_overlay"], str)
+                                     or not re.fullmatch(r"[A-Za-z0-9._-]+", boot["initrd_overlay"])
+                                     or boot["initrd_overlay"] in (".", "..")):
+        raise ValueError("invalid device capability boot.initrd_overlay")
     if "panels" in boot and (not isinstance(boot["panels"], list) or not boot["panels"]
                              or not all(isinstance(p, str) and re.fullmatch(r"[a-z0-9_-]+", p) for p in boot["panels"])):
         raise ValueError("invalid device capability boot.panels")

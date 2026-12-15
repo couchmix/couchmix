@@ -20,6 +20,7 @@
     "shared_disk": true,
     "esp_sector_size": 4096,
     "dtb": "qcom/qcs8550-ayn-odin2portal.dtb",
+    "initrd_overlay": "odin2portal-zap.cpio",
     "panels": [
       "vtdr6130",
       "icna3512"

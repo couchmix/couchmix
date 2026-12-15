@@ -529,6 +529,7 @@ class HardeningAndAudioTest(unittest.TestCase):
         logind_conf = read("system", "updater", "couchmix-boot-logind.conf")
         self.assertIn("NAutoVTs=0", logind_conf)
         self.assertIn("ReserveVT=0", logind_conf)
+        self.assertIn("HandlePowerKey=ignore", logind_conf)
         self.assertIn("50-couchmix-no-autovt.conf", read("system", "updater", "install.sh"))
 
         rules = read("system", "updater", "50-couchmix-updates.rules")

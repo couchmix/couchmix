@@ -1022,9 +1022,10 @@ def check_unified(img, repo, board, records):
             ("/usr/local/libexec/couchmix-odin2portal-tune", "image/boards/odin2portal/tune-odin2portal.py", 0o755),
         ])
         slot = img.read("/boot/couchmix-slot.cfg", "")
-        check("slot A boots SM8550 kernel with PARTUUID, efi=noruntime and Portal DTB",
+        check("slot A boots SM8550 kernel with PARTUUID, efi=noruntime, ZAP overlay and Portal DTB",
               "root=PARTUUID=$couchmix_root_uuid" in slot and "couchmix.slot=A" in slot
-              and "efi=noruntime" in slot and "qcs8550-ayn-odin2portal.dtb" in slot)
+              and "efi=noruntime" in slot and "qcs8550-ayn-odin2portal.dtb" in slot
+              and '"$cmx_state/odin2portal-zap.cpio"' in slot)
         check("Odin2 Portal device tree installed",
               img.run("test", "-s", "/boot/dtb/qcom/qcs8550-ayn-odin2portal.dtb").returncode == 0)
         check("Odin2 gamepad udev and SDL mapping installed",

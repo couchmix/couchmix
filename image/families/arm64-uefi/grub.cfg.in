@@ -56,6 +56,7 @@ if load_env -f "$cmx_state/slots.cfg" root_a_uuid root_b_uuid root_a_part root_b
     set cmx_found=
     if probe --set=cmx_found --part-uuid "($root)"; then
         if [ -n "$cmx_found" -a "$cmx_found" = "$couchmix_root_uuid" ]; then
+            export cmx_state
             export couchmix_trial_arg
             export couchmix_root_uuid
             export couchmix_panel

@@ -15,6 +15,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -22,9 +23,14 @@ import tempfile
 import time
 
 DEFAULT_DEST = Path("/data/system/firmware/qcom/sm8550/ayn")
+DEFAULT_CARD = Path("/boot/couchmix-card")
+DEFAULT_ZAP_OVERLAY = DEFAULT_CARD / "EFI/couchmix/odin2portal-zap.cpio"
+DEFAULT_GRUB_CFG = DEFAULT_CARD / "EFI/BOOT/grub.cfg"
+DEFAULT_CMDLINE = Path("/proc/cmdline")
 DEFAULT_PARTLABEL_DIR = Path("/dev/disk/by-partlabel")
 ERROR_STATUS_PATH = Path("/run/couchmix-firmware-error")
 STAMP_NAME = ".extracted-v1"
+ZAP_OVERLAY_REL = "usr/lib/firmware/qcom/sm8550/ayn/a740_zap.mbn"
 
 LP_GEOMETRY_MAGIC = 0x616C4467  # "gDla"
 LP_HEADER_MAGIC = 0x414C5030    # "0PLA"
@@ -56,17 +62,24 @@ REQUIRED_FILES = tuple(
 )
 
 
-def _atomic_write_bytes(dest, data, mode=0o644):
+def _atomic_write_bytes(dest, data, mode=0o644, *, fsync_dir=False):
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix="." + dest.name + "-")
     tmp = Path(name)
     try:
         with os.fdopen(fd, "wb") as out:
-            os.fchmod(out.fileno(), mode)
+            if mode is not None:
+                os.fchmod(out.fileno(), mode)
             out.write(data)
             out.flush()
             os.fsync(out.fileno())
         os.replace(tmp, dest)
+        if fsync_dir:
+            dir_fd = os.open(dest.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -446,6 +459,94 @@ def extract_firmware(dest_dir=DEFAULT_DEST, partlabel_dir=DEFAULT_PARTLABEL_DIR,
     raise RuntimeError(f"could not extract Odin 2 Portal firmware from UFS partitions: {last_err}")
 
 
+def _cpio_newc_entry(name, mode, data=b"", *, ino=1, nlink=1):
+    name_bytes = name.encode("ascii") + b"\x00"
+    hdr = (
+        f"070701{ino:08x}{mode:08x}{0:08x}{0:08x}{nlink:08x}{0:08x}"
+        f"{len(data):08x}{0:08x}{0:08x}{0:08x}{0:08x}{len(name_bytes):08x}{0:08x}"
+    ).encode("ascii")
+    out = bytearray(hdr)
+    out += name_bytes
+    out += b"\x00" * ((-len(out)) % 4)
+    out += data
+    out += b"\x00" * ((-len(out)) % 4)
+    return bytes(out)
+
+
+def build_zap_overlay_cpio(zap_bytes):
+    """Pack device-extracted a740_zap.mbn into a deterministic SVR4 newc initrd overlay."""
+    if not zap_bytes or len(zap_bytes) > MAX_MBN_SIZE:
+        raise ValueError(f"invalid a740_zap.mbn size: {len(zap_bytes)}")
+    out = bytearray()
+    parts = ZAP_OVERLAY_REL.split("/")
+    ino = 1
+    for depth in range(1, len(parts)):
+        out += _cpio_newc_entry("/".join(parts[:depth]), 0o040755, ino=ino, nlink=2)
+        ino += 1
+    out += _cpio_newc_entry(ZAP_OVERLAY_REL, 0o100644, zap_bytes, ino=ino, nlink=1)
+    out += _cpio_newc_entry("TRAILER!!!", 0, ino=0, nlink=1)
+    out += b"\x00" * ((-len(out)) % 512)
+    return bytes(out)
+
+
+def sync_zap_overlay(dest_dir=None, overlay_path=None, *, run=subprocess.run):
+    """Install or update the ESP initrd overlay so built-in msm/adreno loads a740_zap.mbn at boot."""
+    dest_dir = Path(DEFAULT_DEST if dest_dir is None else dest_dir)
+    overlay_path = Path(DEFAULT_ZAP_OVERLAY if overlay_path is None else overlay_path)
+    zap_src = dest_dir / "a740_zap.mbn"
+    if not zap_src.is_file() or zap_src.is_symlink():
+        raise FileNotFoundError(f"missing extracted ZAP firmware: {zap_src}")
+    payload = build_zap_overlay_cpio(zap_src.read_bytes())
+
+    if overlay_path == DEFAULT_ZAP_OVERLAY:
+        res = run(["mountpoint", "-q", "--", str(DEFAULT_CARD)], check=False)
+        if res.returncode != 0:
+            raise RuntimeError(f"{DEFAULT_CARD} is not mounted; cannot install GPU ZAP initrd overlay")
+
+    if overlay_path.is_file() and not overlay_path.is_symlink():
+        try:
+            if overlay_path.read_bytes() == payload:
+                return False
+        except OSError:
+            pass
+    # ESP is VFAT (umask=0077), which rejects POSIX fchmod().
+    _atomic_write_bytes(overlay_path, payload, mode=None, fsync_dir=True)
+    return True
+
+
+def should_reboot_for_zap_overlay(
+    overlay_updated,
+    *,
+    cmdline_path=None,
+    grub_cfg_path=None,
+):
+    """Reboot once after installing a new ZAP overlay so built-in adreno initializes cleanly.
+
+    Never reboots an unconfirmed A/B OTA trial (which would roll back) or a
+    legacy GRUB menu that does not export `cmx_state` to `couchmix-slot.cfg`.
+    """
+    if not overlay_updated:
+        return False
+    cmdline_path = DEFAULT_CMDLINE if cmdline_path is None else cmdline_path
+    grub_cfg_path = DEFAULT_GRUB_CFG if grub_cfg_path is None else grub_cfg_path
+    try:
+        tokens = Path(cmdline_path).read_text(encoding="ascii", errors="replace").split()
+        grub_cfg = Path(grub_cfg_path).read_text(encoding="ascii", errors="replace")
+    except OSError:
+        return False
+    if "couchmix.trial=1" in tokens:
+        return False
+    return "export cmx_state" in grub_cfg
+
+
+def reboot_for_zap_overlay(*, run=subprocess.run):
+    try:
+        run(["systemctl", "--no-block", "reboot"], check=True)
+    except subprocess.CalledProcessError as exc:
+        if exc.returncode != -signal.SIGTERM:
+            raise
+
+
 def load_dsp_modules(*, run=subprocess.run):
     for mod in ("qcom_q6v5_pas", "qcom_battmgr"):
         run(["modprobe", mod], check=True)
@@ -455,19 +556,34 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dest", type=Path, default=DEFAULT_DEST)
     parser.add_argument("--partlabel-dir", type=Path, default=DEFAULT_PARTLABEL_DIR)
+    parser.add_argument("--zap-overlay", type=Path, default=None,
+                        help="path to write the ESP initrd overlay cpio for a740_zap.mbn")
     parser.add_argument("--extract-only", action="store_true",
-                        help="extract firmware without loading kernel modules")
+                        help="extract firmware without loading kernel modules or rebooting")
+    parser.add_argument("--no-reboot", action="store_true",
+                        help="do not reboot after installing a new ZAP initrd overlay")
     parser.add_argument("--force", action="store_true",
                         help="re-extract even if the stamp and files are already present")
     args = parser.parse_args(argv)
     try:
         extracted = extract_firmware(args.dest, args.partlabel_dir, force=args.force)
         if extracted:
-            print(f"Extracted Odin 2 Portal device firmware into {args.dest}")
-        if not args.extract_only:
-            load_dsp_modules()
+            print(f"Extracted Odin 2 Portal device firmware into {args.dest}", flush=True)
+        overlay_updated = False
+        if not args.extract_only or args.zap_overlay is not None:
+            overlay_path = args.zap_overlay if args.zap_overlay is not None else DEFAULT_ZAP_OVERLAY
+            overlay_updated = sync_zap_overlay(args.dest, overlay_path)
+            if overlay_updated:
+                print(f"Installed Odin 2 Portal GPU ZAP initrd overlay at {overlay_path}", flush=True)
         if args.dest == DEFAULT_DEST:
             ERROR_STATUS_PATH.unlink(missing_ok=True)
+        if not args.extract_only:
+            if (not args.no_reboot and args.dest == DEFAULT_DEST
+                    and should_reboot_for_zap_overlay(overlay_updated)):
+                print("Rebooting once so Adreno 740 loads a740_zap.mbn during early boot", flush=True)
+                reboot_for_zap_overlay()
+                return 0
+            load_dsp_modules()
     except Exception as exc:
         msg = f"couchmix-odin2portal-firmware: {exc}"
         print(msg, file=sys.stderr)

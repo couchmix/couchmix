@@ -70,11 +70,15 @@ class Sm8550Selector(unittest.TestCase):
         self.assertEqual([w for w in cfg.split() if w.startswith("console=")], ["console=tty3"])
         self.assertNotIn("fbcon=rotate:", cfg)
         self.assertIn("couchmix.slot=A", cfg)
+        self.assertIn('if [ -n "$cmx_state" -a -f "$cmx_state/odin2portal-zap.cpio" ]; then', cfg)
+        self.assertIn('initrd /boot/initrd.img-6.18.67-current-sm8550 "$cmx_state/odin2portal-zap.cpio"', cfg)
+        self.assertIn("initrd /boot/initrd.img-6.18.67-current-sm8550;", cfg)
         self.assertIn("set cmx_dtb=/boot/dtb-6.18.67-current-sm8550/qcom/qcs8550-ayn-odin2portal.dtb", cfg)
         self.assertIn("/boot/dtb-6.18.67-current-sm8550/qcom/qcs8550-ayn-odin2portal-$couchmix_panel.dtb", cfg)
         self.assertIn('devicetree "$cmx_dtb"', cfg)
         # GRUB2 script does not support POSIX && / || inside `if` headers.
         grub_cfg = (REPO / "image/families/arm64-uefi/grub.cfg.in").read_text()
+        self.assertIn("export cmx_state", grub_cfg)
         self.assertNotIn("&&", grub_cfg)
         self.assertNotIn("||", grub_cfg)
         self.assertNotIn("&&", cfg)
@@ -397,6 +401,87 @@ class OdinFirmwareExtractorTests(unittest.TestCase):
                 rc = fw.main(["--dest", str(dest), "--extract-only"])
             self.assertEqual(rc, 0)
             self.assertFalse(err_file.exists())
+
+    def test_zap_overlay_cpio_and_reboot_gating(self):
+        import shutil
+
+        dest = self.root / "dest"
+        dest.mkdir()
+        zap_bytes = b"\x7fELF" + b"ZAPDATA!" * 150
+        (dest / "a740_zap.mbn").write_bytes(zap_bytes)
+
+        overlay = self.root / "esp/EFI/couchmix/odin2portal-zap.cpio"
+        self.assertTrue(fw.sync_zap_overlay(dest, overlay))
+        self.assertTrue(overlay.is_file())
+        # Second call with identical ZAP bytes is a no-op (no unnecessary VFAT writes).
+        self.assertFalse(fw.sync_zap_overlay(dest, overlay))
+
+        if shutil.which("cpio"):
+            listing = subprocess.run(["cpio", "-t", "--quiet"], input=overlay.read_bytes(),
+                                     capture_output=True, check=True)
+            entries = listing.stdout.decode("ascii").splitlines()
+            self.assertIn(fw.ZAP_OVERLAY_REL, entries)
+            unpacked = self.root / "unpacked"
+            unpacked.mkdir()
+            subprocess.run(["cpio", "-id", "--quiet"], input=overlay.read_bytes(),
+                           cwd=unpacked, check=True)
+            self.assertEqual((unpacked / fw.ZAP_OVERLAY_REL).read_bytes(), zap_bytes)
+
+        # Updating a740_zap.mbn rewrites the overlay.
+        (dest / "a740_zap.mbn").write_bytes(zap_bytes + b"v2")
+        self.assertTrue(fw.sync_zap_overlay(dest, overlay))
+        self.assertFalse(fw.sync_zap_overlay(dest, overlay))
+
+        cmdline = self.root / "cmdline"
+        grub_cfg = self.root / "grub.cfg"
+        cmdline.write_text("root=PARTUUID=1234 couchmix.slot=A\n")
+        grub_cfg.write_text((REPO / "image/families/arm64-uefi/grub.cfg.in").read_text())
+        self.assertTrue(fw.should_reboot_for_zap_overlay(True, cmdline_path=cmdline, grub_cfg_path=grub_cfg))
+        self.assertFalse(fw.should_reboot_for_zap_overlay(False, cmdline_path=cmdline, grub_cfg_path=grub_cfg))
+
+        # Never reboot an unconfirmed A/B OTA trial (which would roll back).
+        cmdline.write_text("root=PARTUUID=1234 couchmix.slot=B couchmix.trial=1\n")
+        self.assertFalse(fw.should_reboot_for_zap_overlay(True, cmdline_path=cmdline, grub_cfg_path=grub_cfg))
+
+        # Never reboot against a legacy grub.cfg that doesn't export cmx_state.
+        cmdline.write_text("root=PARTUUID=1234 couchmix.slot=A\n")
+        grub_cfg.write_text("export couchmix_root_uuid\nconfigfile ($root)/boot/couchmix-slot.cfg\n")
+        self.assertFalse(fw.should_reboot_for_zap_overlay(True, cmdline_path=cmdline, grub_cfg_path=grub_cfg))
+
+        # End-to-end main(): reboots once when overlay is newly installed, loads DSPs on next boot.
+        grub_cfg.write_text((REPO / "image/families/arm64-uefi/grub.cfg.in").read_text())
+        overlay.unlink()
+        err_file = self.root / "err"
+        orig_sync = fw.sync_zap_overlay
+        with (patch.object(fw, "DEFAULT_DEST", dest),
+              patch.object(fw, "DEFAULT_ZAP_OVERLAY", overlay),
+              patch.object(fw, "DEFAULT_CMDLINE", cmdline),
+              patch.object(fw, "DEFAULT_GRUB_CFG", grub_cfg),
+              patch.object(fw, "ERROR_STATUS_PATH", err_file),
+              patch.object(fw, "extract_firmware", return_value=True),
+              patch.object(fw, "sync_zap_overlay", side_effect=lambda d, o: orig_sync(d, o, run=lambda *a, **k: subprocess.CompletedProcess([], 0))),
+              patch.object(fw, "reboot_for_zap_overlay") as reboot,
+              patch.object(fw, "load_dsp_modules") as load_dsp):
+            self.assertEqual(fw.main(["--dest", str(dest)]), 0)
+            reboot.assert_called_once()
+            load_dsp.assert_not_called()
+
+            # Second boot: overlay is already present and up to date -> no reboot, DSPs load.
+            reboot.reset_mock()
+            self.assertEqual(fw.main(["--dest", str(dest)]), 0)
+            reboot.assert_not_called()
+            load_dsp.assert_called_once()
+
+            # --no-reboot suppresses reboot even when overlay is newly created.
+            overlay.unlink()
+            load_dsp.reset_mock()
+            self.assertEqual(fw.main(["--dest", str(dest), "--no-reboot"]), 0)
+            reboot.assert_not_called()
+            load_dsp.assert_called_once()
+
+        unit = (REPO / "image/boards/odin2portal/rootfs/etc/systemd/system/couchmix-odin2portal-firmware.service").read_text()
+        self.assertIn("RequiresMountsFor=/boot/couchmix-card", unit)
+        self.assertIn("couchmix-firstboot.service", unit)
 
 
 class OdinPerformanceTuningTests(unittest.TestCase):
