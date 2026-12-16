@@ -2,7 +2,7 @@
 // when the screen wakes from off. The title as the pairing screen's (64 px,
 // centred), then every profile's avatar in a row across the middle, its
 // name under it. The one playing last has the focus: the artwork
-// grows like a focused tile, so one A carries on.
+// grows and gains an outline like a focused tile, so one A carries on.
 import QtQuick
 
 Fader {
@@ -60,7 +60,7 @@ Fader {
                     Avatar {
                         anchors.fill: parent
                         art: person.modelData.art || ""
-
+                        focused: person.focused
                     }
                 }
                 Text {

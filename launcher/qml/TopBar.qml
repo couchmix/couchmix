@@ -329,13 +329,16 @@ Item {
                 Loader {
                     anchors.fill: parent
                     active: btn.avatar
-                    sourceComponent: Item {
+                    sourceComponent: Rectangle {
+                        radius: width / 2
+                        color: backend.header.art ? "transparent" : Theme.raised2
+
                         Avatar {
                             objectName: "headerAvatar"
-                            // Keep one detailed raster as the badge changes size on focus.
+                            // Scale one texture as the profile pill expands.
                             anchors.centerIn: parent
                             anchors.alignWhenCentered: false
-                            width: 112 * bar.u
+                            width: 56 * bar.u
                             scale: parent.width / width
                             art: backend.header.art || ""
                         }
@@ -345,7 +348,7 @@ Item {
                             anchors.centerIn: parent
                             visible: !backend.header.art
                             text: backend.header.initial || ""
-                            color: "#352c24"
+                            color: Theme.text
                             font.family: Theme.sans
                             font.weight: Theme.bold
                             font.pixelSize: 28 * bar.u

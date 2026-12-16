@@ -191,7 +191,8 @@ Fader {
                     id: avatar
                     anchors.centerIn: parent
                     width: parent.width
-                    transform: FocusLift { item: avatar; selected: choice.current; gain: 0.18 }
+                    focused: choice.current
+                    transform: FocusLift { item: avatar; selected: avatar.focused; gain: 0.18 }
                     art: choice.modelData
                 }
             }

@@ -131,6 +131,21 @@ class Profiles(Driver, unittest.TestCase):
         self.assertEqual(self.item("headerAvatar").property("art"), prof.AVATARS[self.fake.profiles[0]["avatar"]])
         self.draw()
 
+    def test_avatar_art_includes_the_disc(self):
+        from PySide6.QtGui import QImage
+
+        for art in prof.AVATARS:
+            with self.subTest(art=art):
+                image = QImage(os.path.join(HERE, "..", "assets", "avatars", art.lower() + ".png"))
+                self.assertFalse(image.isNull())
+                side = image.width()
+                self.assertEqual(side, image.height())
+                for edge in (1, side - 2):
+                    self.assertEqual(image.pixelColor(edge, side // 2).alpha(), 255)
+                    self.assertEqual(image.pixelColor(side // 2, edge).alpha(), 255)
+                    for other in (1, side - 2):
+                        self.assertEqual(image.pixelColor(edge, other).alpha(), 0)
+
     # ── the menu, Add, Edit, Delete ──
     def test_visible_wordmark_is_centered_with_navigation(self):
         self.ready(ONE)
@@ -163,8 +178,10 @@ class Profiles(Driver, unittest.TestCase):
 
                 def visible_edges(name):
                     left, top, right, bottom = map(round, self.box(self.item(name)))
+                    # Saturated badge colors can have low HSL lightness even
+                    # when a channel is as bright as the clock on Midnight.
                     columns = [x for x in range(left, right) if any(
-                        frame.pixelColor(x, y).lightness() > 165 for y in range(top, bottom))]
+                        frame.pixelColor(x, y).value() > 165 for y in range(top, bottom))]
                     self.assertTrue(columns, name)
                     return columns[0], columns[-1] + 1
 
@@ -419,21 +436,29 @@ class Profiles(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.profile == KIM["id"] and la.screen == "home"))
         self.assertEqual(self.item("headerAvatar").property("art"), "Wizard")
 
-    def test_selected_avatar_grows_and_returns_to_size_on_focus_change(self):
+    def test_selected_avatar_grows_and_gets_the_focus_outline(self):
+        from PySide6.QtGui import QColor
+
         self.ready(ONE + [SAM], active=SAM["id"])
-        self.draw()
 
-        def sizes():
-            self.assertTrue(self.pump(lambda: "focus" not in self.backend.anims))
-            return [round(bounds[2] - bounds[0]) for item, bounds in self.drawn(self.item("whosRow"))
-                    if item.objectName() == "avatarArt"]
+        def sizes(focused):
+            frame = self.draw()
+            accent = QColor(self.la.theme_view()["accent"])
+            portraits = [bounds for item, bounds in self.drawn(self.item("whosRow"))
+                         if item.objectName() == "avatarArt"]
+            for index, (left, top, right, _) in enumerate(portraits):
+                outline = frame.pixelColor(round((left + right) / 2), round(top - 6))
+                delta = max(abs(a - b) for a, b in zip(outline.getRgb(), accent.getRgb()))
+                self.assertEqual(delta <= 3, index == focused)
+            return [round(right - left) for left, _, right, _ in portraits]
 
-        before = sizes()
+        self.look("light")
+        before = sizes(1)
         self.assertEqual(len(before), 2)
         self.assertGreater(before[1], before[0])
         self.tap("left")
-        self.draw()
-        after = sizes()
+        self.look("dark")
+        after = sizes(0)
         self.assertEqual(after[1], before[0])
         self.assertGreater(after[0], after[1])
 
