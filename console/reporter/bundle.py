@@ -44,8 +44,9 @@ EVENTS = {
     "input": """input_start supervisor pad_added pad_removed pad_silent pad_back slots pads_ready
         game_slot virtual_pad supervisor_refused""".split(),
     "bt": """start stop adapter adapter_error adapter_restored no_adapter bluez bus_lost rssi
-        connected disconnected reconnected discovering paired pairing failed connect_retry pad_setup
-        link_timeout silent_pad no_input input_check_failed discovery_failed""".split(),
+        connected disconnected reconnected discovering found paired pairing failed forgotten session_done
+        connect_retry pad_setup link_timeout silent_pad no_input input_check_failed discovery_failed
+        audio_profile_failed audio_state_failed boot_audio_failed""".split(),
 }
 REASONS = """crashed oom tasks_max quit_timeout jail_failed web_runtime_failed disk_error repeated_failures
     missing_library bad_elf bad_exec bad_tree malformed exited quit cancelled no_space disk_full
@@ -167,8 +168,9 @@ def _display(data):
 
 def _sound(data):
     output = data.get("output")
-    kind = None
-    if isinstance(output, str):
+    kind = _enum(data.get("output_kind"), ("hdmi", "displayport", "display", "bluetooth", "builtin",
+                                           "usb", "speaker", "analog", "headphone", "other"))
+    if kind is None and isinstance(output, str):
         kind = next((x for x in ("hdmi", "displayport", "bluetooth", "usb", "speaker", "analog", "headphone")
                      if x in output.lower()), "other")
     return _present(kind=kind, volume=_number(data.get("volume"), 0, 100), muted=_flag(data.get("muted")))
@@ -232,7 +234,7 @@ def _event(service, row):
         data.update(_controller(row))
     elif service == "launcher" and kind == "screen":
         data.update(_present(screen=_enum(row.get("screen"), ("home", "shelves", "all", "settings", "game",
-                                                              "pairing", "search", "order", "padtest"))))
+                                                              "pairing", "audiopair", "search", "order", "padtest"))))
     elif service == "system" and kind.startswith("network"):
         data.update(_present(connectivity=_enum(row.get("connectivity"), CONNECTIVITY),
                              signal_pct=_number(row.get("signal"), 0, 100)))

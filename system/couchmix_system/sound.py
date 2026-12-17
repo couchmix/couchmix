@@ -1,5 +1,4 @@
-"""Sound: the display's audio sink as PipeWire's default output, with the console's
-volume and mute on it.
+"""Keep PipeWire's default output at the player's saved volume and mute.
 
 Everything goes through an Audio object, so the rules can be tested
 without PipeWire: Wpctl is the real one (pw-dump to list sinks, WirePlumber's
@@ -8,7 +7,9 @@ wpctl to change them), and tests pass a fake with the same methods.
 With the display_first policy, choose an HDMI or DisplayPort sink. Prefer
 the connected DRM port when its identity is known (the Pi 5's vc4-hdmi-0
 is HDMI-A-1). With an unknown connector prefer HDMI. Ties go to the
-current default, then the lowest id.
+current default, then the lowest id. On boards with Bluetooth audio enabled,
+a connected Bluetooth sink takes precedence even while docked. It has its
+own volume and mute so a TV's volume never carries over to headphones.
 
 Volume is whole percent in steps of 5, as wpctl shows it (its cubic scale,
 like a desktop's volume slider). The settings are the truth: whenever the
@@ -16,7 +17,7 @@ sink comes back (PipeWire restarted, the TV turned on), they're put back on
 it, and a volume something else set is put back too.
 
 Each step of the volume plays a short tick (tick.wav: 40 ms of a 1.4 kHz
-tone at about -10 dBFS, so it sits under a game's sound) on the HDMI sink
+tone at about -10 dBFS, so it sits under a game's sound) on the active sink
 with pw-play, so it's heard at the new level. At most one every
 TICK_EVERY_S, and none while the last is still playing: holding left or
 right repeats a step every 80 ms, and the ticks mustn't stack.
@@ -93,6 +94,16 @@ class Sink:
     def display_audio(self):
         return not self.virtual and not self.bluetooth and (self.hdmi or self.displayport)
 
+    @property
+    def output_kind(self):
+        if self.bluetooth:
+            return "bluetooth"
+        if self.display_audio:
+            return "display"
+        if re.search(r"(?<![a-z0-9])usb(?![a-z0-9])", self.labels):
+            return "usb"
+        return "builtin"
+
     def connector_rank(self, connector):
         """Exact DRM connector, then matching connector type, then any display sink."""
         if not connector:
@@ -121,26 +132,27 @@ def hdmi_port(connector):
     return int(m[1]) - 1 if m else None
 
 
-def pick_sink(sinks, connector=None, default=None, *, policy="display_first"):
+def pick_sink(sinks, connector=None, default=None, *, policy="display_first", allow_bluetooth=False):
     """The audio sink to use for the active display policy, or None."""
+    if policy not in ("display_first", "handheld"):
+        raise ValueError(f"Unsupported audio policy: {policy!r}")
+    if allow_bluetooth:
+        sinks = list(sinks)
+        bt = min((s for s in sinks if s.bluetooth and not s.virtual),
+                 key=lambda s: (s.name != default, s.id), default=None)
+        if bt:
+            return bt
     if policy == "display_first":
         return min((s for s in sinks if s.display_audio),
                    key=lambda s: (s.connector_rank(connector), not connector and not s.hdmi,
                                   s.name != default, s.id), default=None)
-    if policy == "handheld":
-        real = [s for s in sinks if s.handheld_audio]
-        external = bool(connector and not connector.startswith(("DSI-", "eDP-", "LVDS-")))
-        if external:
-            display = pick_sink(real, connector, default, policy="display_first")
-            if display is not None:
-                return display
-        local = [s for s in real if not s.display_audio] or real
-        return min(local,
-                   key=lambda s: (0 if s.bluetooth else 1,
-                                  s.name != default,
-                                  1 if s.headphones else 0,
-                                  s.id), default=None)
-    raise ValueError(f"Unsupported audio policy: {policy!r}")
+    real = [s for s in sinks if s.handheld_audio and not s.bluetooth]
+    if connector and not connector.startswith(("DSI-", "eDP-", "LVDS-")):
+        display = pick_sink(real, connector, default, policy="display_first")
+        if display is not None:
+            return display
+    local = [s for s in real if not s.display_audio] or real
+    return min(local, key=lambda s: (s.name != default, s.headphones, s.id), default=None)
 
 
 def clamp(volume):
@@ -244,9 +256,10 @@ class Wpctl:
 
 
 class Sound:
-    def __init__(self, audio, settings, log, clock=time.monotonic, *, policy="display_first"):
+    def __init__(self, audio, settings, log, clock=time.monotonic, *, policy="display_first", bluetooth=False):
         self.audio, self.settings, self.log = audio, settings, log
         self.policy = policy
+        self.bluetooth = bluetooth
         self.clock = clock
         self.sink = None
         self.error = None
@@ -256,9 +269,22 @@ class Sound:
         self.ticking = None  # its pw-play, while it plays
         self.tick_failure = None  # pw-play's last complaint, logged once
 
+    def levels(self, sink):
+        sound = self.settings.data["sound"]
+        return sound["bluetooth"] if sink and sink.bluetooth else sound
+
     @property
     def want(self):
-        return self.settings.data["sound"]
+        return self.levels(self.sink)
+
+    def target(self):
+        sinks, default = self.audio.state()
+        return pick_sink(sinks, self.connector, default, policy=self.policy, allow_bluetooth=self.bluetooth), default
+
+    def failed(self, error):
+        if self.failure != str(error):
+            self.log("audio_error", error=str(error))
+        self.sink, self.error, self.failure = None, "PipeWire isn't answering.", str(error)
 
     def sync(self, connector=None):
         """Find the sink and put the settings on it. True if what the
@@ -269,48 +295,72 @@ class Sound:
             self.sink, self.error = None, "Unsupported audio policy."
             return self.wire() != before
         try:
-            sinks, default = self.audio.state()
-            sink = pick_sink(sinks, connector, default, policy=self.policy)
-            if sink is None:
-                self.sink = None
-                self.error = "No TV audio output." if self.policy == "display_first" else "No audio output."
-                return self.wire() != before
-            if sink.name != default:
-                self.audio.set_default(sink.id)
-                self.log("sink_default", sink=sink.name, was=default)
-            self.put(sink)
-            self.sink, self.error, self.failure = sink, None, None
+            sink, default = self.target()
+            self.apply(sink, default, self.levels(sink))
         except AudioError as e:
-            if self.failure != str(e):
-                self.log("audio_error", error=str(e))
-            self.sink, self.error, self.failure = None, "PipeWire isn't answering.", str(e)
+            self.failed(e)
         return self.wire() != before
 
-    def put(self, sink):
+    def apply(self, sink, default, want):
+        if sink is None:
+            self.sink = None
+            self.error = "No TV audio output." if self.policy == "display_first" else "No audio output."
+            return
+        # Set the destination's own levels before moving live streams to it.
         volume, muted = self.audio.volume(sink.id)
-        if volume != self.want["volume"]:
-            self.audio.set_volume(sink.id, self.want["volume"])
-            self.log("volume_set", sink=sink.name, volume=self.want["volume"], was=volume)
-        if muted != self.want["muted"]:
-            self.audio.set_mute(sink.id, self.want["muted"])
-            self.log("mute_set", sink=sink.name, muted=self.want["muted"])
+        # WirePlumber may have made it default already. Mute before any
+        # increase, and restore the desired level before unmuting.
+        if want["muted"] and not muted:
+            self.audio.set_mute(sink.id, True)
+            self.log("mute_set", sink=sink.name, muted=True)
+        if volume != want["volume"]:
+            self.audio.set_volume(sink.id, want["volume"])
+            self.log("volume_set", sink=sink.name, volume=want["volume"], was=volume)
+        if muted and not want["muted"]:
+            self.audio.set_mute(sink.id, False)
+            self.log("mute_set", sink=sink.name, muted=False)
+        if sink.name != default:
+            self.audio.set_default(sink.id)
+            self.log("sink_default", sink=sink.name, was=default)
+        self.sink, self.error, self.failure = sink, None, None
 
-    def change(self, volume=None, muted=None):
-        """The player's change. A volume change also unmutes, as on a TV."""
-        if volume is not None:
-            self.want["volume"] = clamp(volume)
-            self.want["muted"] = False
-        if muted is not None:
-            self.want["muted"] = bool(muted)
-        self.settings.save()
-        if self.sink:
+    def change(self, volume=None, muted=None, *, step=None, toggle=False):
+        """Apply a press to the live output. A volume change also unmutes."""
+        sink = self.sink
+        default = sink.name if sink else None
+        for retry in (False, True):
+            # Bluetooth can come or go before the monitor's settle timer.
+            # A stale node ID might even refer to a different output now.
+            if self.bluetooth or retry:
+                try:
+                    sink, default = self.target()
+                except AudioError as e:
+                    self.failed(e)
+                    return False
+            current = self.levels(sink)
+            want = dict(volume=current["volume"], muted=current["muted"])
+            if step is not None:
+                volume = max(0, min(100, current["volume"] + step * STEP))
+            if volume is not None:
+                want.update(volume=clamp(volume), muted=False)
+            if toggle:
+                want["muted"] = not current["muted"]
+            elif muted is not None:
+                want["muted"] = bool(muted)
             try:
-                self.put(self.sink)
-            except AudioError:
-                self.sync(self.connector)  # it moved or went: find it again
+                self.apply(sink, default, want)
+            except AudioError as e:
+                if not retry:
+                    continue  # vanished during the write: rebase on the new sink
+                self.failed(e)
+                return False
+            changed = any(current[k] != v for k, v in want.items())
+            current.update(want)
+            self.settings.save()
+            return changed
 
     def tick(self):
-        """The volume stepped: a tick on the HDMI sink, at the new level.
+        """The volume stepped: a tick on the active sink, at the new level.
         Not when nothing would hear it (no sink, muted), nor over the last
         one or within TICK_EVERY_S of it. True if it played."""
         if not self.sink or self.want["muted"]:
@@ -341,4 +391,5 @@ class Sound:
 
     def wire(self):
         return {"volume": self.want["volume"], "muted": self.want["muted"], "step": STEP,
+                "output_kind": self.sink.output_kind if self.sink else None,
                 "output": self.sink.description if self.sink else None, "error": self.error}

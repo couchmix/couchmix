@@ -25,7 +25,7 @@ from couchmix_system import devmode, display, network, service  # noqa: E402
 from couchmix_system.service import Service  # noqa: E402
 from test_display import FakeRandr, FakeScanout  # noqa: E402
 from test_edid import CMDLINE, TV_720P, sharp_with_the_kernels_mode  # noqa: E402
-from test_sound import HDMI0, HDMI1, FakeAudio  # noqa: E402
+from test_sound import BT, HDMI0, HDMI1, FakeAudio  # noqa: E402
 
 
 class Lines:
@@ -360,7 +360,9 @@ class Basics(Base):
         out = first["display"]["outputs"][0]
         self.assertEqual((out["name"], out["mode"]["id"], out["rule"]), ("HDMI-A-1", "1920x1080@60000", "1080p60"))
         self.assertEqual(first["sound"], {"volume": 80, "muted": False, "step": 5,
+                                          "output_kind": "display",
                                           "output": "Built-in Audio Digital Stereo (HDMI)", "error": None})
+        self.assertIs(first["device"]["audio"]["bluetooth"], self.svc.profile["audio"]["bluetooth"])
         self.assertEqual(first["device"], c.call("info")["device"])
         self.assertIn(first["device"]["arch"], ("amd64", "arm64"))
         self.assertIn("power_button_names", first["device"]["power"])
@@ -393,7 +395,8 @@ class Basics(Base):
         self.assertFalse(c.call("volume", step="up")["ok"])
         self.svc.settings.flush()
         with open(self.svc.args.settings) as f:
-            self.assertEqual(json.load(f)["sound"], {"volume": 10, "muted": False})
+            self.assertEqual(json.load(f)["sound"], {"volume": 10, "muted": False,
+                                                    "bluetooth": {"volume": 50, "muted": False}})
 
     def test_info(self):
         c = self.start()
@@ -531,6 +534,38 @@ class ScanoutRecovery(Base):
 
 
 class Sound(Base):
+    def test_volume_and_mute_during_bluetooth_handoff(self):
+        profile = service.load_profile()
+        profile["audio"]["bluetooth"] = True
+        self.patch(service, "load_profile", lambda: profile)
+        self.audio = FakeAudio([HDMI0, BT], default=BT.name)
+        c = self.start()
+        self.assertEqual(c.call("status")["sound"]["volume"], 50)
+        self.assertTrue(c.call("mute")["muted"])
+
+        # Bluetooth vanishes before the next monitor refresh. The player
+        # mutes HDMI, whose own saved state was unmuted.
+        self.audio.sinks.remove(BT)
+        del self.audio.levels[BT.id]
+        self.assertTrue(c.call("mute")["muted"])
+        self.assertEqual(self.audio.levels[HDMI0.id], [80, True])
+        self.assertEqual(self.audio.default, HDMI0.name)
+
+        # Conversely the first press after connection uses the 50% bucket.
+        self.audio.levels[BT.id] = [100, False]
+        self.audio.sinks.append(BT)
+        self.assertEqual(c.call("volume", step=-1)["volume"], 45)
+        self.assertEqual(self.audio.levels[BT.id], [45, False])
+        self.assertEqual(self.audio.levels[HDMI0.id], [80, True])
+        self.audio.sinks.remove(BT)
+        del self.audio.levels[BT.id]
+        self.assertEqual(c.call("volume", step=-1)["volume"], 75)
+        self.assertEqual(self.audio.levels[HDMI0.id], [75, False])
+        self.assertTrue(self.svc.settings.flush())
+        with open(self.svc.args.settings) as f:
+            self.assertEqual(json.load(f)["sound"], {"volume": 75, "muted": False,
+                                                    "bluetooth": {"volume": 45, "muted": False}})
+
     def test_pipewire_restarting_is_noticed(self):
         """pw-dump --monitor ends when PipeWire goes: the service looks
         again, and puts the volume back on the new sink."""

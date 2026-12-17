@@ -23,6 +23,7 @@
     "method": "usb-live"
   },
   "audio": {
+    "bluetooth": false,
     "policy": "display_first"
   },
   "display": {

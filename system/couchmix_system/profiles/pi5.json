@@ -24,6 +24,7 @@
     "method": "rpiboot"
   },
   "audio": {
+    "bluetooth": false,
     "policy": "display_first"
   },
   "display": {

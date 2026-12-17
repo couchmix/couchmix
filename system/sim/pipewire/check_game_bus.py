@@ -1,4 +1,4 @@
-"""Measure both Home-menu ramps on a real PipeWire sink monitor."""
+"""Measure Home-menu ramps and switch a playing game's PipeWire output."""
 import array
 import json
 import os
@@ -11,6 +11,9 @@ import time
 import wave
 
 sys.path.insert(0, "/repo/console")
+sys.path.insert(0, "/system")
+from couchmix_system.settings import Settings
+from couchmix_system.sound import Sound, Wpctl
 from runner.audio_fader import GameAudioFader
 
 
@@ -44,6 +47,46 @@ def check_routing():
     print("ok   Pulse cannot mute the game bus or move game playback off it")
 
 
+def wait_for_game_output(target):
+    """WirePlumber must relink the running loopback, even if the old sink vanishes."""
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        objects = json.loads(subprocess.check_output(["pw-dump"]))
+        nodes = {o["id"]: o["info"]["props"].get("node.name") for o in objects
+                 if o["type"] == "PipeWire:Interface:Node"}
+        links = (o["info"] for o in objects if o["type"] == "PipeWire:Interface:Link")
+        outputs = {nodes.get(link["input-node-id"]) for link in links
+                   if link["state"] == "active" and nodes.get(link["output-node-id"]) == "couchmix-game-bus-out"}
+        if outputs == {target}:
+            return
+        time.sleep(.05)
+    raise AssertionError(f"game bus outputs {outputs}, expected {target}")
+
+
+def check_bluetooth(settings_path, hdmi):
+    # BlueZ's remote endpoint is simulated. PipeWire, WirePlumber and the
+    # running Pulse game stream are real, including the default-sink policy.
+    audio = Wpctl()
+    settings = Settings(str(settings_path), lambda event, **fields: print(event, fields))
+    sound = Sound(audio, settings, lambda *a, **kw: None, bluetooth=True)
+    sound.sync("HDMI-A-1")
+    wait_for_game_output(hdmi)
+    name = "bluez_output.AA_BB_CC_DD_EE_FF.1"
+    subprocess.run(["pw-cli", "create-node", "adapter",
+                    f"{{ factory.name=support.null-audio-sink node.name={name} media.class=Audio/Sink "
+                    "object.linger=true audio.position=[FL FR] }"], check=True)
+    time.sleep(.3)
+    subprocess.run(["pw-play", "--target", name, "/tmp/tone.wav"], check=True, timeout=5)
+    sound.sync("HDMI-A-1")
+    wait_for_game_output(name)
+    assert sound.sink.name == name and audio.volume(sound.sink.id) == (50, False)
+    subprocess.run(["pw-cli", "destroy", str(sound.sink.id)], check=True)
+    sound.sync("HDMI-A-1")
+    wait_for_game_output(hdmi)
+    assert sound.sink.name == hdmi and audio.volume(sound.sink.id) == (80, False)
+    print("ok   running game bus switched HDMI → simulated Bluetooth → HDMI at independent volumes")
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         src, dst = Path(d) / "steady.wav", Path(d) / "monitor.wav"
@@ -70,6 +113,8 @@ def main():
             finally:
                 record.terminate()
                 record.wait(timeout=5)
+            check_bluetooth(Path(d) / "settings.json", target)
+            assert game.poll() is None, "game stream ended during sink switch"
         finally:
             game.terminate()
             game.wait(timeout=5)

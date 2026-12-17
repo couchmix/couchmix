@@ -32,6 +32,9 @@ class FakeBt:
         self.stopped = threading.Event()
         self.cmds = []
         self.paired = {}  # address -> {"name", "connected"}
+        self.audio = {}  # saved audio, separate from controllers
+        self.nearby = {}
+        self.audio_target = None
         self.waiting = []  # [address, name] in pairing mode, not yet paired
         self.session = None  # {"id", "mode", "multi", "found": [...]}
         self.sessions = []  # every session's describe(), as started
@@ -53,6 +56,44 @@ class FakeBt:
         with self.lock:
             self.waiting.append([address.upper(), name])
         self.kick()
+
+    def advertise_audio(self, address, name, rssi=-50, failure=None):
+        """A test chooses the order, signal and eventual pairing outcome."""
+        with self.lock:
+            self.nearby[address] = dict(name=name, rssi=rssi, failure=failure)
+            self.audio_found(address)
+
+    def audio_found(self, address):
+        if self.session and self.session.get("mode") == "audio_scan":
+            d = self.nearby[address]
+            self.emit(dict(event="found", session=self.session["id"], address=address,
+                           name=d["name"], rssi=d["rssi"], kind="audio", paired=address in self.audio,
+                           verdict="audio_candidate" if d["rssi"] >= self.session["rssi_min"] else "weak_signal"))
+
+    def connect_audio(self, cmd, address):
+        with self.lock:
+            if self.audio_target != address:
+                return
+            d = self.nearby.get(address) or self.audio[address]
+            if cmd == "pair_device":
+                self.emit(dict(event="pairing", kind="audio", address=address, name=d["name"]))
+        if self.stopped.wait(self.step):
+            return
+        with self.lock:
+            if self.audio_target != address:
+                return
+            self.audio_target = None
+            if d.get("failure"):
+                self.emit(dict(event="failed", kind="audio", address=address, reason=d["failure"]))
+                return
+            if cmd == "pair_device":
+                self.emit(dict(event="paired", kind="audio", address=address, name=d["name"], bonded=True))
+            for other, saved in self.audio.items():
+                if other != address and saved.get("connected"):
+                    saved["connected"] = False
+                    self.emit(dict(event="disconnected", kind="audio", address=other))
+            self.audio[address] = dict(name=d["name"], connected=True, battery=d.get("battery"))
+            self.emit(dict(event="connected", kind="audio", address=address, name=d["name"]))
 
     def prompt(self, address, name="Wireless Controller", request="authorization"):
         with self.lock:
@@ -93,7 +134,7 @@ class FakeBt:
     # ── the session ──
     def describe(self):
         s = self.session
-        return {"id": s["id"], "mode": "pair", "state": "discovering", "multi": s["multi"],
+        return {"id": s["id"], "mode": s.get("mode", "pair"), "state": "discovering", "multi": s["multi"],
                 "rssi_min": s["rssi_min"]} if s else None
 
     def kick(self):
@@ -105,7 +146,7 @@ class FakeBt:
         """Pair what's in pairing mode, one pad at a time, while a session runs."""
         with self.lock:
             s = self.session
-            if not s or s.get("busy") or not self.waiting:
+            if not s or s.get("mode") == "audio_scan" or s.get("busy") or not self.waiting:
                 return
             s["busy"] = True
             address, name = self.waiting.pop(0)
@@ -127,11 +168,11 @@ class FakeBt:
         with self.lock:
             s, self.session = self.session, None
         if s:
-            self.emit({"event": "session_done", "session": s["id"], "mode": "pair", "result": result,
+            self.emit({"event": "session_done", "session": s["id"], "mode": s.get("mode", "pair"), "result": result,
                        "address": None, "found": []})
 
     # ── commands ──
-    def handle(self, msg):
+    def handle(self, msg, owner=None):
         cmd = msg.get("cmd")
         with self.lock:
             self.cmds.append(msg)
@@ -141,8 +182,47 @@ class FakeBt:
             with self.lock:
                 pads = [{"address": a, "name": p["name"], "paired": True, "trusted": True,
                          "connected": p["connected"], "battery": None} for a, p in sorted(self.paired.items())]
-            return {"ok": True, "pads": pads}
+                audio = [dict(p, address=a, kind="audio", paired=True, trusted=True)
+                         for a, p in sorted(self.audio.items())]
+            return {"ok": True, "pads": pads, "audio": audio}
+        if cmd == "audio_scan_start":
+            if self.session or self.audio_target:
+                return {"ok": False, "error": "busy"}
+            self.seq += 1
+            self.session = dict(id=self.seq, mode="audio_scan", multi=True, owner=owner,
+                                rssi_min=msg.get("rssi_min", -85))
+            self.sessions.append(self.describe())
+            for a in self.nearby:
+                self.after.append(lambda a=a: self.audio_found(a))
+            return {"ok": True, "session": self.describe()}
+        if cmd == "audio_scan_stop":
+            if not self.session or self.session.get("mode") != "audio_scan":
+                return {"ok": False, "error": "no audio scan"}
+            self.end("canceled")
+            return {"ok": True}
+        address = str(msg.get("address", "")).upper()
+        if cmd in ("pair_device", "connect"):
+            if self.audio_target or (self.session and self.session.get("mode") != "audio_scan"):
+                return {"ok": False, "error": "busy"}
+            if address not in (self.nearby if cmd == "pair_device" else self.audio):
+                return {"ok": False, "error": "unknown device"}
+            self.end("canceled")
+            self.audio_target = address
+            self.after.append(lambda: self.start_worker(self.connect_audio, cmd, address))
+            return {"ok": True, "address": address}
+        if cmd == "disconnect" and address in self.audio:
+            self.audio[address]["connected"] = False
+            self.emit(dict(event="disconnected", kind="audio", address=address))
+            return {"ok": True}
+        if cmd == "forget" and (address in self.audio or address == self.audio_target):
+            if self.audio_target == address:
+                self.audio_target = None
+            self.audio.pop(address, None)
+            self.emit(dict(event="forgotten", kind="audio", address=address, reason="forget"))
+            return {"ok": True}
         if cmd == "pair_start":
+            if self.session and self.session.get("mode") == "audio_scan":
+                self.end("canceled")
             with self.lock:
                 if self.session:
                     return {"ok": False, "error": "a pair session is running", "session": self.describe()}
@@ -206,6 +286,8 @@ class FakeBt:
             finally:
                 with self.lock:
                     self.clients.remove(c)
+                    if self.session and self.session.get("owner") is c:
+                        self.end("client_gone")
 
     def read_commands(self, c):
         buf = b""
@@ -224,7 +306,7 @@ class FakeBt:
                 except ValueError:
                     continue
                 with self.lock:
-                    r = self.handle(msg if isinstance(msg, dict) else {})
+                    r = self.handle(msg if isinstance(msg, dict) else {}, c)
                     r["reply_to"] = msg.get("cmd") if isinstance(msg, dict) else None
                     try:
                         c.sendall((json.dumps(r) + "\n").encode())

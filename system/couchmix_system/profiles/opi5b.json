@@ -23,6 +23,7 @@
     "method": "rk-maskrom"
   },
   "audio": {
+    "bluetooth": false,
     "policy": "display_first"
   },
   "display": {

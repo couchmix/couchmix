@@ -1,0 +1,3 @@
+# BlueZ exposes headset media buttons through a virtual keyboard. Keep
+# its arrow, Enter and volume events out of labwc and the launcher.
+SUBSYSTEM=="input", KERNEL=="event*", ATTRS{id/bustype}=="0005", ATTRS{name}=="* (AVRCP)", ENV{LIBINPUT_IGNORE_DEVICE}="1"

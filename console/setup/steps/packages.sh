@@ -23,7 +23,7 @@ PKGS_CONSOLE=(
   ca-certificates rsync iproute2
   labwc wlrctl wlr-randr wlopm grim
   python3 python3-evdev python3-dbus-fast fonts-dejavu-core
-  pipewire pipewire-pulse wireplumber pipewire-bin
+  pipewire pipewire-pulse wireplumber pipewire-bin libspa-0.2-bluetooth
   bluez
   bubblewrap python3-seccomp passt libnftables1
   # addr2line: the supervisor symbolizes a local game's crash for couchmix dev.

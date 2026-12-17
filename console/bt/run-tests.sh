@@ -8,7 +8,7 @@
 #
 # The bus is a dbus-daemon the tests start; no Bluetooth hardware, no /dev.
 set -e
-cd "$(dirname "$0")"
-docker build -q -t cmbt-test -f Dockerfile.test . > /dev/null
-exec docker run --rm -v "$PWD":/bt:ro -e PYTHONDONTWRITEBYTECODE=1 -e CMBT_VERBOSE \
-  cmbt-test python3 /bt/test_couchmix_bt.py -v "$@"
+cd "$(dirname "$0")/../.."
+docker build -q -t cmbt-test -f console/bt/Dockerfile.test console/bt > /dev/null
+exec docker run --rm -v "$PWD":/repo:ro -e PYTHONDONTWRITEBYTECODE=1 -e CMBT_VERBOSE \
+  cmbt-test python3 /repo/console/bt/test_couchmix_bt.py -v "$@"

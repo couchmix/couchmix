@@ -1,5 +1,5 @@
 """couchmix-system: the box itself. A small service like
-couchmix-input: it keeps the display in a good mode, the sound on HDMI at
+couchmix-input: it keeps the display in a good mode, the audio output at
 the player's volume, restarts and shuts down the console, joins Wi-Fi
 (network.py), and knows its versions and health, so the
 launcher only needs a socket.
@@ -16,6 +16,7 @@ whenever something in them changes:
                "error": null | why there's no list of outputs,
                "screen": {"off_s": 900, "power": "on" | "off"}},
    "sound": {"volume": 80, "muted": false, "step": 5, "output": sink description | null,
+             "output_kind": "bluetooth" | "display" | "builtin" | "usb" | null,
              "error": null | "No TV audio output." | "PipeWire isn't answering."},
    "device": {board, family, arch, form_factor, model, install_method, power, audio, display,
               input, diagnostics, gpus, hardware_warnings},
@@ -226,7 +227,7 @@ from . import announce, devhelper, devmode, display, edid, handheld, hardware, i
 from .device import load_profile
 from .display import TRIAL_S, Display, Randr, Wlopm
 from .settings import Settings, screen_off_ok
-from .sound import STEP, Sound, Wpctl
+from .sound import Sound, Wpctl
 
 GAME_STATES = ("launching", "running", "paused")
 FRONT_STATES = ("launching", "running")  # a game on the screen: the outputs go on
@@ -456,7 +457,8 @@ class Service:
                                dockable=self.profile["display"]["dockable"],
                                internal_transform=self.profile["display"].get("internal_transform", "90"))
         self.audio = audio or Wpctl(run)
-        self.sound = Sound(self.audio, self.settings, self.log, policy=self.profile["audio"]["policy"])
+        self.sound = Sound(self.audio, self.settings, self.log, policy=self.profile["audio"]["policy"],
+                           bluetooth=self.profile["audio"]["bluetooth"])
         self.battery = handheld.Battery(
             enabled=self.profile["power"]["has_battery"],
             sys_root=getattr(args, "power_supply", None) or "/sys/class/power_supply",
@@ -772,13 +774,9 @@ class Service:
             self.after(handheld.BATTERY_EVERY_S, self.battery_poll)
 
     def on_volume_key(self, step):
-        value = max(0, min(100, self.sound.want["volume"] + step * STEP))
-        before = self.sound.want["volume"], self.sound.want["muted"]
-        self.sound.change(volume=value)
+        changed = self.sound.change(step=step)
         self.volume_key_seq += 1
-        ticked = (self.sup_state not in FRONT_STATES
-                  and before != (self.sound.want["volume"], self.sound.want["muted"])
-                  and self.sound.tick())
+        ticked = self.sup_state not in FRONT_STATES and changed and self.sound.tick()
         self.log("volume_key", step=step, volume=self.sound.want["volume"],
                  muted=self.sound.want["muted"], ticked=ticked)
         self.publish()
@@ -1452,14 +1450,11 @@ class Service:
             step = msg.get("step")
             if not isinstance(step, int) or isinstance(step, bool):
                 return {"ok": False, "error": "volume takes an integer step"}
-            value = max(0, min(100, self.sound.want["volume"] + step * STEP))
-            before = self.sound.want["volume"], self.sound.want["muted"]
-            self.sound.change(volume=value)
             # A tick at the new level, if it moved.
-            ticked = before != (self.sound.want["volume"], self.sound.want["muted"]) and self.sound.tick()
+            ticked = self.sound.change(step=step) and self.sound.tick()
             return {"ok": True, "volume": self.sound.want["volume"], "ticked": ticked}
         if cmd == "mute":
-            self.sound.change(muted=not self.sound.want["muted"])
+            self.sound.change(toggle=True)
             return {"ok": True, "muted": self.sound.want["muted"]}
         if cmd == "brightness":
             step = msg.get("step")

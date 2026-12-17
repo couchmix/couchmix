@@ -8,6 +8,12 @@ whole life, because the adapter only keeps bonds while an agent is registered
 (or Pairable is on). Talks to the launcher over a Unix socket using one JSON
 object per line, like the supervisor does.
 
+On boards with Bluetooth playback, audio_scan_start reports classic
+headphones and speakers without pairing. Only an explicit address can start
+an audio pairing. Selecting a new output releases the previous one once
+connected. At boot the last active trusted output gets one attempt, which
+yields to any new pairing or discovery session.
+
 Pads pair only when someone asks: there's no discovery outside a pair or
 scan session. The launcher's pairing screen, like the Switch's, runs a multi
 session for as long as it's open. Its discovery runs in
@@ -66,7 +72,13 @@ ends, as before.
 
 Commands (client -> manager):
   {"cmd": "status"}
-  {"cmd": "list"}                      paired pads
+  {"cmd": "list"}                      paired/trusted pads and audio devices, separately
+  {"cmd": "audio_scan_start"}          burst discovery until audio_scan_stop, selection,
+                                       controller pairing or client hangup. No auto-pair.
+  {"cmd": "audio_scan_stop"}
+  {"cmd": "pair_device", "address": ...}
+  {"cmd": "connect", "address": ...}   select one audio device; connected or failed follows
+  {"cmd": "disconnect", "address": ...}
   {"cmd": "pair_start", "multi": true, "transport": ..., "rssi_min": -85,
    "burst_on": 5, "burst_off": 10, "idle_on": 1.5, "idle_off": 58.5, "fast_for": 120}
                                        the pairing screen: pair every gamepad
@@ -95,16 +107,16 @@ Commands (client -> manager):
 
 Events (manager -> every client):
   {"event": "discovering", "session": 1, "on": true, "transport": "bredr"}
-  {"event": "found", "session": 1, "address": ..., "name": ..., "icon": ...,
+  {"event": "found", "session": 1, "address": ..., "name": ..., "icon": ..., "kind": "gamepad|audio|other",
    "class": "0x002508", "rssi": -52, "paired": false,
-   "verdict": "candidate|not_gamepad|weak_signal|connected"}
+   "verdict": "candidate|audio_candidate|not_gamepad|not_audio|weak_signal|connected"}
   {"event": "pairing", "session": 1, "address": ..., "name": ..., "rssi": ...}
   {"event": "paired", "session": 1, "address": ..., "name": ..., "bonded": true}
   {"event": "failed", "session": 1, "reason": ..., "address": ..., "error": ..., "detail": ...}
-  {"event": "session_done", "session": 1, "mode": "pair|scan", "result": ..., "address": ..., "found": [...]}
+  {"event": "session_done", "session": 1, "mode": "pair|scan|audio_scan|pair_device|connect", "result": ..., "address": ..., "found": [...]}
       a multi session's also has "multi": true and "paired": [addresses]
-  {"event": "connected" | "disconnected", "address": ..., "name": ..., "icon": ...}
-  {"event": "forgotten", "address": ..., "name": ...,
+  {"event": "connected" | "disconnected", "address": ..., "name": ..., "icon": ..., "kind": ...}
+  {"event": "forgotten", "address": ..., "name": ..., "kind": ...,
    "reason": "forget|repair|unpaired|removed"}
   {"event": "prompt", "id": 3, "request": "authorize_service|authorization|confirmation",
    "address": ..., "name": ..., "icon": ..., "uuid": ..., "passkey": ..., "timeout": 30}
@@ -195,10 +207,12 @@ import asyncio
 import json
 import math
 import os
+from pathlib import Path
 import signal
 import socket
 import stat
 import sys
+import tempfile
 import threading
 import time
 
@@ -214,6 +228,11 @@ OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
 AGENT_PATH = "/couchmix/bt/agent"
 
 GAMEPAD_ICON = "input-gaming"
+A2DP_SINK_UUID = "0000110b-0000-1000-8000-00805f9b34fb"
+AUDIO_ICONS = frozenset(("audio-headphones", "audio-headset", "audio-speakers", "audio-card"))
+AUDIO_MAJOR_CLASS = 0x04
+AUDIO_OUTPUT_CLASSES = (0x01, 0x02, 0x05, 0x06, 0x07, 0x08, 0x0a)
+AUDIO_TARGETS = ("pair_device", "connect")
 HID_UUID = "00001124-0000-1000-8000-00805f9b34fb"
 TRANSPORTS = ("bredr", "auto", "le")
 REJECTED = "org.bluez.Error.Rejected"
@@ -431,8 +450,23 @@ class Device:
         c = self.props.get("Class")
         return None if c is None else f"0x{c:06x}"
 
+    @property
+    def a2dp_sink(self):
+        return any(uuid.lower() == A2DP_SINK_UUID for uuid in self.props.get("UUIDs", ()))
+
+    @property
+    def kind(self):
+        if self.icon == GAMEPAD_ICON:
+            return "gamepad"
+        # Before SDP completes, classic inquiry often has only Class of Device.
+        cod = self.props.get("Class") or 0
+        if (self.a2dp_sink or self.icon in AUDIO_ICONS or
+                ((cod >> 8) & 0x1f == AUDIO_MAJOR_CLASS and (cod >> 2) & 0x3f in AUDIO_OUTPUT_CLASSES)):
+            return "audio"
+        return "other"
+
     def summary(self):
-        return {"address": self.address, "name": self.name, "icon": self.icon,
+        return {"kind": self.kind, "address": self.address, "name": self.name, "icon": self.icon,
                 "connected": self.connected, "paired": self.paired, "bonded": self.bonded,
                 "trusted": self.trusted, "battery": self.battery}
 
@@ -901,6 +935,9 @@ class BluezBackend:
     async def connect(self, address):
         await self.call(self.dev_path(address), DEVICE, "Connect", timeout=self.args.pair_call_timeout)
 
+    async def connect_audio_profile(self, address):
+        await self.call(self.dev_path(address), DEVICE, "ConnectProfile", "s", [A2DP_SINK_UUID])
+
     async def remove(self, address):
         await self.call(self.adapter_path, ADAPTER, "RemoveDevice", "o", [self.dev_path(address)])
 
@@ -1010,7 +1047,11 @@ class FakeBackend:
 
     async def start_discovery(self, transport, first=True):
         self.discovering = True
-        if not self.advertising and first:
+        if first and self.core.session.mode == "audio_scan" and not self.advertising:
+            self.advertising.append({"after": 0.8, "Address": "E4:17:D8:00:03:01",
+                                     "Name": "Studio Headphones", "Icon": "audio-headphones",
+                                     "UUIDs": [A2DP_SINK_UUID], "RSSI": -45})
+        elif not self.advertising and first:
             self.seq += 1
             self.advertising.append({"after": 2.0, "Address": f"E4:17:D8:00:01:{self.seq:02X}",
                                      "Name": "Pro Controller", "Icon": GAMEPAD_ICON,
@@ -1059,6 +1100,9 @@ class FakeBackend:
             raise BtError("org.bluez.Error.Failed", "br-connection-create-socket")
         self.update(dev, Connected=True)
 
+    async def disconnect(self, address):
+        self.update(self.devices[address], Connected=False)
+
     async def remove(self, address):
         dev = self.devices.pop(address)
         self.core.on_device_removed(dev)
@@ -1089,7 +1133,7 @@ class FakeBackend:
                 "Address": address or f"E4:17:D8:00:02:{self.seq:02X}",
                 "Name": msg.get("name", "Pro Controller"), "Icon": msg.get("icon", GAMEPAD_ICON),
                 "Class": int(msg.get("class", 0x002508)), "RSSI": int(msg.get("rssi", -55)),
-                "pair_error": msg.get("pair_error")})
+                "UUIDs": msg.get("uuids", []), "pair_error": msg.get("pair_error")})
             if self.discovering:  # a pairing screen that's open already hears it
                 pad = self.advertising[-1]
                 self.later(pad.pop("after"), self.appear, pad, True)
@@ -1161,7 +1205,7 @@ class Session:
         self.seen = {}           # address -> what discovery reported in this session
         self.candidates = asyncio.Queue()  # addresses; None wakes a multi session
         self.queued = set()      # a multi session's addresses in candidates
-        self.target = None       # the pad being paired
+        self.target = None       # the device being paired or connected
         self.repaired = set()
         self.fresh = {}          # address -> stale pairings removed in this multi session
         self.paired = []         # a multi session's pads, in order
@@ -1253,7 +1297,23 @@ class Manager:
         self.session_seq = 0
         self.prompts = {}
         self.prompt_seq = 0
-        self.announced = set()          # pads we last reported as connected
+        self.announced = {}             # address -> kind, survives loss of the BlueZ object
+        self.audio_path = Path(args.results) / "bt-audio.json"
+        self.last_audio = None
+        self.audio_loss = None
+        self.boot_connect = None
+        self.boot_checked = False
+        self.boot_deadline = time.monotonic() + 15
+        self.audio_enabled = backend.name == "fake"
+        if backend.name == "bluez":
+            # The shared loader also identifies older images by release or DT.
+            # A missing loader or unusable profile leaves only controllers on.
+            try:
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "runner"))
+                from device_profile import load_profile
+                self.audio_enabled = load_profile()["audio"]["bluetooth"] is True
+            except (ImportError, OSError, ValueError, KeyError, TypeError) as e:
+                self.log("audio_profile_failed", detail=str(e))
         self.removing = {}              # address -> our RemoveDevice calls in flight
         self.removed_at = {}            # address -> when our last RemoveDevice returned
         self.input_watch = {}           # address -> (connection number, when) awaiting its input check
@@ -1290,7 +1350,11 @@ class Manager:
             print(f"couchmix-bt: {kind} {json.dumps(fields)}", flush=True)
 
     def emit(self, event, quiet=False, **fields):
-        self.log("event", quiet=quiet, event=event, **fields)
+        # "kind" is already the record type in the local event log.
+        logged = fields.copy()
+        if "kind" in logged:
+            logged["device_kind"] = logged.pop("kind")
+        self.log("event", quiet=quiet, event=event, **logged)
         line = (json.dumps({"event": event, **fields}) + "\n").encode()
         for w in list(self.clients):
             self.send(w, line)
@@ -1308,14 +1372,18 @@ class Manager:
         if up:
             # Pads already connected at start (or after a bluetoothd restart)
             # aren't news, and hold no discovery: they were set up long ago.
-            self.announced = {d.address for d in self.backend.devices.values() if d.paired and d.connected}
+            self.announced = {d.address: d.kind for d in self.backend.devices.values() if d.paired and d.connected}
             for address in sorted(self.announced):
-                self.watch_input(self.backend.devices[address], fresh=False)
-                self.set_link_timeout(self.backend.devices[address])
+                if self.announced[address] == "gamepad":
+                    self.watch_input(self.backend.devices[address], fresh=False)
+                    self.set_link_timeout(self.backend.devices[address])
+            self.reconnect_audio()
         else:
+            if self.boot_connect:
+                self.boot_connect.cancel()
             self.input_watch.clear()
             for address in sorted(self.announced):
-                self.emit("disconnected", address=address)
+                self.emit("disconnected", address=address, kind=self.announced[address])
             self.announced.clear()
             s = self.session
             if s and not s.multi:
@@ -1347,6 +1415,9 @@ class Manager:
         return time.monotonic() - self.removed_at.get(address, float("-inf")) < 5.0
 
     def on_device_added(self, dev):
+        # A USB adapter and its saved devices can arrive after bluetoothd.
+        if dev.address == self.last_audio and not self.boot_checked:
+            self.reconnect_audio()
         self.check_connected(dev)
         self.observe(dev, dev.props)
 
@@ -1355,8 +1426,19 @@ class Manager:
             if not self.expected_removal(dev.address):
                 # A pad that sends a virtual cable unplug makes BlueZ drop
                 # its bond, with nobody asking.
-                self.emit("forgotten", address=dev.address, name=dev.name, reason="unpaired")
+                self.emit("forgotten", kind=dev.kind, address=dev.address, name=dev.name, reason="unpaired")
         self.connection_changed(dev, before, changed)
+        if self.last_audio == dev.address and not self.stopping:
+            if changed.get("Paired") is False:
+                self.remember_audio(None)
+            elif changed.get("Connected") is False and before.get("Connected"):
+                # bluetoothd can drop the ACL before our SIGTERM on shutdown.
+                # Allow a short interruption before retiring an idle output.
+                if self.audio_loss:
+                    self.audio_loss.cancel()
+                self.audio_loss = asyncio.get_running_loop().call_later(15, self.audio_disconnected, dev)
+            elif not self.boot_checked:
+                self.reconnect_audio()
         self.check_connected(dev)
         self.observe(dev, changed)
 
@@ -1367,7 +1449,7 @@ class Manager:
     def connection_changed(self, dev, before, changed):
         """A gamepad's connection is changing: hold discovery. While its
         driver sets it up too, when check_pad is there to say it's done."""
-        if dev.icon != GAMEPAD_ICON:
+        if dev.kind != "gamepad":
             return
         if "Connected" in changed and bool(changed["Connected"]) != bool(before.get("Connected")):
             if changed["Connected"]:
@@ -1432,10 +1514,12 @@ class Manager:
         self.expect_back.discard(dev.address)
         self.unhold(dev.address)
         if dev.address in self.announced:
-            self.announced.discard(dev.address)
-            self.emit("disconnected", address=dev.address, name=dev.name, icon=dev.icon)
+            self.announced.pop(dev.address, None)
+            self.emit("disconnected", kind=dev.kind, address=dev.address, name=dev.name, icon=dev.icon)
         if not self.expected_removal(dev.address) and dev.paired:
-            self.emit("forgotten", address=dev.address, name=dev.name, reason="removed")
+            if self.backend.ready and self.last_audio == dev.address:
+                self.remember_audio(None)
+            self.emit("forgotten", kind=dev.kind, address=dev.address, name=dev.name, reason="removed")
         if self.session:
             self.session.seen.pop(dev.address, None)
             if not self.expected_removal(dev.address) and dev.paired:
@@ -1449,28 +1533,31 @@ class Manager:
 
     def check_connected(self, dev):
         s = self.session
-        if s and s.target == dev.address and s.state in ("pairing", "connecting"):
+        if s and s.target == dev.address and (s.mode in AUDIO_TARGETS or s.state in ("pairing", "connecting")):
             return  # the session reports its own pad once it's done with it
         up = dev.connected and dev.paired
         if up and dev.address not in self.announced:
-            self.announced.add(dev.address)
-            self.emit("connected", address=dev.address, name=dev.name, icon=dev.icon)
-            self.watch_input(dev)
-            self.set_link_timeout(dev)
+            self.announced[dev.address] = dev.kind
+            if dev.kind == "audio" and dev.trusted:
+                self.remember_audio(dev.address)
+            self.emit("connected", kind=dev.kind, address=dev.address, name=dev.name, icon=dev.icon)
+            if dev.kind == "gamepad":
+                self.watch_input(dev)
+                self.set_link_timeout(dev)
             if s and s.multi:
                 s.liven()  # a player's here, and may have a new pad to pair too
         elif not dev.connected and dev.address in self.announced:
-            self.announced.discard(dev.address)
+            self.announced.pop(dev.address, None)
             self.input_watch.pop(dev.address, None)
             self.link_timeouts.pop(dev.address, None)
-            self.emit("disconnected", address=dev.address, name=dev.name, icon=dev.icon)
+            self.emit("disconnected", kind=dev.kind, address=dev.address, name=dev.name, icon=dev.icon)
 
     # ── a gamepad's link supervision timeout ──
     def set_link_timeout(self, dev):
         """A gamepad just connected (or was connected at start): its link
         drops after --link-timeout seconds of silence, not the spec's 20."""
         if (self.args.link_timeout <= 0 or self.args.read_only or self.backend.name != "bluez"
-                or dev.icon != GAMEPAD_ICON):
+                or dev.kind != "gamepad"):
             return
         self.spawn(self.link_timeout(dev.address, dev.name), "link_timeout")
 
@@ -1518,7 +1605,7 @@ class Manager:
     def watch_input(self, dev, fresh=True):
         """It just connected (fresh), or was connected when this service
         started: check its driver sets it up, and that it talks."""
-        if not self.checks_pads() or dev.icon != GAMEPAD_ICON:
+        if not self.checks_pads() or dev.kind != "gamepad":
             return
         self.input_seq += 1
         self.input_watch[dev.address] = (self.input_seq, time.monotonic())
@@ -1696,12 +1783,15 @@ class Manager:
     def verdict(self, s, dev):
         if dev.connected:
             return "connected"   # already in use, not in pairing mode
-        if dev.icon != GAMEPAD_ICON:
+        if s.mode == "audio_scan":
+            if dev.kind != "audio":
+                return "not_audio"
+        elif dev.kind != "gamepad":
             return "not_gamepad"
         rssi = s.seen[dev.address]["rssi"]
         if s.rssi_min is not None and rssi < s.rssi_min:
             return "weak_signal"
-        return "candidate"
+        return "audio_candidate" if s.mode == "audio_scan" else "candidate"
 
     def may_try(self, s, address):
         """A multi session tries a pad again a while after it failed, a few
@@ -1712,6 +1802,10 @@ class Manager:
     def observe(self, dev, changed):
         s = self.session
         if s and s.discovering:
+            self.observe_in(s, dev, changed)
+        elif s and s.mode == "audio_scan" and dev.address in s.seen and (
+                changed.keys() & {"Name", "Alias", "Icon", "UUIDs", "Class"}):
+            # SDP can finish between bursts.
             self.observe_in(s, dev, changed)
 
     def observe_in(self, s, dev, changed):
@@ -1731,9 +1825,15 @@ class Manager:
             return
         verdict = self.verdict(s, dev)
         news = verdict != seen.get("verdict") or dev.name != seen.get("name")
+        if s.mode == "audio_scan":
+            if changed.keys() & {"Name", "Alias", "Icon", "UUIDs", "Class", "Paired"}:
+                news = True
+            if verdict == "audio_candidate" and seen.get("reported_rssi") != seen["rssi"]:
+                seen["reported_rssi"] = seen["rssi"]
+                news = True
         if news:
             seen.update(verdict=verdict, name=dev.name, icon=dev.icon, cls=dev.cls)
-            self.emit("found", session=s.id, address=dev.address, name=dev.name, icon=dev.icon,
+            self.emit("found", kind=dev.kind, session=s.id, address=dev.address, name=dev.name, icon=dev.icon,
                       **{"class": dev.cls}, rssi=seen["rssi"], paired=dev.paired, verdict=verdict)
         if verdict != "candidate" or s.mode != "pair":
             return
@@ -1814,13 +1914,161 @@ class Manager:
             return None
         return dev
 
+    # ── selected audio output ──
+    def audio_disconnected(self, dev):
+        self.audio_loss = None
+        if (not self.stopping and self.last_audio == dev.address and not dev.connected
+                and self.backend.devices.get(dev.address) is dev and self.backend.ready):
+            self.remember_audio(None)
+
+    def remember_audio(self, address):
+        """Persist just the last active trusted output for the next boot."""
+        if self.audio_loss:
+            self.audio_loss.cancel()
+            self.audio_loss = None
+        if self.args.read_only or not self.audio_enabled or address == self.last_audio:
+            return
+        try:
+            if address is None:
+                self.audio_path.unlink(missing_ok=True)
+            else:
+                tmp = tempfile.NamedTemporaryFile("w", dir=self.audio_path.parent, delete=False)
+                try:
+                    with tmp:
+                        json.dump({"address": address}, tmp)
+                    os.replace(tmp.name, self.audio_path)
+                except OSError:
+                    Path(tmp.name).unlink(missing_ok=True)
+                    raise
+            self.last_audio = address
+            self.boot_checked = True
+        except OSError as e:
+            self.log("audio_state_failed", detail=str(e))
+
+    def reconnect_audio(self):
+        if self.boot_checked or self.args.read_only or not self.audio_enabled:
+            return
+        if self.last_audio is None:
+            for dev in self.backend.devices.values():
+                if dev.kind == "audio" and dev.connected and dev.paired and dev.trusted:
+                    self.boot_checked = True
+                    self.remember_audio(dev.address)
+                    return
+            try:
+                saved = json.loads(self.audio_path.read_text())
+                if isinstance(saved, dict) and isinstance(saved.get("address"), str):
+                    self.last_audio = saved["address"]
+            except (OSError, ValueError):
+                pass
+        if not self.last_audio or self.session or time.monotonic() > self.boot_deadline:
+            self.boot_checked = True
+            return
+        dev = self.backend.devices.get(self.last_audio)
+        if dev and dev.kind == "audio" and dev.paired and dev.trusted:
+            self.boot_checked = True
+            if not dev.connected:
+                self.boot_connect = asyncio.create_task(self.try_audio_once(dev.address))
+
+    async def try_audio_once(self, address):
+        try:
+            await asyncio.wait_for(self.connect_once(address, audio=True), 8)
+        except asyncio.CancelledError:
+            # Cancel the BlueZ operation too. Dropping a D-Bus call doesn't
+            # stop the controller paging a sleeping headset.
+            if not self.stopping and self.backend.ready and address not in self.announced:
+                await self.abort_connect(address)
+        except (BtError, asyncio.TimeoutError) as e:
+            self.log("boot_audio_failed", error=getattr(e, "name", "timeout"))
+            if isinstance(e, asyncio.TimeoutError):
+                await self.abort_connect(address)
+            if self.last_audio == address and self.backend.ready:
+                self.remember_audio(None)
+        finally:
+            self.boot_connect = None
+
+    async def cancel_boot_connect(self):
+        task = self.boot_connect
+        if task:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            if self.boot_connect is task:  # canceled before it started
+                self.boot_connect = None
+
+    async def abort_connect(self, address):
+        try:
+            await asyncio.wait_for(self.backend.disconnect(address), 2)
+        except (BtError, asyncio.TimeoutError):
+            pass
+
+    async def select_audio(self, dev):
+        # With two A2DP sinks, PipeWire would keep the old default. Only
+        # release it once the new output has connected successfully.
+        for other in list(self.backend.devices.values()):
+            if other is not dev and other.kind == "audio" and other.connected:
+                try:
+                    await self.backend.disconnect(other.address)
+                except BtError as e:
+                    if e.short != "NotConnected":
+                        raise
+
+    async def audio_flow(self, s):
+        address = s.target
+        dev = self.backend.devices.get(address)
+        if not dev or dev.kind != "audio":
+            raise SessionFailed("not_audio", address)
+        if s.mode == "pair_device":
+            s.state = "pairing"
+            self.emit("pairing", session=s.id, kind="audio", address=address, name=dev.name)
+            try:
+                await self.bond(address)
+            except BtError as e:
+                if e.short != "AlreadyExists" or dev.connected:
+                    raise SessionFailed("pair_failed", address, e.name, e.text)
+                await self.remove(dev, "repair")
+                # Some adapters drop Device1 entirely. Only the picker may
+                # restart discovery; let it find the device again in that case.
+                dev = await self.wait_device(address, 1.0)
+                if not dev or dev.kind != "audio":
+                    raise SessionFailed("pair_failed", address, e.name, "select the device again")
+                try:
+                    await self.bond(address)
+                except BtError as retry:
+                    raise SessionFailed("pair_failed", address, retry.name, retry.text)
+            bonded = await self.wait_bonded(address)
+            if bonded is False:
+                try:
+                    await self.remove(dev, None)
+                except (BtError, asyncio.TimeoutError) as e:
+                    self.log("remove_failed", address=address, detail=repr(e))
+                raise SessionFailed("not_bonded", address, detail="BlueZ kept no bond")
+        else:
+            s.state = "connecting"
+        if not dev.trusted:
+            await self.backend.set_trusted(address, True)
+        if s.mode == "pair_device":
+            self.emit("paired", session=s.id, kind="audio", address=address, name=dev.name, bonded=bonded)
+        s.state = "connecting"
+        try:
+            await asyncio.wait_for(self.connect(address, audio=True), 20)
+        except asyncio.TimeoutError:
+            raise SessionFailed("connect_failed", address, "timeout", "no answer to Connect")
+        if self.backend.devices.get(address) is not dev or not dev.connected:
+            raise SessionFailed("connect_failed", address, detail="the device went away")
+        await self.select_audio(dev)
+        if not dev.connected:
+            raise SessionFailed("connect_failed", address, detail="the device went away")
+        s.state = "connected"
+        return "connected"
+
     # ── pairing ──
     async def run_session(self, s):
         result = "error"
         try:
             if s.early_cancel:
                 raise asyncio.CancelledError(s.early_cancel)
-            if s.mode == "scan":
+            if s.mode in AUDIO_TARGETS:
+                result = await self.audio_flow(s)
+            elif s.mode == "scan":
                 s.state = "discovering"
                 await self.discover(s, True)
                 await asyncio.sleep(max(0.0, s.deadline - time.monotonic()))
@@ -1852,18 +2100,23 @@ class Manager:
                 except (BtError, asyncio.TimeoutError):
                     pass
             s.discovering = False
+            dev = self.backend.devices.get(s.target) if s.target else None
+            if dev and s.mode in AUDIO_TARGETS and result != "connected":
+                # Pair can leave the ACL link up even when no audio profile
+                # connected. Don't report that as successful playback.
+                if dev.address not in self.announced:
+                    await self.abort_connect(dev.address)
             s.state = "done"
             s.result = result
             if self.session is s:
                 self.session = None
-            dev = self.backend.devices.get(s.target) if s.target else None
-            if dev:
-                self.check_connected(dev)  # the new pad's "connected", held back until now
+            if dev and (s.mode not in AUDIO_TARGETS or result == "connected"):
+                self.check_connected(dev)  # held back until the profile connected
             found = [{"address": a, "name": v.get("name"), "icon": v.get("icon"), "class": v.get("cls"),
                       "rssi": v.get("rssi"), "rssi_max": v.get("rssi_max"), "verdict": v.get("verdict")}
                      for a, v in sorted(s.seen.items(), key=lambda kv: -kv[1]["rssi_max"])]
             done = {"session": s.id, "mode": s.mode, "result": result,
-                    "address": s.target if result == "paired" else None, "found": found}
+                    "address": s.target if result in ("paired", "connected") else None, "found": found}
             if s.multi:
                 done.update(multi=True, paired=list(s.paired))
             self.emit("session_done", **done)
@@ -2142,13 +2395,28 @@ class Manager:
             bonded = bool(dev and dev.bonded)
         return bonded
 
-    async def connect(self, address):
+    async def connect_once(self, address, audio):
+        try:
+            await self.backend.connect(address)
+        except BtError as e:
+            if e.short == "AlreadyConnected":
+                return
+            dev = self.backend.devices.get(address)
+            # A radio failure such as a page timeout takes the regular retry
+            # path. Only try the specific profile for a service error.
+            profile_error = (e.short in ("NotAvailable", "NotSupported", "NotReady") or
+                             (e.short == "Failed" and "profile" in e.text.lower()))
+            if not (audio and dev and dev.a2dp_sink and profile_error):
+                raise
+            await self.backend.connect_audio_profile(address)
+
+    async def connect(self, address, audio=False):
         last = None
         for attempt in range(1, self.args.connect_attempts + 1):
             if address not in self.backend.devices:
                 raise SessionFailed("connect_failed", address, None, "the device went away")
             try:
-                await self.backend.connect(address)
+                await self.connect_once(address, audio)
                 return
             except BtError as e:
                 if e.short == "AlreadyConnected":
@@ -2160,7 +2428,7 @@ class Manager:
             if attempt < self.args.connect_attempts:
                 await asyncio.sleep(self.args.connect_delay)
         raise SessionFailed("connect_failed", address, last.name,
-                            "paired and trusted, but Connect kept failing; the pad may still connect itself")
+                            last.text or "Connect kept failing")
 
     async def remove(self, dev, reason):
         address = dev.address
@@ -2174,7 +2442,7 @@ class Manager:
                 del self.removing[address]
             self.removed_at[address] = time.monotonic()
         if reason and (was_paired or reason == "forget"):
-            self.emit("forgotten", address=address, name=dev.name, reason=reason)
+            self.emit("forgotten", kind=dev.kind, address=address, name=dev.name, reason=reason)
 
     # ── prompts ──
     async def agent_request(self, kind, address, **fields):
@@ -2186,6 +2454,8 @@ class Manager:
         if s and s.target == address and s.state in ("pairing", "connecting"):
             # Our own pairing: BlueZ asks while it bonds, or when the pad
             # opens its HID channels before Trusted is set.
+            if s.mode in AUDIO_TARGETS and (s.canceling or kind in ("pin_code", "passkey")):
+                return False
             self.log("agent_auto_accept", request=kind, address=address, mode=s.mode)
             return True
         if kind in ("pin_code", "passkey"):
@@ -2196,6 +2466,9 @@ class Manager:
         # BlueZ can ask about a device before its InterfacesAdded reaches
         # us (a DualShock 4 just plugged in): give it a moment, for the name.
         dev = await self.wait_device(address, 1.0)
+        if dev and dev.kind == "audio":
+            # Incoming audio pairing must never bypass explicit selection.
+            return False
         self.prompt_seq += 1
         p = Prompt(self.prompt_seq, kind, address, self.args.prompt_timeout)
         self.prompts[p.id] = p
@@ -2245,21 +2518,26 @@ class Manager:
 
     # ── commands ──
     async def start_session(self, mode, msg, client=None):
-        multi = msg.get("multi", False) if mode == "pair" else False
+        multi = msg.get("multi", False) if mode == "pair" else mode == "audio_scan"
         if not isinstance(multi, bool):
             return {"ok": False, "error": "multi must be true or false"}
         if self.stopping:
             # The launcher asks again when its session ends, and ours just
             # did: started now, a session would only die with the process.
             return {"ok": False, "error": "couchmix-bt is stopping"}
+        await self.cancel_boot_connect()
         s = self.session
+        if s and s.mode == "audio_scan" and (mode == "pair" or mode in AUDIO_TARGETS):
+            s.cancel()
         if s and s.task and (s.canceling or s.state in ("stopping", "done")):
             # One on its way out, as when the pairing screen closes and opens
             # again at once: wait for its session_done rather than refuse.
             await asyncio.wait([s.task], timeout=10)
             s = self.session
         if s:
-            if multi and s.multi:
+            if mode in AUDIO_TARGETS:
+                return {"ok": False, "error": "busy"}
+            if multi and s.multi and mode == s.mode:
                 # The launcher asking again (it reconnected, say): it's
                 # theirs now, and ends when they hang up.
                 s.owner = client
@@ -2268,10 +2546,14 @@ class Manager:
             return {"ok": False, "error": f"a {s.mode} session is running", "session": s.describe()}
         if not self.backend.ready and not multi:
             return {"ok": False, "error": "no bluetooth adapter"}  # a multi session waits for one
-        transport = msg.get("transport", self.args.transport)
+        transport = msg.get("transport", "bredr" if mode == "audio_scan" else self.args.transport)
+        if mode == "audio_scan" and transport not in ("bredr", "auto"):
+            return {"ok": False, "error": "audio transport must be bredr or auto"}
         if transport not in TRANSPORTS:
             return {"ok": False, "error": f"transport must be one of {', '.join(TRANSPORTS)}"}
-        if mode == "scan":
+        if mode in AUDIO_TARGETS:
+            window = rssi_min = None
+        elif mode == "scan":
             raw_window = msg.get("seconds", self.args.scan_seconds)
             if (isinstance(raw_window, bool) or not isinstance(raw_window, (int, float))
                     or not math.isfinite(raw_window) or raw_window <= 0):
@@ -2305,9 +2587,11 @@ class Manager:
         self.session_seq += 1
         s = Session(self.session_seq, mode, transport, rssi_min, window, multi, client if multi else None,
                     tuple(float(v) for v in burst))
+        if mode in AUDIO_TARGETS:
+            s.target = msg["address"].upper()
         self.session = s
         s.task = asyncio.ensure_future(self.run_session(s))
-        return {"ok": True, "session": s.describe()}
+        return {"ok": True, "session": s.describe(), **({"address": s.target} if s.target else {})}
 
     async def handle(self, msg, client=None):
         cmd = msg.get("cmd")
@@ -2327,8 +2611,52 @@ class Manager:
                     "prompts": [{"id": p.id, "request": p.kind, "address": p.address}
                                 for p in self.prompts.values()]}
         if cmd == "list":
-            pads = [d.summary() for d in self.backend.devices.values() if d.paired or d.trusted]
-            return {"ok": True, "pads": sorted(pads, key=lambda p: (p["name"] or "", p["address"]))}
+            saved = sorted((d for d in self.backend.devices.values() if d.paired or d.trusted),
+                           key=lambda d: (d.name or "", d.address))
+            return {"ok": True, "pads": [d.summary() for d in saved if d.kind == "gamepad"],
+                    "audio": [d.summary() for d in saved if d.kind == "audio"]}
+        if cmd == "audio_scan_stop":
+            if not self.session or self.session.mode != "audio_scan":
+                return {"ok": False, "error": "no audio scan"}
+            self.session.cancel()
+            return {"ok": True}
+        if cmd in ("audio_scan_start", "pair_device", "connect", "disconnect"):
+            if self.args.read_only:
+                return {"ok": False, "error": "read-only"}
+            if not self.audio_enabled:
+                return {"ok": False, "error": "Bluetooth audio disabled"}
+            if cmd == "audio_scan_start":
+                return await self.start_session("audio_scan", msg, client)
+            address = str(msg.get("address", "")).upper()
+            dev = self.backend.devices.get(address)
+            if not dev or dev.kind != "audio":
+                return {"ok": False, "error": "no such audio device"}
+            if cmd == "connect" and not dev.paired:
+                return {"ok": False, "error": "device is not paired"}
+            if cmd != "disconnect":
+                if self.session and self.session.mode in AUDIO_TARGETS:
+                    return {"ok": False, "error": "busy"}
+                if dev.connected and dev.paired:
+                    await self.cancel_boot_connect()
+                    if self.session and self.session.mode == "audio_scan":
+                        self.session.cancel()
+                    if not dev.trusted:
+                        await self.backend.set_trusted(address, True)
+                    await self.select_audio(dev)
+                    self.remember_audio(address)
+                    return {"ok": True, "address": address, "connected": True}
+                return await self.start_session(cmd, msg, client)
+            if self.session and self.session.target == address:
+                return {"ok": False, "error": "busy"}
+            if address == self.last_audio:
+                await self.cancel_boot_connect()
+                self.remember_audio(None)
+            try:
+                await self.backend.disconnect(address)
+            except BtError as e:
+                if e.short != "NotConnected":
+                    return {"ok": False, "error": e.name, "detail": e.text}
+            return {"ok": True}
         if cmd == "pair_start":
             if self.args.read_only:
                 return {"ok": False, "error": "read-only: use scan"}
@@ -2363,6 +2691,14 @@ class Manager:
             s = self.session
             if s and s.target == address and not s.multi:
                 s.cancel()  # a multi session's pad just fails, and the session goes on
+                if s.mode in AUDIO_TARGETS:
+                    await s.task
+            if address == self.last_audio:
+                await self.cancel_boot_connect()
+                self.remember_audio(None)
+            if address not in self.backend.devices:
+                self.emit("forgotten", kind=dev.kind, address=address, name=dev.name, reason="forget")
+                return {"ok": True}
             try:
                 await self.remove(dev, "forget")
             except BtError as e:
@@ -2451,6 +2787,8 @@ class Manager:
                 self.log("bus_lost", detail="the system bus connection closed")
             self.stopping = True
             s = self.session
+            if self.boot_connect:
+                self.boot_connect.cancel()
             if s and s.task:
                 s.cancel()
                 await asyncio.gather(s.task, return_exceptions=True)

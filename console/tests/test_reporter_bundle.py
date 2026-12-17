@@ -161,6 +161,27 @@ class Bundle(Files):
         for secret in ("Café", "DO-NOT-SEND", "Alice", "aa:bb", "10.0.0.1", "fe80::", "private.local"):
             self.assertNotIn(secret, payload)
 
+    def test_bluetooth_audio_keeps_device_names_and_addresses_private(self):
+        name, address = "Jane's AirPods", "11:22:33:44:55:66"
+        device = dict(name=name, address=address, device_kind="audio")
+        self.logs("launcher.jsonl", dict(kind="screen", screen="audiopair", t=100, **device))
+        events = ("found", "pairing", "connected", "failed", "forgotten", "session_done",
+                  "audio_profile_failed", "audio_state_failed", "boot_audio_failed")
+        self.logs("bt-events.jsonl", *(dict(kind="event", event=kind, t=101 + n, **device,
+                                           detail=name, error=address, found=[device])
+                                       for n, kind in enumerate(events)))
+        report = self.build(system={"sound": {"output_kind": "bluetooth", "output": name,
+                                               "sink": "bluez_output." + address}})
+        context, timeline, _ = report
+        self.assertEqual(context["sound"], {"kind": "bluetooth"})
+        self.assertEqual(timeline[0]["screen"], "audiopair")
+        self.assertEqual([row["kind"] for row in timeline[1:]], list(events))
+        for secret in (name, address):
+            self.assertNotIn(secret, json.dumps(report))
+            self.assertEqual(bundle._sound({"output_kind": secret, "output": "HDMI"}), {"kind": "hdmi"})
+        self.assertEqual(bundle._sound({"output_kind": "bluetooth", "output": "USB speaker"}),
+                         {"kind": "bluetooth"})
+
     def test_timeline_joins_five_sources_skips_private_events_and_malformed_input(self):
         private = "11:22:33:44:55:66"
         self.logs("events.jsonl.1", {"kind": "launch", "t": 79}, {"kind": "launched", "t": 92, "cart": private})

@@ -39,9 +39,17 @@ class SettingsFile(unittest.TestCase):
         self.assertEqual(load(self.path), {"display": {"overrides": {"TV": "1280x720@60000"},
                                                        "screen_off_s": 300},
                                            "power": {"sleep_s": 900, "poweroff_s": 0},
-                                           "sound": {"volume": 40, "muted": False}})
+                                           "sound": {"volume": 40, "muted": False,
+                                                     "bluetooth": {"volume": 50, "muted": False}}})
         self.write(json.dumps({"sound": {"volume": 300, "muted": True}}))
-        self.assertEqual(load(self.path)["sound"], {"volume": 80, "muted": True})
+        self.assertEqual(load(self.path)["sound"], {**DEFAULTS["sound"], "muted": True})
+
+    def test_bluetooth_levels_are_independent_and_sanitized(self):
+        for bad in (None, "yes", {"volume": 101, "muted": 1}, {"volume": True, "muted": "no"}):
+            self.write(json.dumps({"sound": {"volume": 100, "muted": True, "bluetooth": bad}}))
+            self.assertEqual(load(self.path)["sound"]["bluetooth"], {"volume": 50, "muted": False})
+        self.write('{"sound": {"volume": 100, "bluetooth": {"volume": 34, "muted": true}}}')
+        self.assertEqual(load(self.path)["sound"]["bluetooth"], {"volume": 35, "muted": True})
 
     def test_stick_lights_settings_sanitized(self):
         self.write(json.dumps({
@@ -90,10 +98,12 @@ class SettingsFile(unittest.TestCase):
         s.data["sound"]["volume"] = 35
         s.save()
         s.data["sound"]["muted"] = True
+        s.data["sound"]["bluetooth"]["volume"] = 20
         s.data["display"]["screen_off_s"] = 60
         s.save()
         self.assertTrue(s.flush())
-        self.assertEqual(load(self.path)["sound"], {"volume": 35, "muted": True})
+        self.assertEqual(load(self.path)["sound"], {"volume": 35, "muted": True,
+                                                   "bluetooth": {"volume": 20, "muted": False}})
         self.assertEqual(load(self.path)["display"], {"overrides": {}, "screen_off_s": 60})
         self.assertEqual(os.listdir(os.path.dirname(self.path)), ["settings.json"], "no temporary file left")
 

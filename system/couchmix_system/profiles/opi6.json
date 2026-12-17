@@ -25,6 +25,7 @@
     "method": "disk"
   },
   "audio": {
+    "bluetooth": false,
     "policy": "display_first"
   },
   "display": {

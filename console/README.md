@@ -236,6 +236,16 @@ back to fast bursts and lets pads that failed try again), `forget` and
 `answer` (for prompts). Its docstring has the full protocol. Everything it sees, including every RSSI reading during a
 pairing or scan session, goes to `bt-events.jsonl` in the results directory.
 
+The `list` command returns saved controllers in `pads` and headphones and
+speakers in `audio`. On boards with `audio.bluetooth`, `audio_scan_start`
+reports nearby audio candidates in bursts. The search stops on
+`audio_scan_stop`, controller pairing, selection or client disconnect.
+Only an explicit `pair_device` request starts an audio pairing. Use
+`connect`, `disconnect` or `forget` with a saved device's address.
+Selecting a new output disconnects the previous one once the new one is
+ready. At startup, the manager tries the last active trusted output once.
+Discovery or explicit selection takes priority over that attempt.
+
 Nothing scans unless someone asks. The launcher's pairing screen sends
 `{"cmd": "pair_start", "multi": true}` when it opens: couchmix-bt runs
 discovery in bursts and pairs, trusts and connects every gamepad in

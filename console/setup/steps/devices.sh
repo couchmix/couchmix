@@ -77,3 +77,23 @@ step_no_audio_capture() {
     "$CONSOLE/setup/pipewire/50-couchmix-game-bus.conf" \
     /etc/pipewire/pipewire.conf.d/50-couchmix-game-bus.conf
 }
+
+step_bluetooth_audio() {
+  say "Bluetooth playback and headset media keys"
+  install -D -o root -g root -m 644 \
+    "$CONSOLE/setup/udev/66-couchmix-bt-avrcp.rules" \
+    /etc/udev/rules.d/66-couchmix-bt-avrcp.rules
+  install -D -o root -g root -m 644 \
+    "$CONSOLE/setup/wireplumber/50-couchmix-bt-audio.conf" \
+    /etc/wireplumber/wireplumber.conf.d/50-couchmix-bt-audio.conf
+  # The SPA plugin is in the common Debian base. Only expose audio
+  # endpoints on boards cleared to share the radio with gamepads.
+  local enabled
+  enabled=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["audio"]["bluetooth"])' \
+    "$CM_REPO/image/boards/$BOARD/device.json")
+  if [[ $enabled != True ]]; then
+    install -D -o root -g root -m 644 \
+      "$CONSOLE/setup/wireplumber/51-couchmix-bt-disabled.conf" \
+      /etc/wireplumber/wireplumber.conf.d/51-couchmix-bt-disabled.conf
+  fi
+}

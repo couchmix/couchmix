@@ -2,7 +2,7 @@
 
   {"display": {"overrides": {"<EDID name>": "1280x720@60000"},
                "screen_off_s": 300},
-   "sound": {"volume": 80, "muted": false},
+   "sound": {"volume": 80, "muted": false, "bluetooth": {"volume": 50, "muted": false}},
    "power": {"sleep_s": 900, "poweroff_s": 0}}
 
 After screen_off_s of inactivity, the launcher turns off the display output.
@@ -24,7 +24,7 @@ import re
 import threading
 
 DEFAULTS = {"display": {"overrides": {}, "screen_off_s": 300},
-            "sound": {"volume": 80, "muted": False},
+            "sound": {"volume": 80, "muted": False, "bluetooth": {"volume": 50, "muted": False}},
             "power": {"sleep_s": 900, "poweroff_s": 0}}
 
 
@@ -65,11 +65,14 @@ def load(path, log=None):
     if isinstance(br, (int, float)) and not isinstance(br, bool) and 5 <= br <= 100:
         data["display"]["brightness"] = max(5, min(100, int(round(br / 5)) * 5))
     sound = saved.get("sound") if isinstance(saved.get("sound"), dict) else {}
-    vol = sound.get("volume")
-    if isinstance(vol, (int, float)) and not isinstance(vol, bool) and 0 <= vol <= 100:
-        data["sound"]["volume"] = int(round(vol / 5)) * 5
-    if isinstance(sound.get("muted"), bool):
-        data["sound"]["muted"] = sound["muted"]
+    for src, dst in ((sound, data["sound"]), (sound.get("bluetooth"), data["sound"]["bluetooth"])):
+        if not isinstance(src, dict):
+            continue
+        vol = src.get("volume")
+        if isinstance(vol, (int, float)) and not isinstance(vol, bool) and 0 <= vol <= 100:
+            dst["volume"] = int(round(vol / 5)) * 5
+        if isinstance(src.get("muted"), bool):
+            dst["muted"] = src["muted"]
     pwr = saved.get("power") if isinstance(saved.get("power"), dict) else {}
     if screen_off_ok(pwr.get("sleep_s")):
         data["power"]["sleep_s"] = pwr["sleep_s"]

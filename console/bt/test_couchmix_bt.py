@@ -50,6 +50,9 @@ TEST_IFACE = "com.couchmix.Test"
 AGENT_PATH = "/couchmix/bt/agent"
 ADAPTER_PATH = "/org/bluez/hci0"
 HID_UUID = "00001124-0000-1000-8000-00805f9b34fb"
+A2DP_SINK = "0000110b-0000-1000-8000-00805f9b34fb"
+EARBUDS = "A0:00:00:00:00:01"
+SPEAKER = "A0:00:00:00:00:02"
 GAMEPAD_CLASS = 0x002508
 KEYBOARD_CLASS = 0x002540
 
@@ -411,6 +414,14 @@ class BluezTest(dbusmock.DBusTestCase if dbusmock else unittest.TestCase):
             self.bluez.ConnectDevice("hci0", address)
         return path
 
+    def add_audio(self, address=EARBUDS, saved=False, **props):
+        if saved:
+            props.update(Paired=dbus.Boolean(True), Bonded=dbus.Boolean(True), Trusted=dbus.Boolean(True))
+        path = self.add_device(address, "Earbuds" if address == EARBUDS else "Speaker", icon="audio-card",
+                               cls=0x240418, UUIDs=dbus.Array([A2DP_SINK], signature="s"), **props)
+        self.mock(path).AddMethod(DEVICE, "Disconnect", "", "", DISCONNECT)
+        return path
+
     def attr(self, path, name):
         return self.helpers(path).GetAttr(name)
 
@@ -741,6 +752,342 @@ class BluezTest(dbusmock.DBusTestCase if dbusmock else unittest.TestCase):
         readings = [r["rssi"] for r in self.logged("rssi", address="E4:17:D8:00:00:02")]
         self.assertEqual(readings[-2:], [-58, -49])
 
+    # ── the audio picker ──
+    def test_audio_scan_reclassifies_devices_without_pairing(self):
+        self.start_manager()
+        c = self.client
+        scan = c.cmd("audio_scan_start")["session"]
+        self.assertEqual((scan["mode"], scan["multi"]), ("audio_scan", True))
+        c.wait("discovering", on=True, transport="bredr")
+        self.assertEqual(self.calls(ADAPTER_PATH, "SetDiscoveryFilter"), [[{"Transport": "bredr"}]])
+
+        # No icon yet. The SDP record and a useful name arrive after RSSI.
+        buds = self.add_device(EARBUDS, "Unknown", icon="", cls=0)
+        c.wait("found", address=EARBUDS, verdict="not_audio", kind="other")
+        self.mock(buds).UpdateProperties(DEVICE, {"UUIDs": dbus.Array([A2DP_SINK.upper()], signature="s")})
+        c.wait("found", address=EARBUDS, verdict="audio_candidate", kind="audio")
+        self.mock(buds).UpdateProperties(DEVICE, {"Alias": "Earbuds"})
+        c.wait("found", address=EARBUDS, name="Earbuds", verdict="audio_candidate")
+        speaker = self.add_device(SPEAKER, "Speaker", icon="", cls=0x240414, rssi=-86)
+        c.wait("found", address=SPEAKER, kind="audio", verdict="weak_signal")
+        self.mock(speaker).UpdateProperties(DEVICE, {"RSSI": dbus.Int16(-85)})
+        c.wait("found", address=SPEAKER, verdict="audio_candidate")
+        pad = self.add_device(self.PAD)
+        c.wait("found", address=self.PAD, kind="gamepad", verdict="not_audio")
+        for address, icon, cls in (("5C:F9:38:00:00:01", "phone", 0x5a020c),
+                                   ("DC:2C:26:00:00:02", "input-keyboard", KEYBOARD_CLASS)):
+            self.add_device(address, icon=icon, cls=cls)
+            c.wait("found", address=address, kind="other", verdict="not_audio")
+        self.assertTrue(c.cmd("audio_scan_stop")["ok"])
+        c.wait("session_done", session=scan["id"])
+        self.assertFalse(self.discovering())
+        self.assertEqual(c.all("pairing"), [])
+        for path in (buds, speaker, pad):
+            self.assertEqual(self.calls(path, "Pair"), [])
+            self.assertEqual(self.calls(path, "Connect"), [])
+
+    def test_audio_scan_bursts_and_stops_on_cancel_or_client_loss(self):
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("audio_scan_start", transport="auto", burst_on=0.25, burst_off=0.2)["ok"])
+        c.wait("discovering", on=True, transport="auto")
+        c.wait("discovering", on=False, timeout=2)
+        c.wait("discovering", on=True, timeout=2)
+        self.assertTrue(c.cmd("pair_cancel")["ok"])
+        c.wait("session_done")
+        self.assertFalse(self.discovering())
+        screen = Client(self.mgr.sock)
+        try:
+            sid = screen.cmd("audio_scan_start")["session"]["id"]
+            c.wait("discovering", on=True, session=sid)
+        finally:
+            screen.close()
+        c.wait("session_done", result="client_gone", session=sid)
+        self.assertFalse(self.discovering())
+
+    def test_audio_scan_cannot_join_or_cancel_controller_pairing(self):
+        buds = self.add_audio(rssi=None)
+        sid = self.start_multi()
+        c = self.client
+        self.assertFalse(c.cmd("audio_scan_start")["ok"])
+        self.assertFalse(c.cmd("audio_scan_stop")["ok"])
+        self.mock(buds).UpdateProperties(DEVICE, {"RSSI": dbus.Int16(-55)})
+        c.wait("found", session=sid, address=EARBUDS, verdict="not_gamepad", kind="audio")
+        self.assertTrue(c.cmd("pair_cancel")["ok"])
+        c.wait("session_done", session=sid)
+        self.assertEqual(c.all("pairing"), [])
+
+    def test_audio_scan_stops_before_controller_pairing(self):
+        self.start_manager()
+        c = self.client
+        sid = c.cmd("audio_scan_start")["session"]["id"]
+        c.wait("discovering", session=sid, on=True)
+        pads = c.cmd("pair_start", multi=True)["session"]
+        c.wait("discovering", session=sid, on=False)
+        c.wait("session_done", session=sid)
+        c.wait("discovering", session=pads["id"], on=True)
+        self.assertEqual(pads["mode"], "pair")
+        self.assertEqual(self.discovery_calls(), ["StartDiscovery", "StopDiscovery", "StartDiscovery"])
+
+    def test_audio_pair_only_the_selected_device_after_discovery_stops(self):
+        self.start_manager()
+        c = self.client
+        sid = c.cmd("audio_scan_start")["session"]["id"]
+        c.wait("discovering", on=True)
+        other = self.add_audio(SPEAKER)
+        c.wait("found", address=SPEAKER, verdict="audio_candidate")
+        buds = self.add_audio()
+        self.mock(buds).AddMethod(DEVICE, "Pair", "", "", pair_asking_agent(self.bus_name, buds))
+        c.wait("found", address=EARBUDS, verdict="audio_candidate")
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS.lower())["ok"])
+        c.wait("session_done", session=sid)
+        c.wait("pairing", address=EARBUDS)
+        c.wait("paired", address=EARBUDS, bonded=True)
+        c.wait("connected", address=EARBUDS, kind="audio")
+        self.assertEqual(self.attr(buds, "agent_said"), "ok")
+        self.assertEqual(c.all("prompt"), [])
+        self.assertEqual(self.attr(buds, "discovering_at_pair"), "False")
+        self.assertTrue(self.prop(buds, DEVICE, "Trusted"))
+        self.assertEqual(self.calls(buds, "Connect"), [[]])
+        self.assertEqual(self.calls(other, "Pair"), [])
+        self.assertEqual(self.calls(other, "Connect"), [])
+        self.assertFalse(self.discovering())
+        listed = c.cmd("list")
+        self.assertEqual(listed["pads"], [])
+        self.assertEqual([(d["kind"], d["address"], d["connected"]) for d in listed["audio"]],
+                         [("audio", EARBUDS, True)])
+
+    def test_audio_pair_requires_a_bond_and_excludes_other_operations(self):
+        buds = self.add_audio(pair="time.sleep(0.3)\n" + PAIR_NOT_BONDED)
+        other = self.add_audio(SPEAKER, saved=True)
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS)["ok"])
+        c.wait("pairing", address=EARBUDS)
+        for cmd in ("connect", "pair_device"):
+            self.assertEqual(c.cmd(cmd, address=SPEAKER)["error"], "busy")
+        c.wait("failed", reason="not_bonded", address=EARBUDS)
+        self.assertEqual(c.all("connected"), [])
+        self.assertEqual(c.all("paired"), [])
+        self.assertEqual(self.calls(ADAPTER_PATH, "RemoveDevice"), [[buds]])
+        self.assertEqual(self.calls(other, "Connect"), [])
+
+    def test_audio_pair_does_not_auto_confirm_a_different_device(self):
+        other = self.add_audio(SPEAKER)
+        buds = self.add_audio()
+        self.start_manager("--prompt-timeout", "0.25")
+        self.mock(buds).AddMethod(DEVICE, "Pair", "", "", pair_asking_agent(self.bus_name, other))
+        self.assertTrue(self.client.cmd("pair_device", address=EARBUDS)["ok"])
+        self.client.wait("connected", address=EARBUDS)
+        self.assertEqual(self.attr(buds, "agent_said"), "org.bluez.Error.Rejected")
+        self.assertFalse(self.prop(other, DEVICE, "Trusted"))
+
+    def test_audio_pair_retries_a_stale_bond_once(self):
+        # Remove the bond but keep the object on the bus for the retry.
+        buds = self.add_audio(saved=True)
+        self.mock(ADAPTER_PATH).AddMethod(ADAPTER, "RemoveDevice", "o", "", """
+objects[args[0]].UpdateProperties("org.bluez.Device1", {
+    "Paired": dbus.Boolean(False), "Bonded": dbus.Boolean(False), "Trusted": dbus.Boolean(False)})
+""")
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS)["ok"])
+        c.wait("connected", address=EARBUDS, kind="audio")
+        self.assertEqual(self.calls(buds, "Pair"), [[], []])
+        self.assertEqual(self.calls(ADAPTER_PATH, "RemoveDevice"), [[buds]])
+        self.assertTrue(self.prop(buds, DEVICE, "Trusted"))
+
+    def test_audio_forget_during_pair_cannot_start_a_late_connect(self):
+        buds = self.add_audio(pair=SLOW_PAIR)
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS)["ok"])
+        c.wait("pairing", address=EARBUDS)
+        self.assertTrue(c.cmd("forget", address=EARBUDS)["ok"])
+        c.wait("forgotten", address=EARBUDS, kind="audio")
+        self.assertEqual(self.calls(ADAPTER_PATH, "RemoveDevice"), [[buds]])
+        self.assertEqual(c.cmd("list")["audio"], [])
+        self.assertEqual(c.all("paired") + c.all("connected"), [])
+
+    def test_audio_pair_does_not_announce_a_link_without_a_profile(self):
+        # Connected=True from Pair alone does not mean A2DP came up.
+        buds = self.add_audio(pair=PAIR_CONNECTS_FIRST, connect=pair_error("org.bluez.Error.NotAvailable"))
+        self.mock(buds).AddMethod(DEVICE, "ConnectProfile", "s", "", pair_error("org.bluez.Error.Failed"))
+        self.start_manager("--connect-attempts", "1")
+        c = self.client
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS)["ok"])
+        c.wait("paired", address=EARBUDS)
+        failed = c.wait("failed", address=EARBUDS)
+        self.assertEqual(failed["reason"], "connect_failed")
+        self.assertTrue(failed["error"] and failed["detail"])
+        c.wait("session_done", session=failed["session"])
+        self.assertEqual(c.all("connected"), [])
+        self.assertFalse(c.cmd("list")["audio"][0]["connected"])
+
+    def test_audio_connect_falls_back_to_remote_sink_profile(self):
+        buds = self.add_audio(saved=True, connect=pair_error("org.bluez.Error.NotAvailable"))
+        self.mock(buds).AddMethod(DEVICE, "ConnectProfile", "s", "", connect_flaky(0))
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("connect", address=EARBUDS)["ok"])
+        c.wait("connected", kind="audio", address=EARBUDS)
+        self.assertEqual(self.calls(buds, "ConnectProfile"), [[A2DP_SINK]])
+        self.assertEqual(self.calls(buds, "Pair"), [])
+        self.assertTrue(c.cmd("disconnect", address=EARBUDS)["ok"])
+        c.wait("disconnected", kind="audio", address=EARBUDS)
+        self.assertEqual(self.calls(buds, "Disconnect"), [[]])
+        self.assertFalse(c.cmd("list")["audio"][0]["connected"])
+        self.assertTrue(c.cmd("forget", address=EARBUDS)["ok"])
+        c.wait("forgotten", kind="audio", address=EARBUDS, reason="forget")
+        self.assertEqual(c.cmd("list")["audio"], [])
+
+    def test_audio_switch_keeps_old_output_until_new_one_is_connected(self):
+        pad = self.add_paired_pad(self.PAD, connected=True)
+        buds = self.add_audio(saved=True, Connected=dbus.Boolean(True))
+        speaker = self.add_audio(SPEAKER, connect=connect_flaky(1))
+        self.start_manager("--connect-attempts", "1")
+        c = self.client
+        self.assertTrue(c.cmd("pair_device", address=SPEAKER)["ok"])
+        c.wait("failed", address=SPEAKER, reason="connect_failed")
+        c.wait("session_done")
+        self.assertFalse(self.calls(buds, "Disconnect"))
+        # A saved bond may need trusting after interrupted pairing.
+        self.mock(speaker).UpdateProperties(DEVICE, {"Trusted": dbus.Boolean(False)})
+        self.assertTrue(c.cmd("connect", address=SPEAKER)["ok"])
+        c.wait("disconnected", address=EARBUDS)
+        c.wait("connected", address=SPEAKER)
+        self.assertTrue(self.prop(speaker, DEVICE, "Trusted"))
+        self.assertEqual(self.calls(buds, "Disconnect"), [[]])
+        self.assertFalse(self.calls(pad, "Disconnect"))
+        self.assertEqual([a["address"] for a in c.cmd("list")["audio"] if a["connected"]], [SPEAKER])
+        with open(os.path.join(self.tmp, "bt-audio.json")) as f:
+            self.assertEqual(json.load(f), {"address": SPEAKER})
+
+    def test_audio_cancel_aborts_pending_paging_even_before_connected(self):
+        buds = self.add_audio(saved=True, connect="time.sleep(0.5)")
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("connect", address=EARBUDS)["ok"])
+        wait_until(lambda: c.cmd("status")["session"]["state"] == "connecting")
+        self.assertTrue(c.cmd("pair_cancel")["ok"])
+        c.wait("session_done", result="canceled")
+        self.assertEqual(self.calls(buds, "Disconnect"), [[]])
+        self.assertFalse(c.all("connected"))
+
+    def test_audio_commands_reject_unknown_unpaired_and_non_audio_targets(self):
+        self.add_audio()
+        self.add_paired_pad(self.PAD)
+        self.start_manager()
+        c = self.client
+        for address in (SPEAKER, self.PAD):
+            for cmd in ("connect", "disconnect", "pair_device"):
+                self.assertFalse(c.cmd(cmd, address=address)["ok"], (cmd, address))
+        self.assertFalse(c.cmd("connect", address=EARBUDS)["ok"])
+
+    def test_audio_read_only_cannot_pair_connect_disconnect_or_forget(self):
+        buds = self.add_audio(saved=True)
+        self.add_audio(SPEAKER)
+        self.start_manager("--read-only")
+        for cmd in ("pair_device", "connect", "disconnect", "forget"):
+            self.assertFalse(self.client.cmd(cmd, address=SPEAKER if cmd == "pair_device" else EARBUDS)["ok"])
+        self.assertEqual(self.calls(buds, "Connect"), [])
+        self.assertEqual(self.calls(ADAPTER_PATH, "RemoveDevice"), [])
+
+    def test_audio_boot_reconnect_pages_only_last_device_once_without_discovery(self):
+        buds = self.add_audio(saved=True, connect=connect_flaky(0))
+        speaker = self.add_audio(SPEAKER, saved=True)
+        pad = self.add_paired_pad(self.PAD)
+        self.start_manager()
+        self.assertTrue(self.client.cmd("connect", address=EARBUDS)["ok"])
+        self.client.wait("connected", address=EARBUDS)
+        self.client.close()
+        self.assertEqual(self.mgr.stop(), 0)
+
+        # On next boot the last device is out of range. The normal connect
+        # retries must not run, nor should we try every saved device in turn.
+        self.bluez.DisconnectDevice("hci0", EARBUDS)
+        self.mock(buds).AddMethod(DEVICE, "Connect", "", "", connect_flaky(99))
+        self.start_manager("--connect-attempts", "4")
+        wait_until(lambda: len(self.calls(buds, "Connect")) >= 2, what="boot reconnect")
+        time.sleep(0.5)  # past three --connect-delay intervals
+        self.assertEqual(len(self.calls(buds, "Connect")), 2)
+        self.assertEqual(self.calls(buds, "ConnectProfile"), [])
+        self.assertEqual(self.calls(speaker, "Connect") + self.calls(pad, "Connect"), [])
+        self.assertEqual(self.discovery_calls(), [])
+
+    def test_audio_boot_late_device_profile_fallback_and_shutdown_disconnect(self):
+        # bluetoothd may enumerate the adapter and bonds after our startup.
+        state = os.path.join(self.tmp, "bt-audio.json")
+        with open(state, "w") as f:
+            json.dump({"address": EARBUDS}, f)
+        self.start_manager()
+        # Add the method before the saved device becomes eligible.
+        buds = self.add_audio(connect=pair_error("org.bluez.Error.NotAvailable"))
+        self.mock(buds).AddMethod(DEVICE, "ConnectProfile", "s", "", connect_flaky(0))
+        self.mock(buds).UpdateProperties(DEVICE, {"Paired": dbus.Boolean(True), "Bonded": dbus.Boolean(True),
+                                                "Trusted": dbus.Boolean(True)})
+        self.client.wait("connected", kind="audio", address=EARBUDS)
+        self.assertEqual(self.calls(buds, "Connect"), [[]])
+        self.assertEqual(self.calls(buds, "ConnectProfile"), [[A2DP_SINK]])
+        self.assertFalse(self.discovery_calls())
+        self.bluez.DisconnectDevice("hci0", EARBUDS)
+        self.client.wait("disconnected", kind="audio", address=EARBUDS)
+        self.client.close()
+        self.assertEqual(self.mgr.stop(), 0)
+        self.assertTrue(os.path.exists(state))
+
+    def test_audio_boot_attempt_yields_to_inquiry(self):
+        with open(os.path.join(self.tmp, "bt-audio.json"), "w") as f:
+            json.dump({"address": EARBUDS}, f)
+        buds = self.add_audio(saved=True, connect="time.sleep(0.75)")
+        self.start_manager()
+        c = self.client
+        self.assertTrue(c.cmd("audio_scan_start")["ok"])
+        c.wait("discovering", on=True)
+        self.assertEqual(self.calls(buds, "Disconnect"), [[]])
+        self.assertTrue(c.cmd("audio_scan_stop")["ok"])
+
+    def test_audio_disconnect_and_forget_clear_boot_reconnect(self):
+        buds = self.add_audio(saved=True, connect=connect_flaky(0))
+        for action in ("disconnect", "forget"):
+            self.start_manager()
+            c = self.client
+            self.assertTrue(c.cmd("connect", address=EARBUDS)["ok"])
+            c.wait("connected", address=EARBUDS)
+            self.assertTrue(c.cmd(action, address=EARBUDS)["ok"])
+            c.close()
+            self.assertEqual(self.mgr.stop(), 0)
+            if action == "forget":
+                # Even if another program restores the bond before reboot.
+                buds = self.add_audio(saved=True, connect=connect_flaky(0))
+            calls = self.calls(buds, "Connect")
+            self.start_manager()
+            time.sleep(0.3)
+            self.assertEqual(self.calls(buds, "Connect"), calls, action)
+            self.client.close()
+            self.assertEqual(self.mgr.stop(), 0)
+
+    def test_audio_connections_never_hold_discovery_or_trigger_pad_watchdogs(self):
+        os.mkdir(os.path.join(self.tmp, "sys-input"))
+        buds = self.add_audio(saved=True, Connected=dbus.Boolean(True))
+        speaker = self.add_audio(SPEAKER, saved=True)
+        self.add_paired_pad(self.PAD)
+        self.add_paired_pad("DC:2C:26:00:00:02", icon="input-keyboard", cls=KEYBOARD_CLASS)
+        self.start_manager("--link-timeout", "5", "--lsto-helper", self.fake_lsto(), "--input-wait", "0.2",
+                           "--settle", "5")
+        c = self.client
+        self.bluez.ConnectDevice("hci0", SPEAKER)
+        c.wait("connected", address=SPEAKER, kind="audio")
+        listed = c.cmd("list")
+        self.assertEqual([d["address"] for d in listed["pads"]], [self.PAD])
+        self.assertEqual([d["address"] for d in listed["audio"]], [EARBUDS, SPEAKER])
+        time.sleep(0.5)  # past the input deadline
+        self.assertIsNone(c.cmd("status")["hold"])
+        self.assertEqual(self.lsto_calls(), [])
+        for path in (buds, speaker):
+            self.assertEqual(self.calls(path, "Disconnect"), [])
+        self.assertEqual(c.all("no_input") + c.all("silent_pad"), [])
+
     # ── the agent and prompts ──
     def test_authorize_service_prompt_accepted_trusts_the_pad(self):
         # A DualShock 4 plugged in by cable: BlueZ's sixaxis plugin asks the
@@ -871,7 +1218,7 @@ class BluezTest(dbusmock.DBusTestCase if dbusmock else unittest.TestCase):
         self.add_device("5C:F9:38:00:00:01", "Neighbour's phone", icon="phone", pair=None)
         self.start_manager()
         self.assertEqual(self.client.cmd("list")["pads"], [{
-            "address": "E4:17:D8:00:00:01", "name": "Pro Controller", "icon": "input-gaming",
+            "address": "E4:17:D8:00:00:01", "name": "Pro Controller", "icon": "input-gaming", "kind": "gamepad",
             "connected": True, "paired": True, "bonded": True, "trusted": True, "battery": 80}])
         # Connected at startup isn't news.
         self.assertEqual(self.client.all("connected"), [])
@@ -2299,6 +2646,22 @@ class FakeBackendTest(unittest.TestCase):
         ds4 = [p for p in c.cmd("list")["pads"] if p["address"] == "1C:A0:B8:00:00:01"]
         self.assertTrue(ds4[0]["trusted"])
 
+    def test_fake_audio_scan_pick_and_saved_device_commands(self):
+        c = self.client
+        self.assertTrue(c.cmd("fake", op="advertise", address=EARBUDS, icon="audio-headphones",
+                              name="Earbuds", after=0.1)["ok"])
+        self.assertTrue(c.cmd("audio_scan_start")["ok"])
+        c.wait("found", address=EARBUDS, kind="audio", verdict="audio_candidate")
+        self.assertTrue(c.cmd("pair_device", address=EARBUDS)["ok"])
+        c.wait("connected", address=EARBUDS, kind="audio")
+        listed = c.cmd("list")
+        self.assertEqual([p["address"] for p in listed["pads"]], ["E4:17:D8:00:00:01"])
+        self.assertEqual([p["address"] for p in listed["audio"]], [EARBUDS])
+        for cmd, event in (("disconnect", "disconnected"), ("connect", "connected"), ("forget", "forgotten")):
+            self.assertTrue(c.cmd(cmd, address=EARBUDS)["ok"])
+            c.wait(event, address=EARBUDS, kind="audio")
+        self.assertEqual(c.cmd("list")["audio"], [])
+
     def test_fake_pair_failure(self):
         c = self.client
         c.cmd("fake", op="advertise", address="E4:17:D8:00:09:01", after=0.2,
@@ -2501,6 +2864,60 @@ class ValidationAndSocketTest(unittest.TestCase):
         mgr = self.bt.Manager(args, backend)
         self.addCleanup(mgr.events.close)
         return mgr, backend
+
+    def test_tv_gate_refuses_audio_but_keeps_controller_pairing(self):
+        import asyncio
+        from pathlib import Path
+        from unittest.mock import patch
+
+        async def check(enabled):
+            mgr, backend = self.make_manager()
+            self.assertIs(mgr.audio_enabled, enabled)
+            if enabled:
+                return
+            await backend.start(mgr)
+            backend.add(dict(Address=EARBUDS, Icon="audio-headphones", Paired=True, Trusted=True))
+            for cmd in ("audio_scan_start", "pair_device", "connect", "disconnect"):
+                reply = await mgr.handle({"cmd": cmd, "address": EARBUDS})
+                self.assertEqual(reply, {"ok": False, "error": "Bluetooth audio disabled"})
+            self.assertIsNone(mgr.session)
+            self.assertTrue((await mgr.handle({"cmd": "pair_start", "multi": True}))["ok"])
+            mgr.session.cancel()
+            await mgr.session.task
+            await backend.stop()
+
+        # Use the production loader with only its reads of root-owned files
+        # replaced. An unusable device.json must never turn audio on.
+        system = str(Path(HERE).resolve().parents[1] / "system")
+        with patch.object(sys, "path", [system, *sys.path]), patch.object(self.bt.FakeBackend, "name", "bluez"):
+            from couchmix_system import device
+            for board, enabled in (("pi5", False), ("odin2portal", True)):
+                profile = device.profile_for(board)
+                profile["audio"].pop("bluetooth")  # schema 1 before Bluetooth playback
+                with self.subTest(profile=board), patch.object(device, "trusted_text", return_value=json.dumps(profile)):
+                    asyncio.run(check(enabled))
+                release = [FileNotFoundError(), f"BOARD={board}\n"]
+                with self.subTest(release=board), patch.object(device, "trusted_text", side_effect=release):
+                    asyncio.run(check(enabled))
+            for bad in ("{}", OSError("dangling symlink")):
+                with self.subTest(invalid=bad), patch.object(device, "trusted_text", side_effect=[bad]):
+                    asyncio.run(check(False))
+            with patch.dict(sys.modules, {"device_profile": None}):
+                asyncio.run(check(False))
+
+    def test_audio_device_kind_from_sink_uuid_icon_or_output_class(self):
+        def kind(**props):
+            return self.bt.Device("/device", props).kind
+
+        self.assertEqual(kind(Icon="input-gaming", UUIDs=[A2DP_SINK]), "gamepad")
+        self.assertEqual(kind(UUIDs=[A2DP_SINK.upper()]), "audio")
+        self.assertEqual(kind(UUIDs=["0000110a-0000-1000-8000-00805f9b34fb"]), "other")
+        for icon in ("audio-headphones", "audio-headset", "audio-speakers", "audio-card"):
+            self.assertEqual(kind(Icon=icon), "audio", icon)
+        for minor in (1, 2, 5, 6, 7, 8, 10):
+            self.assertEqual(kind(Class=0x240400 | minor << 2), "audio", minor)
+        for cls in (0x240410, 0x5a020c, KEYBOARD_CLASS, 0):
+            self.assertEqual(kind(Class=cls), "other", cls)
 
     def test_start_session_rejects_non_finite_and_invalid_windows_rssi_and_bursts(self):
         import asyncio

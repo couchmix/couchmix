@@ -41,8 +41,8 @@ USER_UNITS = ("couchmix.target", "couchmix-supervisor.service", "couchmix-input.
               "couchmix-bt.service", "couchmix-launcher.service", "couchmix-system.service",
               "couchmix-reporter.service", "couchmix-reboot@.service")
 UDEV_RULES = ("60-couchmix-uinput.rules", "61-couchmix-pad-touchpad.rules", "62-couchmix-pad-leds.rules",
-              "63-couchmix-switch-hidraw.rules", "64-couchmix-aic8800-usb.rules", "71-couchmix-pads.rules",
-              "72-couchmix-hidraw.rules")
+              "63-couchmix-switch-hidraw.rules", "64-couchmix-aic8800-usb.rules", "66-couchmix-bt-avrcp.rules",
+              "71-couchmix-pads.rules", "72-couchmix-hidraw.rules")
 # The narrow root helpers (system/devmode, system/root): (installed, source
 # in the repo, mode). Root's own copies, outside the user's code.
 HELPERS = [
@@ -486,10 +486,19 @@ def check_system(img, repo, family):
         if r == "64-couchmix-aic8800-usb.rules" and image_board(img) != "rock5c":
             continue
         check(f"udev {r}", img.exists(f"/etc/udev/rules.d/{r}"))
-    for rule in ("63-couchmix-switch-hidraw.rules", "71-couchmix-pads.rules", "72-couchmix-hidraw.rules"):
-        expected = (Path(repo) / "console/setup/udev" / rule).read_text()
-        check(f"installed {rule} matches the repository", img.read(f"/etc/udev/rules.d/{rule}", "") == expected)
+    check_root_files(img, repo, [
+        (f"/etc/udev/rules.d/{rule}", f"console/setup/udev/{rule}", 0o644)
+        for rule in ("63-couchmix-switch-hidraw.rules", "66-couchmix-bt-avrcp.rules",
+                     "71-couchmix-pads.rules", "72-couchmix-hidraw.rules")
+    ])
+    disabled = "/etc/wireplumber/wireplumber.conf.d/51-couchmix-bt-disabled.conf"
+    if json.loads(img.read("/etc/couchmix/device.json"))["audio"]["bluetooth"]:
+        check("Bluetooth playback enabled", not img.exists(disabled))
+    else:
+        check_root_files(img, repo, [(disabled, "console/setup/wireplumber/51-couchmix-bt-disabled.conf", 0o644)])
     for audio_path, audio_src, label in (
+        ("/etc/wireplumber/wireplumber.conf.d/50-couchmix-bt-audio.conf",
+         "console/setup/wireplumber/50-couchmix-bt-audio.conf", "Bluetooth A2DP playback only"),
         ("/etc/wireplumber/wireplumber.conf.d/50-couchmix-no-capture.conf",
          "console/setup/wireplumber/50-couchmix-no-capture.conf",
          "WirePlumber capture disabled (50-couchmix-no-capture.conf, root's 0644)"),

@@ -1,6 +1,8 @@
 [Unit]
 Description=Couchmix Launcher Bluetooth manager
 PartOf=couchmix.target
+# Let WirePlumber register A2DP endpoints before the optional boot reconnect.
+After=wireplumber.service
 
 [Service]
 Environment=COUCHMIX_BOOT_ID=%b

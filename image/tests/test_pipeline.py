@@ -440,6 +440,45 @@ class DeveloperModeByDefault(unittest.TestCase):
 
 
 class HardeningAndAudioTest(unittest.TestCase):
+    def test_bluetooth_playback_only_and_avrcp_input_ignored(self):
+        sys.path.insert(0, os.path.join(REPO, "image", "check"))
+        import check_rootfs
+
+        pkgs = read("console/setup/steps/packages.sh")
+        self.assertIn("libspa-0.2-bluetooth", check_rootfs.shell_array(pkgs, "PKGS_CONSOLE"))
+        self.assertIn("step_bluetooth_audio", read("image/assemble.sh").splitlines())
+        self.assertIn("66-couchmix-bt-avrcp.rules", check_rootfs.UDEV_RULES)
+        for board, enabled in (("odin2portal", True), ("pi5", False)):
+            with self.subTest(board=board), tempfile.TemporaryDirectory() as tmp:
+                # Stage the actual files under a temporary root without chown.
+                subprocess.run(["bash", "-euo", "pipefail", "-c", """
+                    CM_REPO=$PWD CONSOLE=$PWD/console BOARD=$1 dest=$2
+                    say() { :; }
+                    install() {
+                        [[ $* == "-D -o root -g root -m 644 "* ]]
+                        command install -D -m 644 "${@: -2:1}" "$dest${!#}"
+                    }
+                    source console/setup/steps/devices.sh
+                    step_bluetooth_audio
+                """, "_", board, tmp], cwd=REPO, check=True)
+                wp = Path(tmp, "etc/wireplumber/wireplumber.conf.d")
+                audio = (wp / "50-couchmix-bt-audio.conf").read_text()
+                for setting in ("bluez5.roles = [ a2dp_source ]", 'bluez5.hfphsp-backend = "none"',
+                                "bluez5.enable-hw-volume = false", "bluez5.enable-sbc-xq = false",
+                                "bluetooth.autoswitch-to-headset-profile = false",
+                                "monitor.bluez.seat-monitoring = disabled", "bluez5.codecs = [ sbc aptx ]"):
+                    self.assertIn(setting, audio)
+                self.assertNotIn("a2dp_sink", audio)
+                disabled = wp / "51-couchmix-bt-disabled.conf"
+                self.assertEqual(disabled.exists(), not enabled)
+                if not enabled:
+                    self.assertIn("hardware.bluetooth = disabled", disabled.read_text())
+                rule = Path(tmp, "etc/udev/rules.d/66-couchmix-bt-avrcp.rules").read_text()
+                self.assertEqual(rule, read("console/setup/udev/66-couchmix-bt-avrcp.rules"))
+                for match in ('SUBSYSTEM=="input"', 'KERNEL=="event*"', 'ATTRS{id/bustype}=="0005"',
+                              'ATTRS{name}=="* (AVRCP)"', 'ENV{LIBINPUT_IGNORE_DEVICE}="1"'):
+                    self.assertIn(match, rule)
+
     def test_audio_capture_dropins_and_libpipewire_runtime_kept(self):
         wp = read("console", "setup", "wireplumber", "50-couchmix-no-capture.conf")
         for needle in ("monitor.alsa.rules", "~alsa_input.*",

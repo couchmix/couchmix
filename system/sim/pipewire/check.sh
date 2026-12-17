@@ -8,11 +8,14 @@
 # Dockerfile here. Null sinks have no ALSA route: they take a volume only
 # once they've played something, so each plays a moment of tone first.
 set -e
+HERE=$(dirname "$0")
+if [ -r /repo/console/setup/wireplumber/50-couchmix-bt-audio.conf ]; then
+  dbus-run-session -- python3 "$HERE/check_bluetooth.py"
+fi
 export XDG_RUNTIME_DIR=/tmp/xdg XDG_CONFIG_HOME=/tmp/xdg-config PYTHONDONTWRITEBYTECODE=1
 mkdir -p "$XDG_RUNTIME_DIR" "$XDG_CONFIG_HOME" && chmod 700 "$XDG_RUNTIME_DIR"
 dbus-daemon --session --address="unix:path=$XDG_RUNTIME_DIR/bus" --fork --nopidfile > /dev/null
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
-HERE=$(dirname "$0")
 python3 "$HERE/check.py" tone /tmp/tone.wav
 
 start() {

@@ -20,12 +20,14 @@ class DeviceProfiles(unittest.TestCase):
             with self.subTest(board=board), patch.object(device, "trusted_text", return_value=path.read_text()):
                 p = device.load_profile()
                 self.assertEqual((p["board"], p["arch"], p["boot"]["backend"]), (board, arch, backend))
+                self.assertIs(p["audio"]["bluetooth"], board == "odin2portal")
                 self.assertIn(gpu, p["gpu"]["env_prefixes"])
                 self.assertEqual(p, device.profile_for(board))
 
     def test_invalid_profile_is_never_guessed(self):
         profile = device.profile_for("pi5")
         for bad in ({}, dict(profile, boot={}), dict(profile, input=dict(power_button_names=["", None])),
+                    dict(profile, audio={**profile["audio"], "bluetooth": 1}),
                     dict(profile, schema=True), dict(profile, schema=999), dict(profile, arch="amd64"),
                     dict(profile, boot={**profile["boot"], "grow_data": "yes"}),
                     dict(profile, boot={**profile["boot"], "esp_sector_size": 1024}),
@@ -45,6 +47,13 @@ class DeviceProfiles(unittest.TestCase):
             with self.subTest(value=bad), patch.object(device, "trusted_text", return_value=json.dumps(bad)):
                 with self.assertRaises(ValueError):
                     device.load_profile()
+
+    def test_older_profile_inherits_audio_capability_from_its_board(self):
+        for board in ("pi5", "odin2portal"):
+            older = device.profile_for(board)
+            older["audio"].pop("bluetooth")
+            with self.subTest(board=board), patch.object(device, "trusted_text", return_value=json.dumps(older)):
+                self.assertEqual(device.load_profile(), device.profile_for(board))
 
     def test_older_installed_profile_inherits_optional_leds_and_boot_fields(self):
         older = json.loads(json.dumps(device.profile_for("odin2portal")))

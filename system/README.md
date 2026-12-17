@@ -2,7 +2,7 @@
 
 The device services for Couchmix:
 a user service like couchmix-input that keeps the display in a good mode and
-the sound on HDMI or DisplayPort at the player's volume, restarts and shuts the console
+the audio output at the player's volume, restarts and shuts the console
 down, and knows its versions and health. The launcher's Settings screen and
 power menu talk to it over `$XDG_RUNTIME_DIR/couchmix-system.sock`.
 
@@ -12,7 +12,7 @@ power menu talk to it over `$XDG_RUNTIME_DIR/couchmix-system.sock`.
 | `couchmix_system/display.py` | wlr-randr's output read (`--json`), the mode rules, the player's choice with a 15 s trial; turning the outputs off and on with `wlopm`. |
 | `couchmix_system/scanout.py` | Read-only atomic KMS plane queries through libdrm (`vc4` on Pi 5, `rockchip` VOP2 on ROCK 5C), without root or DRM master. |
 | `couchmix_system/edid.py` | The mode the kernel command line's `video=` makes up for a TV that doesn't list it, told apart by the TV's EDID, so it's never picked. |
-| `couchmix_system/sound.py` | Selects the TV's HDMI or DisplayPort sink, including USB-C docks. Applies volume and mute through `wpctl` and plays `tick.wav` on each volume step, at most once every 0.12 s. |
+| `couchmix_system/sound.py` | Selects the audio output for the board and connected devices. Applies volume and mute through `wpctl` and plays `tick.wav` on each volume step, at most once every 0.12 s. |
 | `couchmix_system/settings.py` | `~/couchmix/settings.json`, written atomically on a thread of its own. |
 | `couchmix_system/info.py` | Versions, board `model` (`/proc/device-tree/model`), uptime, temperature, throttling (`vcgencmd` on Pi 5; `None` when absent on ROCK 5C), and the console's id (`console_id`: 12 hex characters hashed from `/etc/machine-id`, which itself never leaves the console). |
 | `couchmix_system/network.py` | Wi-Fi and Ethernet through NetworkManager's `nmcli`: the network in use and what's nearby, joining (the network in use kept until the new one works, and brought back if it doesn't), forgetting. And the console's `addresses` (`ip -o addr`: IPv4 first, then global and unique local IPv6; no loopback, link-local or temporary ones), read with the rest. |
@@ -75,8 +75,12 @@ patching labwc itself.
   which turns the output off through wlroots' output power management, so
   the TV loses signal and can sleep. A game coming to the front turns it
   back on. Without wlopm the screen just stays on.
-- **Sound:** 80%, unmuted, on the TV's HDMI or DisplayPort sink.
-  Steps of 5%. A volume change unmutes.
+- **Sound** starts at 80% on HDMI, DisplayPort and local outputs. The
+  Odin 2 Portal enables `audio.bluetooth` and gives a connected Bluetooth
+  output priority even when docked. Bluetooth has its own volume and mute,
+  starting at 50% unmuted. If the connection drops, sound resumes on the
+  display or local output at its saved level. Volume moves in steps of 5%.
+  A volume change unmutes the current output.
 - **Power:** a game in front is quit the way Quit does (it saves), with up to
   10 s to exit, then `systemctl --no-ask-password reboot` (or `poweroff`, or
   `reboot --firmware-setup` for `firmware_setup`). On suspend-capable
@@ -385,12 +389,21 @@ docker build -t couchmix-nm-test system/sim/nm
 docker run --rm -v "$PWD/system":/system:ro -w /system couchmix-nm-test python3 -m unittest tests.test_network
 ```
 
-Sound against real PipeWire and WirePlumber (trixie's, in Docker, with
-simulated Pi HDMI outputs and a USB-C DisplayPort dock), from the repo root:
+The trixie container runs PipeWire and WirePlumber with simulated Pi HDMI,
+USB-C DisplayPort and Bluetooth outputs. It checks that a playing game
+follows the switch to Bluetooth and back to HDMI. Run from the repo root.
 
 ```sh
 docker build -t couchmix-pipewire-test system/sim/pipewire
 docker run --rm -v "$PWD":/repo:ro -v "$PWD/system":/system:ro couchmix-pipewire-test sh /system/sim/pipewire/check.sh
+```
+
+To run only the WirePlumber endpoint check, use the same image with
+a simulated BlueZ adapter on a private bus. The Odin configuration must
+offer just SBC and aptX playback. TV boards must register no audio endpoints.
+
+```sh
+docker run --rm --network=none -v "$PWD":/repo:ro couchmix-pipewire-test dbus-run-session -- python3 /repo/system/sim/pipewire/check_bluetooth.py
 ```
 
 The power tests launch a native arm64 game, pause it, and check its save on disk

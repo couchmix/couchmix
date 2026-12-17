@@ -25,7 +25,7 @@ from couchmix_system.settings import Settings  # noqa: E402
 from couchmix_system.sound import Sink  # noqa: E402
 from test_display import FakeRandr  # noqa: E402
 from test_service import FakeAnnouncer, Lines  # noqa: E402
-from test_sound import FakeAudio  # noqa: E402
+from test_sound import BT, FakeAudio  # noqa: E402
 
 
 def _read(path):
@@ -212,6 +212,15 @@ class BacklightTests(unittest.TestCase):
 
 
 class VolumeKeysTests(unittest.TestCase):
+    def test_bluetooth_and_avrcp_are_not_chassis_buttons(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            node = os.path.join(tmp, "event6", "device")
+            _write(os.path.join(node, "capabilities", "key"), _key_mask(28, 103, 105, 106, 108, 114, 115))
+            for bus, name in (("0005", "Headset"), ("0006", "Headset (AVRCP)"), ("0005", "Headset (AVRCP)")):
+                _write(os.path.join(node, "id", "bustype"), bus + "\n")
+                _write(os.path.join(node, "name"), name + "\n")
+                self.assertFalse(handheld.is_volume_key_device("event6", tmp), (bus, name))
+
     def test_capability_filter(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Odin 2 Portal exact masks: pmic_resin (Vol-) and gpio-keys (Vol+).
@@ -421,6 +430,8 @@ class HandheldServiceTests(unittest.TestCase):
                                  {"percent": 84, "status": "discharging", "charging": False, "low": False})
                 self.assertEqual(first["display"]["brightness"], {"percent": 70, "writable": True})
                 self.assertTrue(first["device"]["input"]["builtin_pad"])
+                self.assertTrue(first["device"]["audio"]["bluetooth"])
+                self.assertEqual(first["sound"]["output_kind"], "builtin")
                 self.assertNotIn("key_seq", first["sound"])
 
                 # Adjust brightness via command.
@@ -434,10 +445,33 @@ class HandheldServiceTests(unittest.TestCase):
                 self.assertFalse(bad["ok"])
 
                 # Physical volume key press updates PipeWire volume and increments key_seq.
-                s_w.send(handheld.INPUT_EVENT.pack(1, 0, handheld.EV_KEY, handheld.KEY_VOLUMEUP, 1))
+                s_w.sendall(b"".join(handheld.INPUT_EVENT.pack(1, 0, handheld.EV_KEY, handheld.KEY_VOLUMEUP, v)
+                                    for v in (1, 0)))
                 ev = cli.wait(lambda m: m.get("event") == "system" and m["sound"].get("key_seq") == 1)
                 self.assertIsNotNone(ev)
                 self.assertEqual(ev["sound"]["volume"], 85)
+
+                # Chassis buttons and the launcher both follow the active output.
+                audio.levels[BT.id] = [100, False]
+                audio.sinks.append(BT)
+                svc.after(0, svc.sync_sound)
+                ev = cli.state(lambda m: m["sound"]["output_kind"] == "bluetooth")
+                self.assertEqual(ev["sound"]["volume"], 50)
+                s_w.sendall(b"".join(handheld.INPUT_EVENT.pack(2, 0, handheld.EV_KEY, handheld.KEY_VOLUMEDOWN, v)
+                                    for v in (1, 0)))
+                ev = cli.state(lambda m: m["sound"].get("key_seq") == 2)
+                self.assertEqual(ev["sound"]["volume"], 45)
+                self.assertTrue(cli.call("mute")["muted"])
+                self.assertEqual(audio.levels[BT.id], [45, True])
+                audio.sinks.remove(BT)
+                del audio.levels[BT.id]
+                # Volume Down can precede the next PipeWire monitor refresh.
+                s_w.sendall(b"".join(handheld.INPUT_EVENT.pack(3, 0, handheld.EV_KEY, handheld.KEY_VOLUMEDOWN, v)
+                                    for v in (1, 0)))
+                ev = cli.state(lambda m: m["sound"].get("key_seq") == 3)
+                self.assertEqual(ev["sound"]["output_kind"], "builtin")
+                self.assertEqual(audio.levels[speaker.id], [80, False])
+                self.assertEqual(svc.settings.data["sound"]["bluetooth"], {"volume": 45, "muted": True})
 
                 # Sustained critical discharging battery triggers clean poweroff (dry-run in test).
                 _write(os.path.join(ps_dir, "battery", "capacity"), "4\n")

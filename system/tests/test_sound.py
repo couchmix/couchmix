@@ -90,7 +90,8 @@ class FakeAudio:
 
 class FakeSettings:
     def __init__(self, volume=80, muted=False):
-        self.data = {"display": {"overrides": {}}, "sound": {"volume": volume, "muted": muted}}
+        self.data = {"display": {"overrides": {}}, "sound": {"volume": volume, "muted": muted,
+                                                             "bluetooth": {"volume": 50, "muted": False}}}
         self.saves = 0
 
     def save(self):
@@ -108,6 +109,13 @@ class Picking(unittest.TestCase):
 
     def test_hdmi_over_usb_and_bluetooth(self):
         self.assertEqual(pick_sink([USB, BT, HDMI1], "HDMI-A-1", default=BT.name), HDMI1)
+
+    def test_display_first_bluetooth_opt_in_keeps_hdmi_fallback(self):
+        self.assertEqual(pick_sink([USB, BT, HDMI1], "HDMI-A-1", default=HDMI1.name, allow_bluetooth=True), BT)
+        self.assertEqual(pick_sink([USB, HDMI1], "HDMI-A-1", default=USB.name, allow_bluetooth=True), HDMI1)
+        self.assertIsNone(pick_sink([USB], "HDMI-A-1", allow_bluetooth=True))
+        self.assertEqual(USB.output_kind, "usb")
+        self.assertEqual(Sink(11, "bluez_output.device", "HDMI USB").output_kind, "bluetooth")
 
     def test_displayport_over_hdmi_even_if_hdmi_is_default(self):
         dp1 = Sink(21, "alsa_output.pci-gpu.DP-1", "USB-C Dock")
@@ -172,8 +180,9 @@ class Keeping(unittest.TestCase):
 
     def test_hdmi_made_the_default_at_the_players_volume(self):
         self.assertTrue(self.s.sync("HDMI-A-1"))
-        self.assertEqual(self.audio.calls, [("default", 57), ("volume", 57, 80)])
+        self.assertEqual(self.audio.calls, [("volume", 57, 80), ("default", 57)])
         self.assertEqual(self.s.wire(), {"volume": 80, "muted": False, "step": 5,
+                                         "output_kind": "display",
                                          "output": "Built-in Audio Digital Stereo (HDMI)", "error": None})
         self.audio.calls.clear()
         self.assertFalse(self.s.sync("HDMI-A-1"))
@@ -186,7 +195,7 @@ class Keeping(unittest.TestCase):
         self.audio.default = HDMI1.name
         self.audio.calls.clear()
         self.s.sync("HDMI-A-1")
-        self.assertEqual(self.audio.calls, [("default", 157), ("volume", 157, 80), ("mute", 157, True)])
+        self.assertEqual(self.audio.calls, [("mute", 157, True), ("volume", 157, 80), ("default", 157)])
 
     def test_someone_elses_volume_is_put_back(self):
         self.s.sync("HDMI-A-1")
@@ -198,10 +207,13 @@ class Keeping(unittest.TestCase):
         self.s.sync("HDMI-A-1")
         self.s.change(muted=True)
         self.assertEqual(self.audio.levels[57], [80, True])
+        self.audio.calls.clear()
         self.s.change(volume=85)
+        self.assertEqual(self.audio.calls, [("volume", 57, 85), ("mute", 57, False)])
         self.assertEqual(self.audio.levels[57], [85, False], "a volume change unmutes")
         self.s.change(volume=103)
-        self.assertEqual(self.settings.data["sound"], {"volume": 100, "muted": False})
+        self.assertEqual(self.settings.data["sound"], {"volume": 100, "muted": False,
+                                                       "bluetooth": {"volume": 50, "muted": False}})
         self.assertEqual(self.settings.saves, 3)
 
     def test_changed_while_theres_no_sink(self):
@@ -225,6 +237,7 @@ class Keeping(unittest.TestCase):
         s = Sound(audio, self.settings, lambda *a, **k: None)
         s.sync("HDMI-A-1")
         self.assertEqual((s.wire()["output"], s.wire()["error"]), (None, "No TV audio output."))
+        self.assertIsNone(s.wire()["output_kind"])
         self.assertEqual(audio.calls, [])
 
 
@@ -416,7 +429,7 @@ class HandheldPolicy(unittest.TestCase):
         self.assertEqual(pick_sink([self.game_bus, self.dp, self.speaker, self.headphones], "DSI-1",
                                    policy="handheld"), self.speaker)
         self.assertEqual(pick_sink([self.game_bus, self.dp, self.speaker, self.headphones, self.bt], "DSI-1",
-                                   default=self.speaker.name, policy="handheld"), self.bt)
+                                   default=self.speaker.name, policy="handheld", allow_bluetooth=True), self.bt)
         self.assertIsNone(pick_sink([self.game_bus, Sink(11, "auto_null", "Dummy Output")], "DSI-1", policy="handheld"))
 
     def test_docked_prefers_displayport_and_falls_back_when_monitor_has_no_audio(self):
@@ -426,6 +439,59 @@ class HandheldPolicy(unittest.TestCase):
                                    default=self.headphones.name, policy="handheld"), self.headphones)
         self.assertEqual(pick_sink([self.game_bus, self.speaker, self.headphones], "DP-1",
                                    default=self.speaker.name, policy="handheld"), self.speaker)
+
+    def test_bluetooth_off_ignores_even_a_default_bluetooth_sink(self):
+        self.assertEqual(pick_sink([self.bt, self.speaker], "DSI-1", default=self.bt.name,
+                                   policy="handheld", allow_bluetooth=False), self.speaker)
+        self.assertIsNone(pick_sink([self.bt], "DSI-1", policy="handheld", allow_bluetooth=False))
+
+    def test_disconnect_during_a_write_rebases_the_press_and_saves_only_the_fallback(self):
+        audio = FakeAudio([self.speaker, self.bt], default=self.bt.name)
+        settings = FakeSettings(volume=90)
+        s = Sound(audio, settings, lambda *a, **kw: None, policy="handheld", bluetooth=True)
+        s.sync("DSI-1")
+        write = audio.set_volume
+
+        def disappearing(sink_id, volume):
+            if sink_id == self.bt.id:
+                audio.sinks.remove(self.bt)
+                del audio.levels[self.bt.id]
+            write(sink_id, volume)
+
+        audio.set_volume = disappearing
+        audio.calls.clear()
+        self.assertTrue(s.change(step=-1))
+        self.assertEqual(audio.calls, [("volume", self.speaker.id, 85), ("default", self.speaker.id)])
+        self.assertEqual(settings.data["sound"]["bluetooth"], {"volume": 50, "muted": False})
+        self.assertEqual(settings.saves, 1)
+        self.assertEqual(s.wire()["volume"], 85)
+
+    def test_docked_bluetooth_switch_restores_independent_levels_before_rerouting(self):
+        audio = FakeAudio([self.speaker, self.dp], default=self.dp.name)
+        settings = FakeSettings(volume=100, muted=True)
+        s = Sound(audio, settings, lambda *a, **kw: None, policy="handheld", bluetooth=True)
+        s.sync("DP-1")
+        audio.sinks.append(self.bt)
+        audio.levels[self.bt.id] = [100, False]
+        audio.calls.clear()
+        self.assertTrue(s.sync("DP-1"))
+        self.assertEqual(audio.calls, [("volume", self.bt.id, 50), ("default", self.bt.id)])
+        self.assertEqual(s.wire()["output_kind"], "bluetooth")
+        s.change(volume=32)
+        s.change(muted=True)
+        self.assertEqual(audio.levels[self.bt.id], [30, True])
+        audio.sinks.remove(self.bt)
+        audio.levels[self.dp.id] = [40, False]
+        self.assertTrue(s.sync("DP-1"))
+        self.assertEqual(audio.default, self.dp.name)
+        self.assertEqual(audio.levels[self.dp.id], [100, True])
+        s.change(volume=90)
+        audio.sinks.append(self.bt)
+        audio.levels[self.bt.id] = [40, False]
+        audio.default = self.bt.name
+        self.assertTrue(s.sync("DP-1"))
+        self.assertEqual(audio.levels[self.bt.id], [30, True])
+        self.assertEqual(audio.levels[self.dp.id], [90, False])
 
     def test_sound_sync_accepts_handheld_policy(self):
         audio = FakeAudio([self.game_bus, self.speaker, self.dp], default=self.game_bus.name)

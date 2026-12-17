@@ -74,6 +74,9 @@ def _validate(doc):
             raise ValueError(f"invalid {key} in Couchmix device profile")
         if isinstance(template[key], dict):
             section = dict(doc[key])
+            if key == "audio":
+                # Older schema-1 installations predate the per-board A2DP flag.
+                section.setdefault("bluetooth", template[key]["bluetooth"])
             for field, expected in template[key].items():
                 if key == "boot" and field in OPTIONAL_BOOT_FIELDS and field not in section:
                     section[field] = copy.deepcopy(expected)

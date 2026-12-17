@@ -451,6 +451,11 @@ def is_volume_key_device(node_name, sys_input="/sys/class/input"):
     keys = _event_keys(node_name, sys_input)
     if not ({KEY_VOLUMEUP, KEY_VOLUMEDOWN} & keys):
         return False
+    # BlueZ's AVRCP uinput keyboard has media keys but no letters.
+    device = os.path.join(sys_input, node_name, "device")
+    if (_read_text(os.path.join(device, "id", "bustype")) == "0005"
+            or (_read_text(os.path.join(device, "name")) or "").endswith(" (AVRCP)")):
+        return False
     if LETTERS & keys:
         return False
     if any(256 <= k <= 337 for k in keys):  # BTN_MISC..BTN_GAMEPAD
