@@ -271,7 +271,9 @@ class Sound:
 
     def levels(self, sink):
         sound = self.settings.data["sound"]
-        return sound["bluetooth"] if sink and sink.bluetooth else sound
+        if sink and sink.bluetooth:
+            return sound.setdefault("bluetooth", {"volume": 50, "muted": False})
+        return sound
 
     @property
     def want(self):

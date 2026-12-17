@@ -99,7 +99,7 @@ Fader {
                         id: status
                         objectName: "audioPairStatus"
                         x: mark.visible ? mark.x + mark.width + 20 * audio.u : mark.x
-                        width: more.x - x - 20 * audio.u
+                        width: Math.max(0, more.x - x - 20 * audio.u)
                         wrapMode: Text.Wrap
                         text: audio.info.note || (audio.scanning ? "Looking for Bluetooth devices..." : "Nearby devices")
                         color: audio.info.note ? Theme.coral : Theme.muted
@@ -149,7 +149,7 @@ Fader {
                         Caption {
                             objectName: "audioPairRowLabel"
                             x: headphones.x + headphones.width + 20 * audio.u
-                            width: detail.x - x - 24 * audio.u
+                            width: Math.max(0, detail.x - x - 24 * audio.u)
                             text: row.device.name || row.device.address || ""
                             maximumLineCount: 1
                             elide: Text.ElideRight

@@ -249,9 +249,52 @@ class BluetoothAudio(SystemBase):
         c.on_bt(dict(reply_to="pair_device", ok=True, address=self.BOX, session={"id": 2}))
         self.press("back")
         c.on_bt(dict(event="failed", session=2, address=self.BOX, reason="pair_failed"))
-        self.assertIn("Couldn't connect to Box.", c.toasts_said)
+        self.assertIn("Couldn't pair with Box.", c.toasts_said)
         self.assertEqual(c.screen, "settings")
         self.assertEqual(self.bt.cmds().count("audio_scan_start"), 1)
+
+    def test_removed_and_repaired_devices_and_job_state_matching(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -40, name="Buds", paired=True)
+        self.found(1, self.BOX, -55, name="Box")
+        # Removing a temporary audio device drops it from the picker immediately.
+        c.on_bt(dict(event="found", session=1, kind="audio", verdict="removed", address=self.BOX, rssi=-55))
+        self.assertEqual([r["address"] for r in c.audiopair_view()["rows"]], [self.BUDS])
+        # Re-add Box, start pairing Buds, then remove Buds while Box remains: Box must not show "pairing".
+        self.found(1, self.BOX, -55, name="Box")
+        self.press("confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="connect", address=self.BUDS))
+        c.on_bt(dict(reply_to="connect", ok=True, address=self.BUDS, session={"id": 2}))
+        c.on_bt(dict(event="forgotten", kind="audio", address=self.BUDS, reason="repair"))
+        self.assertFalse(c.audio_found[self.BUDS]["paired"])
+        saved_buds = c.audio_found.pop(self.BUDS)
+        view = c.audiopair_view()
+        self.assertEqual([r["state"] for r in view["rows"]], [""])
+        c.audio_found[self.BUDS] = saved_buds
+        c.on_bt(dict(event="failed", session=2, address=self.BUDS, reason="pair_failed"))
+        # Failure prunes other devices discovered before the attempt while keeping the failed row's error.
+        rows = c.audiopair_view()["rows"]
+        self.assertEqual([(r["address"], r["error"]) for r in rows], [(self.BUDS, "Couldn't connect.")])
+        # After repair cleared paired=False, retrying sends pair_device, not connect.
+        self.press("confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="pair_device", address=self.BUDS))
+
+    def test_rssi_jitter_keeps_row_order_until_a_large_shift(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -50, name="Buds")
+        self.found(1, self.BOX, -52, name="Box")
+        self.assertEqual([r["name"] for r in c.audiopair_view()["rows"]], ["Buds", "Box"])
+        # Ordinary radio wobble updates live signal strength without swapping rows.
+        self.found(1, self.BOX, -48, name="Box")
+        self.found(1, self.BUDS, -55, name="Buds")
+        rows = c.audiopair_view()["rows"]
+        self.assertEqual([(r["name"], r["rssi"]) for r in rows], [("Buds", -55), ("Box", -48)])
+        self.assertTrue(all("sort_rssi" not in r for r in rows))
+        # A large signal jump (>= 10 dB) re-sorts while keeping focus on the same address.
+        self.found(1, self.BOX, -35, name="Box")
+        view = c.audiopair_view()
+        self.assertEqual([(r["name"], r["rssi"]) for r in view["rows"]], [("Box", -35), ("Buds", -55)])
+        self.assertEqual(view["index"], 1)
 
     def test_saved_devices_are_separate_from_pads_and_sorted_connected_first(self):
         c = self.sound()

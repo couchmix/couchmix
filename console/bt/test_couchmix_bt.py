@@ -1036,6 +1036,41 @@ objects[args[0]].UpdateProperties("org.bluez.Device1", {
         self.assertEqual(self.mgr.stop(), 0)
         self.assertTrue(os.path.exists(state))
 
+    def test_audio_scan_reports_removed_temporary_candidates(self):
+        self.start_manager()
+        c = self.client
+        sid = c.cmd("audio_scan_start")["session"]["id"]
+        c.wait("discovering", on=True)
+        buds = self.add_audio()
+        c.wait("found", session=sid, address=EARBUDS, verdict="audio_candidate")
+        dbus.Interface(self.dbus_con.get_object("org.bluez", ADAPTER_PATH), ADAPTER).RemoveDevice(buds)
+        c.wait("found", session=sid, address=EARBUDS, verdict="removed")
+        self.assertTrue(c.cmd("audio_scan_stop")["ok"])
+        c.wait("session_done", session=sid)
+
+    def test_audio_boot_lowercase_state_and_already_connected_profile(self):
+        state = os.path.join(self.tmp, "bt-audio.json")
+        with open(state, "w") as f:
+            json.dump({"address": EARBUDS.lower()}, f)
+        buds = self.add_audio(saved=True, connect=pair_error("org.bluez.Error.NotAvailable"))
+        self.mock(buds).AddMethod(DEVICE, "ConnectProfile", "s", "",
+                                  pair_error("org.bluez.Error.AlreadyConnected"))
+        self.start_manager()
+        wait_until(lambda: len(self.calls(buds, "ConnectProfile")) == 1, what="profile fallback")
+        time.sleep(0.2)
+        self.assertTrue(os.path.exists(state), "AlreadyConnected on profile fallback must not clear bt-audio.json")
+        self.assertEqual(self.logged("boot_audio_failed"), [])
+
+    def test_audio_connect_already_connected_surfaces_bt_error_cleanly(self):
+        buds = self.add_audio(saved=True, Connected=dbus.Boolean(True))
+        speaker = self.add_audio(SPEAKER, saved=True, Connected=dbus.Boolean(True))
+        self.mock(speaker).AddMethod(DEVICE, "Disconnect", "", "", pair_error("org.bluez.Error.Failed"))
+        self.start_manager()
+        reply = self.client.cmd("connect", address=EARBUDS)
+        self.assertFalse(reply["ok"])
+        self.assertEqual(reply["error"], "org.bluez.Error.Failed")
+        self.assertEqual(self.calls(buds, "Connect"), [])
+
     def test_audio_boot_attempt_yields_to_inquiry(self):
         with open(os.path.join(self.tmp, "bt-audio.json"), "w") as f:
             json.dump({"address": EARBUDS}, f)

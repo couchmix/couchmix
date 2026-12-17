@@ -2,6 +2,7 @@
 finish after the player leaves, without reopening the screen or scanning."""
 
 ROWS = 5
+RSSI_RESORT_DB = 10
 
 
 class BluetoothAudio:
@@ -114,16 +115,22 @@ class BluetoothAudio:
         if rt == "disconnect":
             self.bt.send(cmd="list")
         scan = self.audio_scan
+        if ev == "forgotten" and isinstance(address, str) and address in self.audio_found:
+            self.audio_found[address]["paired"] = False
         if scan and ev == "connected" and isinstance(address, str):
             self.audio_found.pop(address, None)
         if scan and scan["id"] is not None and scan["id"] == msg.get("session"):
             if ev == "found" and isinstance(address, str) and address:
                 if msg.get("verdict") == "audio_candidate" and msg.get("kind") == "audio":
                     old = self.audio_found.get(address, {})
-                    rssi = msg.get("rssi")
+                    raw = msg.get("rssi")
+                    rssi = raw if type(raw) is int and -127 <= raw <= 20 else -127
+                    sort_rssi = old.get("sort_rssi")
+                    if sort_rssi is None or abs(rssi - sort_rssi) >= RSSI_RESORT_DB:
+                        sort_rssi = rssi
                     self.audio_found[address] = dict(
                         address=address, name=self.safe_text(msg.get("name") or address, 60),
-                        rssi=rssi if type(rssi) is int and -127 <= rssi <= 20 else -127,
+                        rssi=rssi, sort_rssi=sort_rssi,
                         paired=msg.get("paired") is True,
                         state="", error=old.get("error", ""))
                 else:
@@ -199,16 +206,22 @@ class BluetoothAudio:
                 self.set_screen("settings")
             return
         if self.screen == "audiopair" and job["address"] in self.audio_found:
-            self.audio_found[job["address"]]["error"] = (
-                "Couldn't pair." if job["state"] == "pairing" else "Couldn't connect.")
+            row = self.audio_found[job["address"]]
+            row["error"] = "Couldn't pair." if job["state"] == "pairing" else "Couldn't connect."
+            # Discovery stopped during the attempt; keep only the failed row so
+            # restarted discovery repopulates whatever is still around.
+            self.audio_found = {job["address"]: row}
         else:
-            self.say(f"Couldn't connect to {job['name']}.")
+            self.audio_found.clear()
+            verb = "pair with" if job["state"] == "pairing" else "connect to"
+            self.say(f"Couldn't {verb} {job['name']}.")
         self.sync_audio_scan()
 
     def audio_rows(self):
         if not self.audio_ready():
             return [], 0
-        rows = sorted(self.audio_found.values(), key=lambda d: (-d["rssi"], d["name"].casefold()))
+        rows = sorted(self.audio_found.values(),
+                      key=lambda d: (-d.get("sort_rssi", d["rssi"]), d["name"].casefold()))
         index = next((i for i, d in enumerate(rows) if d["address"] == self.audio_focus), 0)
         return rows, index
 
@@ -231,11 +244,14 @@ class BluetoothAudio:
             return {}
         rows, i = self.audio_rows()
         first = max(0, min(i - ROWS // 2, len(rows) - ROWS))
-        visible = [dict(row) for row in rows[first:first + ROWS]]
+        visible = [{k: v for k, v in row.items() if k != "sort_rssi"} for row in rows[first:first + ROWS]]
         if visible:
-            self.audio_focus = rows[i]["address"]
-            if self.audio_job:
-                visible[i - first]["state"] = self.audio_job["state"]
+            if not self.audio_job:
+                self.audio_focus = rows[i]["address"]
+            else:
+                for item in visible:
+                    if item["address"] == self.audio_job["address"]:
+                        item["state"] = self.audio_job["state"]
         note = self.audio_note
         if not self.system.up:
             note = self.NO_SYSTEM

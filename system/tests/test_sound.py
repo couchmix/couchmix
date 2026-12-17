@@ -504,6 +504,16 @@ class HandheldPolicy(unittest.TestCase):
         self.assertTrue(s.sync("DP-1"))
         self.assertEqual(s.sink, self.dp)
 
+    def test_bluetooth_bucket_defaults_when_missing_from_settings(self):
+        audio = FakeAudio([self.speaker, self.bt], default=self.speaker.name)
+        settings = FakeSettings(volume=80, muted=False)
+        del settings.data["sound"]["bluetooth"]
+        s = Sound(audio, settings, lambda *a, **kw: None, policy="handheld", bluetooth=True)
+        self.assertTrue(s.sync("DSI-1"))
+        self.assertEqual(s.sink, self.bt)
+        self.assertEqual(audio.levels[self.bt.id], [50, False])
+        self.assertEqual(settings.data["sound"]["bluetooth"], {"volume": 50, "muted": False})
+
 
 if __name__ == "__main__":
     unittest.main()

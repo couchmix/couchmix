@@ -109,7 +109,7 @@ Events (manager -> every client):
   {"event": "discovering", "session": 1, "on": true, "transport": "bredr"}
   {"event": "found", "session": 1, "address": ..., "name": ..., "icon": ..., "kind": "gamepad|audio|other",
    "class": "0x002508", "rssi": -52, "paired": false,
-   "verdict": "candidate|audio_candidate|not_gamepad|not_audio|weak_signal|connected"}
+   "verdict": "candidate|audio_candidate|not_gamepad|not_audio|weak_signal|connected|removed"}
   {"event": "pairing", "session": 1, "address": ..., "name": ..., "rssi": ...}
   {"event": "paired", "session": 1, "address": ..., "name": ..., "bonded": true}
   {"event": "failed", "session": 1, "reason": ..., "address": ..., "error": ..., "detail": ...}
@@ -1521,7 +1521,11 @@ class Manager:
                 self.remember_audio(None)
             self.emit("forgotten", kind=dev.kind, address=dev.address, name=dev.name, reason="removed")
         if self.session:
-            self.session.seen.pop(dev.address, None)
+            seen = self.session.seen.pop(dev.address, None)
+            if seen and self.session.mode == "audio_scan" and seen.get("verdict") == "audio_candidate":
+                self.emit("found", kind=dev.kind, session=self.session.id, address=dev.address,
+                          name=dev.name, icon=dev.icon, **{"class": dev.cls},
+                          rssi=seen.get("rssi"), paired=False, verdict="removed")
             if not self.expected_removal(dev.address) and dev.paired:
                 # Forgotten from elsewhere (Settings' Forget, bluetoothctl):
                 # a fresh start for it, however often it failed before. Not
@@ -1804,8 +1808,8 @@ class Manager:
         if s and s.discovering:
             self.observe_in(s, dev, changed)
         elif s and s.mode == "audio_scan" and dev.address in s.seen and (
-                changed.keys() & {"Name", "Alias", "Icon", "UUIDs", "Class"}):
-            # SDP can finish between bursts.
+                changed.keys() & {"Name", "Alias", "Icon", "UUIDs", "Class", "Paired", "Connected"}):
+            # SDP or connection state can change between bursts.
             self.observe_in(s, dev, changed)
 
     def observe_in(self, s, dev, changed):
@@ -1825,16 +1829,20 @@ class Manager:
             return
         verdict = self.verdict(s, dev)
         news = verdict != seen.get("verdict") or dev.name != seen.get("name")
+        rssi_only = False
         if s.mode == "audio_scan":
             if changed.keys() & {"Name", "Alias", "Icon", "UUIDs", "Class", "Paired"}:
                 news = True
             if verdict == "audio_candidate" and seen.get("reported_rssi") != seen["rssi"]:
                 seen["reported_rssi"] = seen["rssi"]
+                if not news:
+                    rssi_only = True
                 news = True
         if news:
             seen.update(verdict=verdict, name=dev.name, icon=dev.icon, cls=dev.cls)
-            self.emit("found", kind=dev.kind, session=s.id, address=dev.address, name=dev.name, icon=dev.icon,
-                      **{"class": dev.cls}, rssi=seen["rssi"], paired=dev.paired, verdict=verdict)
+            self.emit("found", quiet=rssi_only, kind=dev.kind, session=s.id, address=dev.address,
+                      name=dev.name, icon=dev.icon, **{"class": dev.cls}, rssi=seen["rssi"],
+                      paired=dev.paired, verdict=verdict)
         if verdict != "candidate" or s.mode != "pair":
             return
         if s.multi:
@@ -1957,7 +1965,9 @@ class Manager:
             try:
                 saved = json.loads(self.audio_path.read_text())
                 if isinstance(saved, dict) and isinstance(saved.get("address"), str):
-                    self.last_audio = saved["address"]
+                    addr = saved["address"].strip().upper()
+                    if addr:
+                        self.last_audio = addr
             except (OSError, ValueError):
                 pass
         if not self.last_audio or self.session or time.monotonic() > self.boot_deadline:
@@ -2408,7 +2418,11 @@ class Manager:
                              (e.short == "Failed" and "profile" in e.text.lower()))
             if not (audio and dev and dev.a2dp_sink and profile_error):
                 raise
-            await self.backend.connect_audio_profile(address)
+            try:
+                await self.backend.connect_audio_profile(address)
+            except BtError as profile_err:
+                if profile_err.short != "AlreadyConnected":
+                    raise
 
     async def connect(self, address, audio=False):
         last = None
@@ -2640,9 +2654,12 @@ class Manager:
                     await self.cancel_boot_connect()
                     if self.session and self.session.mode == "audio_scan":
                         self.session.cancel()
-                    if not dev.trusted:
-                        await self.backend.set_trusted(address, True)
-                    await self.select_audio(dev)
+                    try:
+                        if not dev.trusted:
+                            await self.backend.set_trusted(address, True)
+                        await self.select_audio(dev)
+                    except BtError as e:
+                        return {"ok": False, "error": e.name, "detail": e.text}
                     self.remember_audio(address)
                     return {"ok": True, "address": address, "connected": True}
                 return await self.start_session(cmd, msg, client)
