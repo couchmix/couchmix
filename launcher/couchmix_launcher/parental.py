@@ -290,13 +290,18 @@ class Parental:
             self.launch_failed()
         if self.confirm and (self.confirm.get("id") in projects or self.game in projects):
             self.confirm = None
-        if self.page in projects:
+        launch = self.session_grid.command if self.session_grid else None
+        if self.game in projects:
+            self.session_state = {}
+        if (self.page in projects or (launch or {}).get("game") in projects
+                or self.session_grid and self.game in projects):
             self.to_home()
         self.drop_stale_options()
 
     def clear_private(self):
         """Immediately remove private content, including cached views behind a modal."""
         self.games = []
+        self.session_state = {}
         self.downloads.clear()
         self.pending.clear()
         self.renew.clear()
@@ -476,13 +481,13 @@ class Parental:
         self.close_parent()
         self.to_home()
         if self.state == "paused":
-            self.switch = ("once", cmd)
+            self.switch = ("once", (cmd, game))
             if not self.sup.send(cmd="quit", t=self.clock()):
                 self.switch = None
                 self.sup.send(cmd="parental_end", token=cmd["token"])
                 self.say(NO_CONSOLE)
         else:
-            self.play(cmd)
+            self.choose_players(cmd, game)
 
     def press_review(self, action):
         r = self.review
@@ -665,7 +670,9 @@ class Parental:
                     hints.append(f"{a}  Allow for everyone")
                 if mode == "once":
                     player = self.profile_name(self.profile)
-                    note = f"Play offline as {player} for one session. " + (
+                    intro = ("Choose players for one offline session. " if g.get("multi_profile") and len(self.profiles) >= 2
+                             else f"Play offline as {player} for one session. ")
+                    note = intro + (
                         "The paused game will close first." if self.state == "paused" else OFFLINE)
                     hints.append(f"{a}  {'Play once' if confirming else 'Review'}")
                 if mode == "shared":
@@ -681,6 +688,16 @@ class Parental:
                     hints.append(f"{a}  {'Confirm' if confirming else 'Change internet access'}")
                 elif g.get("default_internet") and mode not in ("once", "info", "skipped") and not confirming:
                     hints.append(f"{x}  Internet access")
+                def online_after_confirmation(game):
+                    if mode == "info":
+                        return game.get("child_internet") if self.restricted else game.get("internet")
+                    if mode == "projects" and confirming:
+                        return game["id"] not in r["online"]
+                    return game["id"] in r["online"]
+
+                if any(game.get("multi_profile") and online_after_confirmation(game)
+                       for game in (rows if confirming and mode == "approve" else [g])):
+                    note = "Online multiplayer games can see the profile names players choose. " + note
         done = mode in KEY_MODES or mode == "projects"
         hints.append(f"{b}  Back" if confirming or mode == "info" else f"{b}  Done" if done else f"{b}  Cancel")
         return dict(title=title, note=note, rows=items, focus=i - first, heading=heading,

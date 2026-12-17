@@ -1,0 +1,207 @@
+"""Multiple controllers on the picker and the frozen game's join panel."""
+from test_console import Base, game
+
+GAME = game("dev:trial", "Time Trial", players=2, multi_profile=True, internet=True)
+PEOPLE = [dict(id="sam", name="Sam", avatar=0), dict(id="jo", name="Jo", avatar=1)]
+
+
+class Players(Base):
+    def ready(self, people=PEOPLE, rec=GAME, affinity=None):
+        c = self.connect([rec])
+        c.boot_checked = True
+        c.on_profiles(dict(active="sam", profiles=people, pad_profiles=affinity or {}))
+        return c
+
+    def pads(self, *keys):
+        self.c.on_input(dict(event="pads", pads=[dict(key=k, slot=i) for i, k in enumerate(keys)]))
+
+    def tap(self, key, *actions):
+        for action in actions:
+            self.c.on_input(dict(event="press", key=key, action=action))
+
+    def test_default_and_opt_out_launch_as_before(self):
+        for people, rec in ((PEOPLE[:1], GAME), (PEOPLE, dict(GAME, multi_profile=False))):
+            with self.subTest(people=len(people)):
+                c = self.ready(people, rec)
+                self.press("confirm")
+                self.assertEqual(c.launch_cmd, dict(cmd="launch", game=GAME["id"]))
+                self.assertIsNone(c.session_grid)
+                c.launch_failed()
+
+    def test_solo_keyboard_and_controller(self):
+        c = self.ready(affinity={"p0": "jo"})
+        self.press("confirm")
+        self.assertEqual(c.screen, "session_players")
+        self.assertIn("profile names", c.session_view()["disclosure"])
+        self.assertIn("another controller", c.session_view()["hint"])
+        self.tap("p0", "confirm")
+        self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile="jo", key="p0")])
+        self.assertEqual(c.profile, "sam")
+        self.assertNotIn("players", self.kinds("play")[-1])
+        c.send_launch()
+        self.pads()
+        c.on_sup(dict(reply_to="launch", ok=False, error="pads_changed"))
+        self.assertEqual(c.screen, "session_players")
+        self.assertIn("Controllers changed", c.toasts_said[-1])
+        self.press("right", "right", "confirm")
+        self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile=None)])
+
+    def test_hotplug_and_spare_pad_do_not_block_lock_in(self):
+        c = self.ready()
+        self.press("confirm")
+        self.pads("p0", "p1", "p2")
+        self.assertEqual(c.session_view()["slots"], [0, 1, 2])
+        self.tap("p0", "right", "confirm")
+        self.assertFalse(c.launch_cmd)
+        self.tap("p1", "confirm")
+        self.assertIn("already chose", c.toasts_said[-1])
+        self.tap("p2", "left", "left", "confirm")
+        self.assertTrue(c.session_view()["ready"])
+        self.tap("p1", "confirm")
+        self.assertIn("Full", c.toasts_said[-1])
+        self.tap("p0", "back", "right", "confirm", "confirm")
+        self.assertEqual(c.launch_cmd["players"], [dict(key="p0", slot=0, profile=None),
+                                                   dict(key="p2", slot=2, profile="sam")])
+
+    def test_solo_after_disconnect_or_failed_launch_can_move_and_cancel(self):
+        c = self.ready()
+        self.pads("p0", "p1")
+        self.press("confirm", "confirm")
+        self.assertTrue(c.session_grid.locked)
+        self.pads("p0")
+        self.press("right")
+        self.assertEqual(c.session_grid.cursors["p0"], "jo")
+        self.sup.up = False
+        self.press("confirm", "left")
+        self.assertEqual(c.session_grid.cursors["p0"], "sam")
+        self.press("back")
+        self.assertEqual(c.screen, "home")
+
+    def test_project_internet_discloses_target_setting_and_library_uses_override(self):
+        c = self.ready(rec=dict(GAME, internet=False, default_internet=True))
+        self.press("confirm")
+        self.assertFalse(c.session_view()["disclosure"])
+        self.press("back")
+        for current in (False, True):
+            c.open_review("projects", token="grant", game=dict(GAME, child_internet=current))
+            self.press("confirm")
+            self.assertEqual("profile names" in c.parent_view()["note"], not current)
+            self.press("back", "back")
+
+    def test_home_picker_prioritizes_waiting_pad_and_lets_another_spare_take_over(self):
+        c = self.ready()
+        c.on_sup(dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=4,
+                      mounted_profiles=["sam", "jo"], session_players=[
+                          dict(slot=i, key=f"p{i}", profile="sam" if i == 0 else None) for i in range(3)],
+                      pending_pads=[dict(key="new")], unassigned_pads=[dict(key="spare"), dict(key="new")]))
+        c.open_players()
+        self.assertEqual(c.session_grid.slots, {"new": 3})
+        self.tap("spare", "right")
+        self.assertEqual(c.session_grid.slots, {"spare": 3})
+        self.tap("new", "confirm")
+        self.assertIsNone(self.sup.last("assign_player"))
+        self.tap("new", "confirm")
+        self.assertEqual(self.sup.last("assign_player"), dict(cmd="assign_player", key="new", profile="jo"))
+
+    def test_pairing_or_cancelled_pad_ack_cannot_leave_an_invisible_overlay(self):
+        c = self.ready()
+        state = dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=2,
+                     mounted_profiles=["sam", "jo"], session_players=[dict(slot=0, key="p0", profile="sam")])
+        c.on_sup(dict(state, pause_reason="player_join", pending_pads=[dict(key="new")]))
+        self.assertEqual(c.look(), "overlay")
+        c.open_pairing("no_controller")
+        self.assertEqual(self.sup.last("home"), dict(cmd="home"))
+        c.on_sup(state)
+        c.close_pairing("home")
+        c.resume_pending = True
+        c.on_sup(dict(state, pause_reason="player_join", pending_pads=[]))
+        c.on_sup(state)
+        self.assertFalse(c.resume_pending)
+        self.assertEqual(c.look(), "content")
+
+    def test_guests_are_shareable_and_a_pad_that_changes_slots_must_confirm_again(self):
+        c = self.ready()
+        self.pads("a", "b")
+        self.press("confirm")
+        self.tap("a", "right", "right", "confirm")
+        self.pads("b", "a", "c")
+        self.tap("b", "start")
+        self.assertFalse(c.launch_cmd)
+        self.tap("a", "confirm")
+        self.tap("b", "right", "confirm", "start")
+        self.assertEqual(c.launch_cmd["players"], [dict(key="b", slot=0, profile=None),
+                                                   dict(key="a", slot=1, profile=None)])
+
+    def test_play_once_retries_on_pad_swap_and_revokes_on_cancel(self):
+        c = self.ready()
+        rec = dict(GAME, id="github:me/trial/trial", tag="v1", asset_id=7, default_internet=True)
+        c.open_review("once", token="grant", game=rec)
+        self.press("confirm", "confirm")
+        self.assertEqual(c.screen, "session_players")
+        self.assertFalse(c.session_view()["disclosure"])
+        self.press("confirm")
+        c.send_launch()
+        cmd = self.sup.last("parental_play_once")
+        self.assertEqual(cmd, dict(cmd="parental_play_once", token="grant", id=rec["id"], tag="v1",
+                                   asset_id=7, players=[dict(slot=0, key="p0", profile="sam")]))
+        self.assertNotIn("grant", repr(self.logged))
+        c.on_sup(dict(reply_to="parental_play_once", ok=False, error="pads_changed"))
+        self.press("back")
+        self.assertEqual(c.screen, "home")
+        self.assertEqual(self.sup.last("parental_end"), dict(cmd="parental_end", token="grant"))
+
+    def test_per_target_save_flags_confirmation_and_disclosures(self):
+        c = self.ready()
+        c.open_game(GAME["id"])
+        self.assertIn("profile names", c.page_view()["disclosure"])
+        c.on_sup(dict(event="saved", game=GAME["id"], profiles=["jo"], shared=False))
+        self.assertFalse(c.page_rec.get("has_save") or c.page_rec.get("has_shared_save"))
+        c.on_sup(dict(event="saved", game=GAME["id"], profiles=[], shared=True))
+        self.assertFalse(c.page_rec.get("has_save"))
+        self.assertIn(("Clear shared data", "clear_shared_save"), c.page_actions())
+        c.on_sup(dict(event="saved", game=GAME["id"], profiles=["sam"], shared=False))
+        c.game_action("clear_shared_save")
+        self.assertEqual(c.dialog_view()["focus"], "no")
+        self.press("left", "confirm")
+        self.assertEqual(self.sup.last("clear_shared_save")["id"], GAME["id"])
+        c.on_sup(dict(reply_to="clear_shared_save", ok=True))
+        self.assertFalse(c.page_rec["has_shared_save"])
+        self.assertTrue(c.page_rec["has_save"])
+        c.on_sup(dict(event="saved", game=GAME["id"], profiles=[], shared=True))
+        c.controls = True
+        self.assertNotIn(("Clear shared data", "clear_shared_save"), c.page_actions())
+        c.confirm = dict(cmd="delete_profile", id="jo", name="Jo")
+        self.assertIn("leaderboards", c.dialog_view()["body"])
+        c.confirm = None
+        rec = dict(GAME, id="github:me/trial/trial", tag="v1", asset_id=7, default_internet=True)
+        c.open_review("allow", game=rec)
+        self.press("x")
+        self.assertIn("profile names", c.parent_view()["note"])
+
+    def test_resume_intercepted_by_fifo_and_home_cancels_pending_answer(self):
+        c = self.ready()
+        state = dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=4,
+                     mounted_profiles=["sam", "jo"], session_players=[dict(slot=0, key="p0", profile="sam")],
+                     pending_pads=[dict(key="a"), dict(key="b")], unassigned_pads=[dict(key="a"), dict(key="b")])
+        c.on_sup(state)
+        self.press("confirm")
+        self.assertTrue(c.resume_pending)
+        c.on_sup(dict(state, pause_reason="player_join"))
+        self.assertEqual((c.look(), c.screen, c.resume_pending), ("overlay", "session_players", False))
+        self.assertIn("1 more", c.session_view()["hint"])
+        self.tap("b", "confirm")
+        self.assertIsNone(self.sup.last("assign_player"))
+        self.tap("a", "confirm")
+        self.assertEqual(self.sup.last("assign_player"), dict(cmd="assign_player", key="a", profile="jo"))
+        state.update(pending_pads=[dict(key="b")], unassigned_pads=[dict(key="b")])
+        state["session_players"].append(dict(slot=1, key="a", profile="jo"))
+        c.on_sup(dict(state, pause_reason="player_join"))
+        self.assertEqual(c.session_grid.cursors, {"b": None})
+        self.tap("b", "back")
+        self.assertTrue(c.session_view()["fading"])
+        self.press("home")
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_sup(state)
+        self.advance(1)
+        self.assertIsNone(self.sup.last("dismiss_pad_join"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))

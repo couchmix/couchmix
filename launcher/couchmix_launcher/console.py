@@ -19,7 +19,7 @@ the game's tile first and focused; A on it, or Home again, resumes, and
 its Options menu has Close game. look() says what the window shows:
 "content" (the screens), "launching" (a game that's slow to start: its
 name and a moving bar) or "clear" (nothing, while a game starts or is in
-front).
+front). A mid-game player picker uses "overlay" over the frozen game.
 
 Pads pair on the pairing screen and nowhere else, as on a
 Switch: while it's up couchmix-bt pairs every pad put in pairing mode, and
@@ -90,9 +90,10 @@ from .parental import KEY_COMMANDS, KEY_MODES, Parental
 from .report_ui import REPORT_DETAIL, Reports
 from . import timezone
 from .theme import THEMES
+from .session_players import ONLINE_NOTE, SessionScreens
 
 GAME_FRONT = ("launching", "running")
-SCREENS = ("content",)  # the looks with something to choose on them
+SCREENS = ("content", "overlay")  # the looks with something to choose on them
 STATE_WAIT_S = 1.5  # show the library without a supervisor after this
 # A launch shows the starting screen once it has taken LAUNCH_SHOW_S: most
 # games are in front sooner (0.5-0.9 s on the Pi), a slow one takes 9 s.
@@ -170,6 +171,7 @@ REASONS = {
     "repeated_failures": "keeps failing, so it was blocked",
     "format_unsupported": "is in a format this console doesn't play",
     "web_runtime_offline": "needs the web game runtime. Connect to the internet and try again",
+    "web_runtime_outdated": "needs a newer Couchmix web runtime. Check for system updates",
     "web_runtime_failed": "couldn't start because the web game runtime failed to install",
     "no_space": "needs more storage space. Uninstall a game and try again",
     "runtime_unsupported": "was built for a different version of this console's software",
@@ -229,8 +231,8 @@ POWER_CANCEL = 2  # the menu opens on Cancel
 # A dialog's focus starts on its action, except where the action can't be
 # taken back: then on Cancel, and A takes a move left first (Restart and
 # Shut down too). Forget is one: the pad has to be paired again.
-DESTRUCTIVE = ("update_apply", "update_rollback", "remove", "clear_save", "clear_data", "forget", "delete_profile", "forget_net",
-               "devmode_off", "install", "repair")
+DESTRUCTIVE = ("update_apply", "update_rollback", "remove", "clear_save", "clear_shared_save", "clear_data", "forget",
+               "delete_profile", "forget_net", "devmode_off", "install", "repair")
 POWER_WORDS = {
     "suspend": ("Sleep", "Going to sleep..."),
     "reboot": ("Restart", "Restarting..."),
@@ -507,7 +509,7 @@ def write_boot_mark(path, text):
 
 
 class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen,
-              timezone.TimeZoneScreens, InstallationScreens):
+              timezone.TimeZoneScreens, InstallationScreens, SessionScreens):
     NO_SYSTEM = NO_SYSTEM
     NO_BT = NO_BT
     safe_text = staticmethod(safe)
@@ -521,6 +523,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.wall_clock = wall_clock
         self.started = clock()
         # The supervisor.
+        self.init_sessions()
         self.state = "idle"
         self.state_known = False  # nothing on screen until it says what's in front
         self.system_update = {}
@@ -750,7 +753,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.picker = None
             self.cancel_itch()
             self.itch_notice = ""
-            if self.screen == "game":
+            if self.screen == "session_players":
+                self.leave_players()
+            if self.screen in ("game", "session_players") and name not in ("game", "session_players"):
                 self.page_identity = None
                 self.clear_support()
         if self.screen == "devmode" and name != "devmode":
@@ -779,6 +784,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.state == "launching":
             return starting
         if self.state == "paused":
+            if self.session_grid and self.session_grid.mode == "overlay":
+                return "overlay"
             # Home, with the game suspended (and while a switch closes it,
             # until the launch).
             return "clear" if self.resume_pending else "content"
@@ -882,7 +889,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if action == "home":  # from the keyboard or the power button
             self.cancel_itch()
             self.log("home_press", source=source, state=self.state)
-            if self.state in GAME_FRONT:
+            if self.state in GAME_FRONT or self.look() == "overlay":
                 self.sup.send(cmd="home")
             elif self.state == "paused" and not self.quitting():
                 # Not while it closes (Close game, or a switch): that quit
@@ -917,7 +924,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.screen == "settings":
             return self.press_settings(action)
         handler = {"audiopair": self.press_audiopair, "pairing": self.press_pairing, "order": self.press_order,
-                   "game": self.press_game, "all": self.press_all,
+                   "game": self.press_game, "all": self.press_all, "session_players": self.press_session,
                    "padtest": self.press_padtest, "whos": self.press_whos,
                    "profile": self.press_pform, "wifipass": self.press_wifipass,
                    "wifijoin": self.press_wifijoin, "setupwifi": self.press_setupwifi,
@@ -1127,7 +1134,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 # would hide the next pause's home screen. Nor while the game
                 # closes: the supervisor refuses that resume too.
                 if (msg.get("sent") == "resume" and self.state == "paused" and not self.quitting()
-                        and not self.resume_locked):
+                        and not self.resume_locked and self.look() != "overlay"):
                     self.resume_pending = True
                     self.sync_audio_scan()
                     # Back to the game: a dialog (a switch question, or
@@ -1143,7 +1150,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 elif not msg.get("sent") and self.state == "idle":
                     self.go_home(f"pad{slot}")
             elif action:
-                self.press(action, f"pad{slot}", string(msg.get("key")))
+                key = string(msg.get("key"))
+                if self.session_grid and key is None:
+                    key = next((k for k, s in self.session_grid.slots.items() if s == slot_of(slot)), None)
+                    if key is None:
+                        return
+                self.press(action, f"pad{slot}", key)
         elif msg.get("reply_to") == "set_slots" and not msg.get("ok"):
             self.log("order_refused", error=msg.get("error"))
         elif msg.get("reply_to") == "test_pad" and not msg.get("ok") and self.screen == "padtest":
@@ -1164,6 +1176,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def on_input_down(self):
         self.pads = []
+        self.refresh_players()
         self.pads_seen = False
         self.no_pad_at = None  # not known: no pad is gone
         self.counted = set()
@@ -1194,6 +1207,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         before = {p.get("key"): p for p in self.pads}
         first, self.pads_seen = not self.pads_seen, True
         self.pads = [p for p in dicts(pads) if string(p.get("key"))]
+        self.refresh_players()
         now = self.clock()
         for p in self.pads:
             if not p.get("silent"):
@@ -1465,7 +1479,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if kind == "profile":
             self.send_profile(key)
         elif kind == "once":
-            self.play(key)
+            self.choose_players(*key)
         elif kind == "game":
             if self.game_rec(key):
                 self.start_play(key)
@@ -1544,7 +1558,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.unlocked and key[1].startswith(("github:", "itch:")) and rec.get("state") == "installed" and not rec.get("approved"):
             choices.append(("Allow for everyone", "allow"))
         if key == self.paused_key():
-            return [] if self.quitting() else [("Close game", "close")] + choices
+            players = [("Players", "players")] if self.session_state and len(self.profiles) >= 2 else []
+            return [] if self.quitting() else players + [("Close game", "close")] + choices
         if self.restricted:
             return choices
         return choices + [
@@ -1607,6 +1622,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.log("options_choose", key=list(key), cmd=cmd)
             if cmd == "close":
                 self.close_suspended("options")
+            elif cmd == "players":
+                self.open_players()
             elif cmd == "info":
                 self.open_game(key[1])
             elif cmd == "report":
@@ -1798,6 +1815,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         rec = self.page_rec or {}
         extra = [("Content information", "content")] if "content_notes" in rec else []
         if ("game", self.page) == self.paused_key() and not self.resume_locked:
+            if self.session_state and len(self.profiles) >= 2:
+                extra.insert(0, ("Players", "players"))
             return [] if self.quitting() else [("Resume", "resume")] + extra
         acts = lib.actions(rec, self.downloads.get(self.page), support=bool(self.page_support))
         if not self.itch_pilot and self.page and self.page.startswith("itch:"):
@@ -1851,6 +1870,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 if "qr" not in self.page_support:
                     self.page_support["qr"] = qr.encode(self.page_support["url"])
                 self.support_open = True
+        elif cmd == "players":
+            self.open_players()
         elif cmd == "resume":
             self.resume("game_info")
         elif cmd == "play" and self.paused_key():
@@ -1885,7 +1906,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if gid in self.blocked:
             self.blocked.discard(gid)
             self.sup.send(cmd="reset_failures", game=gid)
-        self.play({"cmd": "launch", "game": gid})
+        self.choose_players({"cmd": "launch", "game": gid}, self.game_rec(gid) or {})
 
     def play(self, cmd):
         """Clear the window, then launch: backend.py sends it once a clear
@@ -1896,7 +1917,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return
         self.launch_cmd = cmd
         self.begin_launch({"game": cmd.get("game") or cmd.get("id")})
-        self.log("play", **{k: v for k, v in cmd.items() if k not in ("cmd", "token")})
+        self.log("play", **{k: v for k, v in cmd.items() if k not in ("cmd", "token", "players")})
         self.check_sleep()
 
     def begin_launch(self, what):
@@ -1939,7 +1960,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.log("launch_cancel", source=source, game=s.get("game"), state=self.state,
                  waited_s=round(self.clock() - self.starting_since, 2) if self.starting_since else None)
         if self.launch_cmd:  # not sent yet: nothing to stop
-            if self.launch_cmd.get("token"):
+            if self.session_grid:
+                self.set_screen(self.session_grid.back)
+            elif self.launch_cmd.get("token"):
                 self.sup.send(cmd="parental_end", token=self.launch_cmd["token"])
             self.launch_cmd = None
             self.starting = None
@@ -2043,6 +2066,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         ids = [p["id"] for p in ps]
         active = string(msg.get("active"))
         self.profile = active if active in ids else (ids[0] if ids else None)
+        if isinstance(msg.get("pad_profiles"), dict):
+            self.pad_profiles = {key: pid for key, pid in msg["pad_profiles"].items() if pid in ids}
+        if self.session_grid and self.session_grid.mode == "launch" and old != self.profile:
+            self.to_home()
+        self.refresh_players()
         if old_tiles:
             tile = old_tiles[min(self.pmenu["idx"], len(old_tiles) - 1)]
             tiles = self.pmenu_items()
@@ -2120,7 +2148,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     write_boot_mark(self.boot_path, f"{self.profile or ''}\n")
                 except OSError as e:
                     self.log("boot_mark_error", error=str(e))
-        if len(self.profiles) >= 2 and self.at_screens() and not self.powering and not self.setup_wanted:
+        if (len(self.profiles) >= 2 and self.at_screens() and not self.powering
+                and not self.setup_wanted and not self.session_grid):
             self.open_whos("boot")
 
     def send_profile(self, pid):
@@ -2408,7 +2437,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def open_whos(self, why):
         """Every profile's avatar, the one playing focused, so one A carries
         on. Over the pairing screen it waits for that to close."""
-        if len(self.profiles) < 2 or self.powering or self.setup:
+        if len(self.profiles) < 2 or self.powering or self.setup or self.look() == "overlay":
             return
         ids = [p["id"] for p in self.profiles]
         self.whos = {"idx": ids.index(self.profile) if self.profile in ids else 0, "why": why}
@@ -2465,6 +2494,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.pair_return = "home"
         self.close_parent()
         self.log("pair_open", why=why, state=self.state, pads=len(self.connected()))
+        if self.session_grid and self.session_grid.mode == "overlay":
+            self.sup.send(cmd="home")
         self.confirm = None  # a question about what was under it has no answer now
         self.opts = None
         self.picker = None
@@ -3029,6 +3060,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.sup.send(cmd="profiles")
 
     def on_sup_down(self):
+        self.session_state = {}
+        if self.session_grid:
+            self.to_home()
         self.report_policy_known = False
         self.clear_report()
         self.close_parent()
@@ -3144,8 +3178,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.launch_waiting = False
         elif event:
             self.launch_waiting = False  # it started and ended, or never started
-        if state == "paused" and old != "paused":
+        if state == "paused" and old != "paused" and msg.get("pause_reason") != "player_join":
             self.suspended()
+        self.session_changed(msg)
         if event:
             self.log("state", state=state)
         self.power_wait(old)
@@ -3232,7 +3267,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             if msg.get("ok"):
                 self.storage = msg
                 self.check_storage()
-        elif rt in ("download", "remove", "clear_save", "clear_data", "set_internet",
+        elif rt in ("download", "remove", "clear_save", "clear_shared_save", "clear_data", "set_internet",
                     "check_update", "update", "set_channel"):
             self.on_done(msg)
         elif rt == "set_default_channel":
@@ -3256,8 +3291,21 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             # its idle is here or on the way. Not news.
             self.closing = False
             self.log("command_refused", cmd=rt, error=msg.get("error"))
+        elif rt in ("assign_player", "dismiss_pad_join") and not msg.get("ok"):
+            if self.session_grid:
+                self.session_grid.sending, self.session_grid.fading = None, False
+                self.say("Couldn’t skip this controller. Try again." if rt == "dismiss_pad_join" else
+                         "Couldn’t join. Check the controller and try again.")
+                self.sup.send(cmd="status")
         elif rt in ("launch", "parental_play_once") and not msg.get("ok"):
             self.launch_failed()
+            if self.session_grid and self.session_grid.mode == "launch":
+                if msg.get("error") == "pads_changed":
+                    self.session_grid.locked.clear()
+                    self.refresh_players()
+                    self.say("Controllers changed. Choose your players again.")
+                    return
+                self.set_screen(self.session_grid.back)
             if rt == "parental_play_once":
                 self.say("Couldn’t start that release. Ask a parent to review it again.")
             elif msg.get("reason"):
@@ -3442,6 +3490,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             kept = " Its save data is kept." if msg.get("save_kept") else ""
             self.forget_game(gid)
             self.say(f"Uninstalled {name}.{kept}")
+        elif cmd == "clear_shared_save":
+            self.update_game_fields(gid, has_shared_save=False, shared_save_bytes=0)
+            self.say("Shared data cleared.")
         elif cmd == "clear_save":
             self.update_game_fields(gid, has_save=False, save={"state": "cleared"})
             self.say("Save data cleared.")
@@ -3505,9 +3556,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def on_saved(self, msg):
         gid = msg.get("game")
         self.log("save_seen", id=gid)
-        for rec in self.games + ([self.page_rec] if self.page_rec else []):
-            if rec.get("id") == gid:
-                rec.update(has_save=True, save={"state": "saved", "last_saved": time.time()})
+        if isinstance(msg.get("profiles"), list) and self.profile in msg["profiles"]:
+            self.update_game_fields(gid, has_save=True, save={"state": "saved", "last_saved": time.time()})
+        if msg.get("shared") is True:
+            self.update_game_fields(gid, has_shared_save=True)
 
     # ── what the screens show (read by backend.py after every change) ──
     def tile(self, key, rec):
@@ -3734,13 +3786,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             facts.append(("Requests internet", "Yes" if online else "No"))
         elif isinstance(online, bool):
             facts.append(("Internet", "Allowed" if online else "Blocked"))
+        if rec.get("shared_save_bytes"):
+            facts.append(("Shared data", lib.fmt_size(rec["shared_save_bytes"])))
         if rec.get("data_bytes"):
             facts.append(("Downloads", lib.fmt_size(rec["data_bytes"])))
         acts = self.page_actions()
         page_notes = [safe(n, 300) for n in lib.notes(rec, include_hardware=False)]
         return {
             "name": safe(lib.display_name(rec), 200), "cover": cover_view(self.page, rec.get("cover_file")),
-            "subtitle": safe(subtitle),
+            "subtitle": safe(subtitle), "disclosure": ONLINE_NOTE if online and rec.get("multi_profile") else "",
             "qr": repo_qr(repo) if repo and repo.isascii() and len(repo) <= 140 else {},
             "description": safe(rec.get("description") or "", 300),
             "facts": [{"label": k, "value": safe(v, 300)} for k, v in facts if v not in missing],
@@ -3824,7 +3878,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             if c["cmd"] == "profile_switch":
                 who = safe((self.current() or {}).get("name") or "this profile", 40)
                 return {"kind": "confirm", "title": safe(f"Close {c['paused']} and switch to {c['name']}?", 300),
-                        "body": safe(f"{paused} is saved and closed first. Its save stays with {who}.", 400),
+                        "body": safe(f"{paused} is saved and closed first. Each player keeps their own save." if self.session_state
+                                     else f"{paused} is saved and closed first. Its save stays with {who}.", 400),
                         "yes": "Close and switch", "no": "Cancel"}
             return {"kind": "confirm", "title": safe(f"Close {c['paused']} and start {c['name']}?", 300),
                     "body": safe(f"{paused} is saved and closed first. One game runs at a time.", 400),
@@ -3832,7 +3887,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.confirm and self.at_screens() and self.confirm["cmd"] == "delete_profile":
             name = self.confirm["name"]
             return {"kind": "confirm", "title": safe(f"Delete {name} and {name}'s saves?", 300),
-                    "body": "Their playtime and recent games go too. This can't be undone.",
+                    "body": ("Their playtime and recent games go too. This can't be undone. "
+                             "Shared leaderboards may keep their name until you choose Clear shared data in each game."),
                     "yes": "Delete", "no": "Cancel"}
         if self.confirm and self.at_screens() and self.confirm["cmd"] == "forget_net":
             return self.forget_net_words(self.confirm)

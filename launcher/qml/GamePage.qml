@@ -75,6 +75,19 @@ Fader {
             maximumLineCount: 1
         }
 
+        Text {
+            objectName: "profileDisclosure"
+            width: parent.width
+            visible: text !== ""
+            textFormat: Text.PlainText
+            text: page.info.disclosure || ""
+            color: Theme.text
+            font.family: Theme.sans
+            font.weight: Theme.semibold
+            font.pixelSize: 28 * page.u
+            wrapMode: Text.Wrap
+        }
+
         Item {
             id: stateLine
             readonly property bool marked: (page.status.icon || "") !== ""

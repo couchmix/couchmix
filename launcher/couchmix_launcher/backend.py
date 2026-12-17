@@ -276,6 +276,7 @@ class Backend(QObject):
     optionsChanged, options = view_property("options", "QVariantMap")
     headerChanged, header = view_property("header", "QVariantMap")
     pmenuChanged, pmenu = view_property("pmenu", "QVariantMap")
+    sessionPlayersChanged, sessionPlayers = view_property("sessionPlayers", "QVariantMap")
     whosChanged, whos = view_property("whos", "QVariantMap")
     pformChanged, pform = view_property("pform", "QVariantMap")
     pageChanged, page = view_property("page", "QVariantMap")
@@ -314,6 +315,7 @@ class Backend(QObject):
         "parentPanel": LauncherMenus.parent_view,
         "pmenu": LauncherMenus.pmenu_view,
         "whos": LauncherMenus.whos_view,
+        "sessionPlayers": LauncherMenus.session_view,
         "pform": LauncherMenus.pform_view,
         "page": LauncherMenus.page_view,
         "pageStatus": LauncherMenus.page_status_view,
@@ -342,6 +344,7 @@ class Backend(QObject):
     SCREEN_VIEWS = {
         "pmenu": ("home",),
         "whos": ("whos",),
+        "sessionPlayers": ("session_players",),
         "pform": ("profile",),
         "page": ("game",),
         "pageStatus": ("game",),

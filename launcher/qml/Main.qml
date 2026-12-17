@@ -2,7 +2,7 @@
 // to show and handles every press; these files only draw it and animate
 // between states. look is "content" (the screens: home, with a game
 // suspended or not, All games, Game info, ...), "launching" (a game that's
-// slow to start) or "clear" (nothing: a game is starting or in front).
+// slow to start), "overlay" (joining a paused game), or "clear" (game in front).
 // frozen is true while a game is in front: every animation stops, and
 // Behaviors jump straight to their end.
 import QtQuick
@@ -30,7 +30,7 @@ Item {
     readonly property bool live: look === "content" && !frozen && !asleep
     // Something to choose is on screen: dialogs, the power menu and toasts
     // go only over it.
-    readonly property bool screens: look === "content"
+    readonly property bool screens: look === "content" || look === "overlay"
     readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || itch.visible
                                       || report.visible || power.visible || parentPanel.visible
     readonly property bool shelfHome: screen === "home" && !profilePage
@@ -44,7 +44,7 @@ Item {
     Rectangle {
         objectName: "pageBackground"
         anchors.fill: parent
-        visible: root.screens || root.look === "launching"
+        visible: root.look === "content" || root.look === "launching"
         color: root.ground
         Wallpaper {
             id: pageArt
@@ -57,7 +57,7 @@ Item {
         id: content
         enabled: !root.modalOpen
         anchors.fill: parent
-        visible: root.screens && !picker.preview
+        visible: root.look === "content" && !picker.preview
 
         TopBar {
             id: bar
@@ -65,7 +65,7 @@ Item {
             heading: root.screen === "search" ? "Search" : root.browsePage ? "Home" : root.profilePage ? "Profile" : root.screen === "settings" ? "Settings"
                      : root.screen === "all" ? "Library" : ""
             focused: root.modalOpen ? "" : root.tabFocus
-            buttons: root.screen !== "whos"
+            buttons: root.screen !== "whos" && root.screen !== "session_players"
             toastVisible: (toast.visible && !toast.atBottom) || (connected.visible && !connected.atBottom)
         }
 
@@ -89,6 +89,8 @@ Item {
         // Developer mode, from Settings > About.
         DevMode { anchors.fill: parent; active: root.screen === "devmode" }
     }
+
+    SessionPlayers { anchors.fill: parent }
 
     Launching {
         anchors.fill: parent

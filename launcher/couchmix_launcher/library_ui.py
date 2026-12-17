@@ -72,6 +72,9 @@ COMMAND_DEFAULT = "That didn't work. Try again."
 CONFIRM = {
     "clear_data": ("Clear downloaded data for {name}?",
                    "This clears downloaded content for every player. Saved games are kept.", "Clear data"),
+    "clear_shared_save": ("Clear shared data for {name}?",
+                          "This deletes shared records for everyone. Each profile keeps its own saves.",
+                          "Clear shared data"),
     "clear_save": ("Clear the save data for {name}?",
                    "The game will start over the next time you play it.", "Clear save data"),
     "remove": ("Uninstall {name}?", "You can install it again to continue from your save.", "Uninstall"),
@@ -704,6 +707,8 @@ def actions(rec, dl=None, *, support=False):
             out.append(("Block internet" if rec["internet"] else "Allow internet", "set_internet"))
         if has_save(rec):
             out.append(("Clear save data", "clear_save"))
+        if rec.get("has_shared_save"):
+            out.append(("Clear shared data", "clear_shared_save"))
         if rec.get("has_data") or rec.get("data_bytes"):
             out.append(("Clear downloaded data", "clear_data"))
         return out + [("Uninstall", "remove")]

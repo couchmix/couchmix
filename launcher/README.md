@@ -433,6 +433,36 @@ off, the profile playing focused: one A carries on. B does nothing there
 (Home goes home, as the one playing). With one profile it never comes,
 and nothing else asks.
 
+### Playing together
+
+When a game supports multiple profiles and the console has at least two,
+**Play** and **Play once** open a separate **Who’s playing?** screen. Each
+controller has a colored cursor. Choose a profile with the D-pad and press
+**A**. With one controller, that starts the game immediately. With more,
+press **Start** when everyone is ready. Press **B** to undo your choice or,
+if you haven’t picked yet, to cancel. Leave spare controllers unselected.
+The console remembers each controller’s last profile as a suggestion.
+The profile in the top bar stays the same.
+
+Each profile can join once. Anyone can choose **Guest**, even if another
+player is a Guest too. Guests get no personal save or play history. Games can
+see the names of the profiles you choose, including when playing online.
+**Play once** always runs offline. On a one-profile console the first
+controller uses that profile and the others join as Guests.
+
+A new controller can join while a spot is available. The game pauses and
+a panel appears over its last frame. Choose a profile or Guest, or press
+**B** to keep the controller out of the game. To add it later, press
+**Home**, open the paused game’s options and select **Players**. Controllers
+that wake while Home is open wait until you select **Players** or **Resume**.
+Reconnecting controllers keep their places. Restart the game to change an
+existing player’s profile.
+
+In **Game info**, **Clear save data** affects the active profile only.
+**Clear shared data** removes the game’s shared records for everyone,
+including names the game may keep on leaderboards after a profile is
+deleted. Uninstalling the game preserves both kinds of save data.
+
 ## The screen going dark, and a slow start
 
 With nobody pressing anything over the screens (a suspended game counts;
