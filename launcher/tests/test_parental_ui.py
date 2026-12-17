@@ -6,7 +6,7 @@ from test_library_screens import Base, qt
 
 @unittest.skipIf(qt is None, "requires PySide6")
 class FamilyConsole(Base, unittest.TestCase):
-    def ready(self):
+    def ready(self, multi_profile=False):
         from game_fixture import Supervisor, fake_runner, stage_game
         from library.registry import directory_record
         from library.store import Store
@@ -23,6 +23,7 @@ class FamilyConsole(Base, unittest.TestCase):
                 gid = "github:studio/arcade/" + slug
                 tree = stage_game(store.root / "staging", slug,
                                   {"title": name, "internet": True,
+                                   **({"players": 2, "multi_profile": True} if multi_profile else {}),
                                    "content_rating": {"oars-1.1": {"money-advertising": "moderate"}}})
                 path = store.github / "studio/arcade" / slug / "release-1"
                 path.parent.mkdir(parents=True)
@@ -52,6 +53,36 @@ class FamilyConsole(Base, unittest.TestCase):
         self.tap("a")
         self.tap("down", down)
         self.tap("a")
+
+    def test_play_once_player_picker_preserves_the_offline_release_grant(self):
+        c = self.ready(multi_profile=True)
+        sam = self.client.call("add_profile", name="Sam")["id"]
+        self.client.call("set_pads", pads={"0": "test-pad"})
+        self.client.call("parental_setup", pin="0123")
+        self.assertTrue(self.pump(lambda: c.restricted and len(c.profiles) == 2 and not c.games))
+
+        def choose():
+            self.backend.wrap(c.parent_action)("once")
+            self.enter_pin()
+            self.assertTrue(self.pump(lambda: c.review and c.review["rows"]))
+            self.tap("a", 2)
+            self.assertEqual(c.screen, "session_players")
+            self.assertFalse(c.session_view()["disclosure"])
+
+        choose()
+        self.tap("b")
+        self.assertEqual(c.screen, "home")
+        self.assertFalse(c.games)
+        choose()
+        self.tap("right")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: c.state == "running"), self.backend.errors_logged)
+        state = self.client.call("status")
+        self.assertFalse(state["internet"])
+        self.assertEqual(state["session_players"], [dict(key="test-pad", slot=0, profile=sam)])
+        self.assertEqual(c.profile, "default")
+        self.client.call("quit")
+        self.assertTrue(self.pump(lambda: c.state == "idle" and not c.games))
 
     def test_setup_approve_lift_and_restore_with_a_paused_game(self):
         c = self.ready()

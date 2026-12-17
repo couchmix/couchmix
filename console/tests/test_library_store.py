@@ -190,6 +190,86 @@ class DirectoryGames(unittest.TestCase):
         self.assertTrue(Path(old["install_dir"]).is_dir())
         self.assertEqual(list((self.home / "github" / REPO / "game").glob(".stage-*")), [])
 
+    def test_multi_profile_metadata_comes_from_the_install_and_migrates_offline(self):
+        entry = {**ENTRY, "players": 4, "multi_profile": True, "internet": True}
+        self.release("v1", tar_game(manifest={"games": {"game": entry}}))
+        self.assertTrue(self.store.install(GID)["multi_profile"])
+        self.assertTrue(self.store.preview(GID)["multi_profile"])
+        self.assertIs(self.store.games()[0]["internet"], True)
+        self.store.set_internet(GID, False)
+        self.assertIs(self.store.games()[0]["internet"], False)
+        with self.store.db:
+            self.store.db.execute("ALTER TABLE games DROP COLUMN multi_profile")
+        self.store.close()
+        with closing(Store(self.home)) as reopened:
+            self.assertIs(reopened.games()[0]["multi_profile"], True)
+        self.release("v2")
+        self.assertIs(self.store.install(GID)["multi_profile"], False)
+
+    def test_session_history_profile_lock_and_controller_defaults(self):
+        first = self.store.active
+        second = self.store.profile_command("add_profile", {"name": "Leo"}, None)["id"]
+        third = self.store.profile_command("add_profile", {"name": "Sam"}, None)["id"]
+        self.store.played(GID, started=True, profiles=[])
+        self.store.played(GID, seconds=3, profiles=[None])
+        self.store.played(GID, started=True, profiles=[second, third])
+        self.store.played(GID, seconds=6, profiles=[second, third, second])
+        # A failed transaction must not leave one player with extra credit.
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.store.played(GID, seconds=10, profiles=[second, "unknown"])
+        history = self.store.db.execute("SELECT profile, play_count, playtime_s, last_played FROM history").fetchall()
+        self.assertEqual({tuple(row[:3]) for row in history}, {(second, 1, 6), (third, 1, 6)})
+        self.assertEqual(history[0][3], history[1][3])
+        self.assertEqual(self.store.active, first)
+        self.store.set_pad_profiles({"left": first})
+        self.store.profile_command("set_pad_profiles", {"pad_profiles": {"right": second}}, None)
+        self.store.close()
+        self.assertEqual(self.store.profile_command("profiles", {}, None)["pad_profiles"],
+                         {"left": first, "right": second})
+        with self.assertRaises(ValueError):
+            self.store.set_pad_profiles({"right": "_shared"})
+        with self.assertRaises(ValueError):
+            self.store.save_dir(GID, "_shared")
+        self.assertEqual(self.store.profile_command("delete_profile", {"id": second}, GID,
+                                                   locked_profiles={first, second})["error"], "game")
+        self.store.profile_command("delete_profile", {"id": second}, None)
+        self.assertEqual(self.store.pad_profiles(), {"left": first})
+
+    def test_shared_saves_are_independent_of_active_saves_and_downloads(self):
+        self.release("v1")
+        self.store.install(GID)
+        shared = self.store.shared_save_dir(GID)
+        self.assertEqual(shared, self.store.saves / "_shared" / "github" / REPO / "game")
+        save = self.store.save_dir(GID)
+        data = self.store.data_dir(GID)
+        for path in (shared, save, data):
+            path.mkdir(parents=True)
+        def detail():
+            return self.store.summary(self.store.game(GID), detail=True)
+
+        self.assertFalse(detail()["has_save"])
+        self.assertFalse(detail()["has_shared_save"])
+        (shared / "scores").write_bytes(b"10")
+        self.assertFalse(detail()["has_save"])
+        self.assertTrue(detail()["has_shared_save"])
+        self.assertEqual(detail()["shared_save_bytes"], 2)
+        (save / "prefs").touch()
+        (data / "pack").touch()
+        self.assertTrue(self.store.clear_shared_save(GID)["had_shared_save"])
+        self.assertFalse(detail()["has_shared_save"])
+        self.assertTrue(detail()["has_save"])
+        self.assertTrue((data / "pack").exists())
+        shared.mkdir()
+        (shared / "scores").touch()
+        self.assertTrue(self.store.clear_save(GID)["had_save"])
+        self.assertTrue(detail()["has_shared_save"])
+        self.assertTrue(self.store.remove(GID)["save_kept"])
+        worker = self.store.downloads.worker
+        if worker:
+            worker.join(5)
+        self.assertFalse(data.exists())
+        self.assertTrue((shared / "scores").exists())
+
     def test_catalog_rating_gives_way_to_installed_rating_and_follows_updates(self):
         def catalog(rating):
             return {"games": {"game": {**ENTRY, "content_rating": rating}}}
@@ -261,7 +341,9 @@ class DirectoryGames(unittest.TestCase):
         other = self.home / "old"
         other.mkdir()
         (other / "profiles.json").write_text(
-            json.dumps({"active": "jan", "profiles": [{"id": "jan", "name": "Jan", "avatar": 4}]})
+            json.dumps({"active": "jan", "profiles": [{"id": "jan", "name": "Jan", "avatar": 4},
+                                                       {"id": "pat", "name": "Pat", "avatar": -1},
+                                                       {"id": "_shared", "name": "Invalid"}]})
         )
         saves = other / "saves/jan/dev-demo"
         saves.mkdir(parents=True)
@@ -281,6 +363,7 @@ class DirectoryGames(unittest.TestCase):
         store = Store(other)
         self.addCleanup(store.close)
         self.assertEqual(store.active, "jan")
+        self.assertEqual({p["id"]: p["avatar"] for p in store.profiles()}, {"jan": 4, "pat": 0})
         self.assertEqual(store.games()[0]["id"], "dev:demo")
         self.assertTrue((store.save_dir("dev:demo") / "level").exists())
         self.assertTrue(store.clear_save("dev:demo")["had_save"])

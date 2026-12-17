@@ -806,7 +806,7 @@ class Project(LocalConfig):
         from kit import catalog
         entry = self.entry()
         files = self.source_files()
-        files["couchmix.json"] = catalog.standalone(self.name, entry)
+        files["couchmix.json"] = catalog.standalone(self.name, entry, root=self.root)
         return files
 
     def build(self, tick=None, profile="dev", *, edition=None):
@@ -983,10 +983,27 @@ def checked(agent, cmd, **params):
     return reply
 
 
-def play(agent, project, reset=False):
-    if reset:
+def player_spec(value):
+    """The CLI numbers controllers like the launcher. The wire starts at zero."""
+    players = []
+    for pair in value.split(","):
+        slot, _, name = pair.strip().partition(":")
+        name = name.strip()
+        if slot not in ("1", "2", "3", "4") or not name or not name.isprintable():
+            raise argparse.ArgumentTypeError("expected controller:profile pairs, e.g. 1:Chris,2:guest")
+        slot = int(slot) - 1
+        if any(p["slot"] == slot for p in players):
+            raise argparse.ArgumentTypeError("a controller can only appear once")
+        players.append({"slot": slot, "profile": None if name.casefold() == "guest" else name})
+    return players
+
+
+def play(agent, project, reset=False, *, players=None, reset_shared=False):
+    if reset or reset_shared:
         require_full(agent.target, "Resetting a save")
     status = checked(agent, "status")
+    if players and not status.get("multi_profile_sessions"):
+        raise Fail("Update the console before using --players.")
     if status.get("state") != "idle":
         if development(agent.target) and (status.get("game") != project.game
                                          or getattr(agent, "playtest", None) != project.game):
@@ -994,8 +1011,10 @@ def play(agent, project, reset=False):
         stop_game(agent)
     if reset:
         checked(agent, "clear_save", id=project.game)
+    if reset_shared:
+        checked(agent, "clear_shared_save", id=project.game)
     mark = agent.mark()
-    checked(agent, "launch", id=project.game)
+    checked(agent, "launch", id=project.game, **({"dev_players": players} if players else {}))
     agent.playtest = project.game
     def ready(event):
         return event.get("game") == project.game and (event.get("state") == "running" or
@@ -1570,6 +1589,8 @@ def cmd_dev(args):
     if not project.build_cmd and not project.source_files():
         raise Fail(f"No game files in this directory. Start a new game with {COMMAND} new my-game.")
     target = dev_target(args, project)
+    if getattr(args, "reset_shared_save", False):
+        require_full(target, "Resetting a save")
     target.reach()
     try:
         dev_session(args, project, target, set())
@@ -1654,6 +1675,7 @@ def dev_session(args, project, target, captures, reset_save=False):
             say(hotkeys)
         pending_keys = deque()
         reset, mark = reset_save, agent.mark()
+        reset_shared = getattr(args, "reset_shared_save", False)
         inputs = BuildWatch(watcher, scan, created_outputs=project.created_outputs)
         update = 0.0
 
@@ -1726,8 +1748,8 @@ def dev_session(args, project, target, captures, reset_save=False):
                     count = sync_game(agent, project, pinned=False, tick=agent.poll_keys)
                     if args.verbose:
                         say(f"Sent {count} changed files.")
-                    play(agent, project, reset)
-                    reset = False
+                    play(agent, project, reset, players=getattr(args, "players", None), reset_shared=reset_shared)
+                    reset = reset_shared = False
                 except (Fail, OSError, ValueError) as error:
                     say(f"Playtest failed: {clean_text(error, 1024)}", sys.stderr)
             try:
@@ -1784,7 +1806,7 @@ def report(agent, project, mark):
 
 
 def cmd_run(args, target, project):
-    if args.reset_save:
+    if args.reset_save or args.reset_shared_save:
         require_full(target, "Resetting a save")
     if args.watch:
         try:
@@ -1798,7 +1820,7 @@ def cmd_run(args, target, project):
         count = sync_game(agent, project, pinned=False)
         if args.verbose:
             say(f"Sent {count} changed files.")
-        play(agent, project, args.reset_save)
+        play(agent, project, args.reset_save, players=args.players, reset_shared=args.reset_shared_save)
 
 
 def cmd_push(args, target, project):
@@ -3394,10 +3416,16 @@ def main(argv=None):
     operation.add_argument("--consoles", action="store_true", help=argparse.SUPPRESS)
     operation.add_argument("--consoles-json", action="store_true", help=argparse.SUPPRESS)
     s = sub.add_parser("dev", parents=[game, common], help="play the project on your paired TV, and watch it with logs and stats")
+    s.add_argument("--players", type=player_spec, metavar="1:NAME,2:guest",
+                   help="choose controller profiles for a multi-profile game (names or IDs)")
+    s.add_argument("--reset-shared-save", action="store_true", help="clear shared records before the first launch")
     s.add_argument("-v", "--verbose", action="store_true")
     s.set_defaults(fn=cmd_dev)
 
     s = sub.add_parser("run", parents=[game, common], help="sync this game and play it")
+    s.add_argument("--players", type=player_spec, metavar="1:NAME,2:guest",
+                   help="choose controller profiles for a multi-profile game (names or IDs)")
+    s.add_argument("--reset-shared-save", action="store_true", help="clear shared records before the first launch")
     s.add_argument("--watch", action="store_true", help="then rebuild and restart on every change")
     s.add_argument("--reset-save", action="store_true", help="start without the save (it's moved aside)")
     s.add_argument("-v", "--verbose", action="store_true", help="show the build's output when it works too")

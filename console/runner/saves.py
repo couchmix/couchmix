@@ -621,3 +621,66 @@ class SaveWatch:
         self.synced = now
         self.progress.record("batch", "end", ".", boundary=True, files=files, directories=synced_dirs)
         return files, synced_dirs
+
+
+class MultiSaveWatch:
+    """One watch per host directory, including the primary save exactly once."""
+
+    def __init__(self, player_saves, shared_save_dir, *, sync_root=None):
+        self.watches = {}
+        self.progress = SyncProgress()
+        self.changed_profiles = []
+        self.changed_shared = False
+        seen = set()
+        # None labels shared saves. "shared" itself is a valid legacy profile ID.
+        for pid, path in [*player_saves.items(), (None, shared_save_dir)]:
+            path = os.path.abspath(path)
+            if path not in seen:
+                seen.add(path)
+                watch = SaveWatch(path, sync_root=sync_root)
+                # One serial sync worker and one sequence of diagnostic batch IDs.
+                watch.progress = self.progress
+                self.watches[pid] = watch
+
+    @property
+    def total(self):
+        return sum(w.total for w in self.watches.values())
+
+    def poll(self, *, final=False):
+        self.changed_profiles = []
+        self.changed_shared = False
+        over = failure = None
+        for pid, watch in self.watches.items():
+            try:
+                saved, detail = watch.poll(final=final)
+            except OSError as exc:
+                failure = failure or exc
+                continue
+            over = over or detail
+            if saved:
+                if pid is None:
+                    self.changed_shared = True
+                else:
+                    self.changed_profiles.append(pid)
+        changed = self.changed_shared or bool(self.changed_profiles)
+        # A bad directory must never suppress another one's save or disk limit.
+        if failure and not (changed or over):
+            raise failure
+        return changed, over
+
+    def sync_progress(self):
+        return self.progress.snapshot()
+
+    def sync(self, observer=None):
+        files = directories = 0
+        failure = None
+        for watch in self.watches.values():
+            try:
+                count, dirs = watch.sync(observer=observer)
+                files += count
+                directories += dirs
+            except OSError as exc:
+                failure = failure or exc
+        if failure:
+            raise failure
+        return files, directories

@@ -1123,7 +1123,7 @@ class CatchesSigterm(unittest.TestCase):
 class SaveWorkerObservations(unittest.TestCase):
     def test_cache_failure_keeps_save_notification_and_cache_checks_remain_bounded(self):
         mod = load_supervisor()
-        game = mock.Mock(cart="dev:game", game_id="dev:game", cache_path="/cache")
+        game = mock.Mock(cart="dev:game", game_id="dev:game", cache_path="/cache", profile="default", session=None)
         game.exited = threading.Event()
         game.save_scan.is_set.return_value = False
         game.proc.poll.return_value = None
@@ -1144,7 +1144,8 @@ class SaveWorkerObservations(unittest.TestCase):
             self.assertEqual((path, entries), (game.cache_path, game.initial_cache.entries))
             scanned.append(tick)
             if len(scanned) == 1:
-                sup.broadcast.assert_called_once_with({"event": "saved", "cart": game.cart, "game": game.game_id})
+                sup.broadcast.assert_called_once_with({"event": "saved", "cart": game.cart, "game": game.game_id,
+                                                       "profiles": ["default"], "shared": False})
                 game.sync_wanted.set.assert_called_once_with()
                 raise OSError("cache unavailable")
             return changed_cache

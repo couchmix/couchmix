@@ -114,6 +114,10 @@ def encode(games, *, pretty=False, metadata=None):
     return (data + ("\n" if pretty else "")).encode("utf-8")
 
 
-def standalone(slug, entry):
+def standalone(slug, entry, *, root=None):
     """The synced or unpacked folder is already the root of this game."""
+    # File-only sync and archive inventories omit empty directories. Catch
+    # reserved directories here too, using the actual export root.
+    if root is not None and entry.get("entry") and entry.get("multi_profile") and (root / "__couchmix").exists():
+        raise Fail(f"games.{slug} reserves __couchmix for console assets")
     return encode({slug: {key: value for key, value in entry.items() if key != "path"}})

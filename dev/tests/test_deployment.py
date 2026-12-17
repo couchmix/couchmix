@@ -54,8 +54,13 @@ class Peer(socketserver.StreamRequestHandler):
                         return
             elif cmd == "status":
                 reply.update(game=console.game, state="running" if console.game else "idle")
+                if not getattr(console, "legacy", False):
+                    reply["multi_profile_sessions"] = True
+            elif cmd == "clear_shared_save":
+                console.cleared_shared = msg["id"]
             elif cmd == "launch":
                 console.game = msg["id"]
+                console.players = msg.get("dev_players")
                 self.wfile.write((json.dumps({"event": "state", "state": "running", "game": console.game}) + "\n").encode())
             elif cmd == "quit":
                 console.game = None
@@ -247,7 +252,7 @@ class DirectoryDeployment(unittest.TestCase):
             with mock.patch.object(cmdev, "Agent", return_value=agent), \
                     mock.patch.object(cmdev, "sync_game", calls.sync), mock.patch.object(cmdev, "play"), \
                     mock.patch.object(cmdev, "say"):
-                command(SimpleNamespace(watch=False, verbose=False, reset_save=False, launch=False), "paired", project)
+                command(SimpleNamespace(watch=False, verbose=False, reset_save=False, reset_shared_save=False, players=None, launch=False), "paired", project)
             self.assertEqual([call[0] for call in calls.mock_calls], ["build", "ensure", "sync"])
 
     def test_dev_checks_explicit_prebuilt_executable_after_connecting(self):
@@ -294,6 +299,20 @@ class DirectoryDeployment(unittest.TestCase):
         with self.assertRaisesRegex(cmdev.Fail, "couchmix.json"):
             self.sync()
         self.assertTrue(target.exists())
+
+    def test_player_selection_and_shared_reset(self):
+        self.sync()
+        cmdev.play(self.agent, self.project, players=cmdev.player_spec("1:Chris,3:Guest"), reset_shared=True)
+        self.assertEqual(self.server.players, [{"slot": 0, "profile": "Chris"}, {"slot": 2, "profile": None}])
+        self.assertEqual(self.server.commands[-3:], ["status", "clear_shared_save", "launch"])
+        self.assertEqual(self.server.cleared_shared, "dev:star-haul")
+        self.server.legacy = True
+        with self.assertRaisesRegex(cmdev.Fail, "Update the console"):
+            cmdev.play(self.agent, self.project, players=cmdev.player_spec("1:Chris"), reset_shared=True)
+        self.assertEqual(self.server.commands[-2:], ["launch", "status"])
+        for bad in ("", "1", "2:", "1:A,1:B", "5:C", "a:B"):
+            with self.assertRaises(cmdev.argparse.ArgumentTypeError):
+                cmdev.player_spec(bad)
 
     def test_sync_and_relaunch_preserve_files_and_apply_removals(self):
         (self.game / "obsolete").write_text("gone")

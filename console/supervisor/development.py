@@ -229,8 +229,8 @@ class Development:
         dev = game if game and game.game_id.startswith("dev:") else None
         if op == "status":
             if not dev:
-                return {"ok": True, "state": "idle", "game": None}
-            return {"ok": True, "state": self.sup.state, "game": dev.game_id,
+                return {"ok": True, "state": "idle", "game": None, "multi_profile_sessions": True}
+            return {"ok": True, "state": self.sup.state, "game": dev.game_id, "multi_profile_sessions": True,
                     "preparing": dev.proc is None, "uptime_s": round(time.monotonic() - dev.started, 2)}
         if op == "logs":
             return {"ok": True, "log": self.last_log}
@@ -270,7 +270,7 @@ class Development:
                 db.execute("INSERT OR IGNORE INTO development_projects VALUES (?,0)", (gid,))
             watch.project = gid
             self.activate(watch)
-            result = self.sup.launch(gid, watch=watch)
+            result = self.sup.launch(gid, watch=watch, dev_players=msg.get("dev_players"))
             return {"ok": True} if result is None else result
         return INVALID
 

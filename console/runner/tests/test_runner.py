@@ -24,6 +24,7 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
 
 CONSOLE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -65,6 +66,39 @@ class Saves(unittest.TestCase):
         w.poll()
         saved, over = w.poll()
         self.assertEqual((saved, over), (True, None))
+
+    def test_multi_save_reports_targets_and_keeps_syncing_after_failure(self):
+        shared = Path(self.top) / "_shared"
+        shared.mkdir()
+        other = Path(self.top) / "other"
+        other.mkdir()
+        w = saves.MultiSaveWatch({"p1": self.save, "alias": self.save + "/", "p2": other},
+                                 shared, sync_root=self.top)
+        (shared / "lap").write_bytes(b"12")
+        self.settle(w)
+        self.assertEqual((w.changed_profiles, w.changed_shared, w.total), ([], True, 2))
+        self.assertEqual(w.sync()[0], 1)
+        (other / "score").touch()
+        self.settle(w)
+        self.assertEqual((w.changed_profiles, w.changed_shared), (["p2"], False))
+        self.write("prefs", b"321")
+        (shared / "lap").write_bytes(b"9")
+        self.assertEqual(w.poll(final=True), (True, None))
+        self.assertEqual((w.changed_profiles, w.changed_shared, w.total), (["p1"], True, 4))
+        with mock.patch.object(w.watches["p1"], "sync", side_effect=OSError(errno.EIO, "failed")):
+            with self.assertRaisesRegex(OSError, "failed"):
+                w.sync()
+        self.assertEqual(w.sync()[0], 1, "only the failed target needs to be retried")
+        self.assertEqual(w.sync_progress()["current"]["event"], "end")
+
+    def test_any_save_growth_enforces_the_disk_reserve(self):
+        shared = Path(self.top) / "_shared"
+        shared.mkdir()
+        for root in (shared, Path(self.save)):
+            w = saves.MultiSaveWatch({"p1": self.save}, shared)
+            (root / "lap").write_bytes(b"1")
+            with mock.patch.object(saves, "_free_bytes", return_value=saves.DISK_RESERVE - 1):
+                self.assertIn("grew", w.poll(final=True)[1])
 
     @unittest.skipUnless(os.path.isdir("/proc/self/fd"), "reads fds' paths from /proc")
     def test_changed_files_then_their_directories(self):
@@ -744,6 +778,78 @@ def _bwrap_runs():
 
 
 class DirectoryHarness(unittest.TestCase):
+    @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
+    def test_live_session_mounts_including_all_guests(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game, avatars = root / "game", root / "avatars"
+            game.mkdir()
+            avatars.mkdir()
+            (avatars / "fox.png").write_bytes(b"fox")
+            script = game / "play"
+            script.write_text("""#!/usr/bin/python3
+import json, os
+from pathlib import Path
+session = Path(os.environ["COUCHMIX_SESSION_FILE"])
+avatar = Path("/run/couchmix/avatars/fox.png")
+assert avatar.read_bytes() == b"fox"
+for path in (session, avatar):
+    try:
+        path.write_text("invalid")
+    except OSError:
+        pass
+    else:
+        raise AssertionError("writable asset")
+with session.open() as initial:
+    print("ready", flush=True)
+    input()
+    assert json.load(initial)["generation"] == 1
+data = json.loads(session.read_text())
+assert data["generation"] == 2
+assert os.environ["HOME"] == os.environ["COUCHMIX_SAVE_DIR"] == "/save"
+assert os.environ["COUCHMIX_SHARED_SAVE_DIR"] == "/shared"
+Path("/save/webdata").mkdir(exist_ok=True)
+Path("/save/webdata/prefs").write_text("lap")
+assert Path("/saves/leo/webdata/prefs").exists() == (data["primary_profile"] == "leo")
+assert not Path("/saves/other/webdata").exists()
+Path("/saves/other/score").touch()
+Path("/shared/results").touch()
+""")
+            script.chmod(0o755)
+            entry = {"exec": ["play"], "players": 2, "multi_profile": True}
+            (game / "couchmix.json").write_text(json.dumps({"games": {"race": entry}}))
+            player_saves = {"leo": root / "leo", "other": root / "other"}
+            shared = root / "_shared"
+            for primary in (None, "leo"):
+                with self.subTest(primary=primary):
+                    session = {"primary_profile": primary, "generation": 1}
+                    j = jail.Jail(game, player_saves.get(primary), manifest.load_tree(game),
+                                  environ={"XDG_RUNTIME_DIR": tmp}, dri=[], avatars_dir=avatars,
+                                  session=session, player_saves=player_saves, shared_save_dir=shared)
+                    try:
+                        argv, fds = j.build()
+                        session_dir = Path(j.session_dir)
+                        self.assertEqual(stat.S_IMODE(session_dir.stat().st_mode), 0o700)
+                        with subprocess.Popen(argv, pass_fds=fds, text=True, stdin=subprocess.PIPE,
+                                              stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                            j.close()
+                            try:
+                                self.assertTrue(select.select([proc.stdout], [], [], 10)[0])
+                                ready = proc.stdout.readline()
+                                j.write_session({**session, "generation": 2})
+                                _, error = proc.communicate("go\n", timeout=10)
+                                self.assertEqual(proc.returncode, 0, error)
+                                self.assertEqual(ready.strip(), "ready")
+                            finally:
+                                if proc.poll() is None:
+                                    proc.kill()
+                    finally:
+                        j.release()
+                    self.assertFalse(session_dir.exists())
+                    self.assertTrue((shared / "results").exists())
+                    self.assertTrue((player_saves["other"] / "score").exists())
+                    self.assertEqual((player_saves["leo"] / "webdata/prefs").exists(), bool(primary))
+
     @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
     def test_launch_script_in_the_game_directory(self):
         with tempfile.TemporaryDirectory() as tmp:

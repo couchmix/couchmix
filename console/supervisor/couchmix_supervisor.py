@@ -28,11 +28,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from library.github import ReleaseError
 from library.registry import parts
 from updater.service import COMMANDS as UPDATE_COMMANDS, UpdateService
+from supervisor.sessions import InvalidPlayers, Session, assignments, resolve_names
 from supervisor.development import Development  # noqa: E402
 from supervisor.parental import ParentalControls, DENIED, identity  # noqa: E402
 from supervisor.library_service import LibraryService, LIBRARY_COMMANDS, LIBRARY_MUTATIONS  # noqa: E402
 from runner import device_profile, hardware, jail as cartjail, manifest as cartmanifest  # noqa: E402
-from runner.saves import (PRESSURE_SCAN_INTERVAL, SaveWatch, below_reserve, cache_over, cache_usage,  # noqa: E402
+from runner.saves import (PRESSURE_SCAN_INTERVAL, MultiSaveWatch, SaveWatch, below_reserve, cache_over, cache_usage,  # noqa: E402
                           data_over, data_usage, growth_over_reserve)
 from runner.audio_fader import GameAudioFader
 from runner.crash import store_trace
@@ -466,7 +467,8 @@ class Game:
                  profile=None, man=None, tree=None, stem=None, cache_path=None):
         self.cart = cart            # dev cart file name, or the library id
         self.game_id = game_id      # library id, or None for a dev cart
-        self.profile = profile      # the profile it was launched for: its save, playtime and plays
+        self.profile = profile      # launcher context for parental controls and resume
+        self.session = None         # only an opted-in game can have multiple save owners
         self.save_path = save_path
         self.cache_path = cache_path  # its shader cache, the jail's /var/cache/mesa
         self.data_path = None
@@ -561,6 +563,13 @@ class Game:
         self.pending = False
         self.played_before = None  # mark_played's: the profile's history before this launch, for a cancel
         self.front_since = None  # running in front since then, its playtime not yet added
+
+    @property
+    def history_profiles(self):
+        return self.session.participants if self.session else self.profile
+
+    def session_fields(self):
+        return {**self.session.state(), "internet": self.internet} if self.session else {}
 
     def launch_metadata(self):
         fields = {"launch_id": self.launch_id}
@@ -861,8 +870,14 @@ class Supervisor:
         cart = self.game.cart if self.game else None
         gid = self.game.game_id if self.game else None
         self.events.write("state", state=state, cart=cart, game=gid)
-        self.broadcast({"event": "state", "state": state, "cart": cart, "game": gid,
-                        **(self.game.launch_metadata() if self.game else {})})
+        self.broadcast_state()
+
+    def broadcast_state(self):
+        game = self.game
+        self.broadcast({"event": "state", "state": self.state, "cart": game.cart if game else None,
+                        "game": game.game_id if game else None,
+                        **(game.launch_metadata() if game else {}),
+                        **(game.session_fields() if game else {})})
 
     # ── focus ──
     def hold_raise(self):
@@ -966,7 +981,7 @@ class Supervisor:
         self.broadcast(ev)
         return {"ok": False, "reason": reason, "detail": detail}
 
-    def launch(self, game, conn=None, *, once=None, watch=None):
+    def launch(self, game, conn=None, *, once=None, watch=None, players=None, dev_players=None):
         """Hold the installation stable through startup and its files until exit."""
         with self.lock:
             if self.game:
@@ -1007,6 +1022,20 @@ class Supervisor:
                 else:
                     internet = store.internet(game)
                 tree = rec["install_dir"]
+                # Pin controller ownership before broadcasting launching. Inventory
+                # and verify the same installed tree on the worker as usual.
+                header = cartmanifest.installed_manifest(tree)
+                session = None
+                if dev_players is not None:
+                    if not dev or not header.multi_profile or players is not None:
+                        raise InvalidPlayers("--players requires a multi-profile Local Dev game.")
+                    players = resolve_names(dev_players, store.profiles())
+                if header.multi_profile:
+                    session = Session(players, self.slots, store.profiles(), profile, header.players)
+                elif players is not None:
+                    default = assignments(players, self.slots, {profile}, profile, 1)
+                    if default[0]["slot"] != 0 or default[0]["profile"] != profile:
+                        return {"ok": False, "error": "bad_request"}
                 save_dir, cache_dir = str(store.save_dir(game)), str(store.cache_dir(game))
                 for path in (save_dir, cache_dir):
                     os.makedirs(path, exist_ok=True)
@@ -1014,8 +1043,11 @@ class Supervisor:
                 initial = store.downloads.usage(data_dir)
                 label = game.replace(":", "-").replace("/", "-")
                 g = self.new_game(game, game, profile, label, save_dir, cache_dir, tree=tree)
+                g.session = session
                 g.publication, g.directory_fd = publication, directory
                 publication = directory = None
+            except InvalidPlayers as exc:
+                return {"ok": False, "error": exc.error, "detail": str(exc)}
             except cartmanifest.Refused as exc:
                 return self.reject(game, game, exc.reason, exc.detail)
             except BlockingIOError:
@@ -1109,6 +1141,9 @@ class Supervisor:
             # A full tree can take seconds to inventory on an SD card.
             # The publication lock pins this version while controls stay responsive.
             game.man = cartmanifest.load_tree(game.tree, title=title)
+            if (game.man.multi_profile != bool(game.session)
+                    or game.session and game.session.limit != min(game.man.players, 4)):
+                raise cartmanifest.Refused("manifest_damaged", "The game changed during launch. Try again.")
             compatibility = hardware.evaluate(game.man.hardware, self.hardware_profile)
             if compatibility["status"] == "refuse":
                 raise cartmanifest.Refused(compatibility["reason"], compatibility["detail"])
@@ -1214,9 +1249,19 @@ class Supervisor:
             detail = data_over(g.data_path, g.initial_data, g.initial_data)
             if detail:
                 return self.abandon(g, "data_too_large", detail)
-        if save_dir:
+        if g.session:
+            store = self.library.store
+            shared = store.shared_save_dir(gid)
+            saves = {pid: store.save_dir(gid, pid) for pid in g.session.profiles}
+            for path in [shared, *saves.values()]:
+                path.mkdir(parents=True, exist_ok=True)
+            g.save_path = save_dir = str(saves[g.session.primary]) if g.session.primary else None
+            g.saves = MultiSaveWatch(saves, shared, sync_root=store.root)
+        elif save_dir:
             g.saves = SaveWatch(save_dir, sync_root=self.library.store.root)
         env = dict(os.environ)
+        if g.session and not env.get("XDG_RUNTIME_DIR"):
+            env["XDG_RUNTIME_DIR"] = self.args.runtime_dir
         # Explicit, so SDL2 goes to Wayland without trying X11 first: the
         # jail has no X server to reach.
         if self.args.video_driver:
@@ -1253,6 +1298,9 @@ class Supervisor:
             "network": g.internet,
             "web_runtime": g.web_runtime,
         }
+        if g.session:
+            jail_kwargs.update(shared_save_dir=str(shared), player_saves={k: str(v) for k, v in saves.items()},
+                               session=g.session.snapshot())
         j = None
         try:
             j = cartjail.Jail(g.tree, save_dir, man, **jail_kwargs)
@@ -1497,7 +1545,9 @@ class Supervisor:
             with self.lock:
                 if saved:
                     self.events.write("saved", cart=game.cart, game=game.game_id, bytes=game.saves.total)
-                    self.broadcast({"event": "saved", "cart": game.cart, "game": game.game_id})
+                    self.broadcast({"event": "saved", "cart": game.cart, "game": game.game_id,
+                                    "profiles": game.saves.changed_profiles if game.session else [game.profile],
+                                    "shared": game.saves.changed_shared if game.session else False})
                 self.enforce_quota(game, "disk_full", over, gone)
             now = time.monotonic()
             pending_sync |= saved
@@ -1718,11 +1768,22 @@ class Supervisor:
             if game.publication is not None:
                 game.publication.close()
                 game.publication = None
-            self.library.mark_started(game.game_id, game.profile)
+            self.library.mark_started(game.game_id, game.history_profiles)
+            if game.session:
+                self.library.remember_players(game.session.players)
             game.raise_pending = self.raise_hold
             self.broadcast({"event": "loaded", "cart": game.cart, "game": game.game_id})
             self.set_state("running")
             self.front(game)
+            if game.session and (game.session.pending or game.session.deferred):
+                self.attach_waiting_pads(game)
+                if game.session.pending and len(game.session.profiles) > 1:
+                    game.session.resume_requested = True
+                    self.home()
+                    # Home owns focus now. Resume raises the game itself, even
+                    # if the picker replaced the launcher's clear-frame reply.
+                    game.raise_pending = False
+                    return
             if game.raise_pending:
                 later(self.args.raise_hold, self.raise_game, game, "timeout")
             else:
@@ -1768,7 +1829,8 @@ class Supervisor:
                 None,
             )
             self.events.write("pad_lost", key=key, slot=slot, why=clean_why, t_seen=clean_t)
-            if slot is None or self.state != "running":
+            if (slot is None or self.state != "running"
+                    or self.game and self.game.session and self.game.session.assigned.get(str(slot)) != key):
                 return {"ok": True, "paused": False}
             r = self.home(clean_t)
             self.broadcast({"event": "pad_lost", "key": key, "slot": slot, "why": clean_why})
@@ -2256,7 +2318,7 @@ class Supervisor:
 
     def add_playtime(self, game, seconds):
         if game.game_id and seconds > 0:
-            self.library.add_playtime(game.game_id, seconds, game.profile)
+            self.library.add_playtime(game.game_id, seconds, game.history_profiles)
 
     def playtime_tick(self, game, now):
         """While it runs, from the watchdog: the time so far into its record
@@ -2490,9 +2552,149 @@ class Supervisor:
         self.notify_proxy(game, False)
         return True
 
+    # ── controller joins ──
+    def session_command(self, cmd, msg):
+        game, key = self.game, msg.get("key")
+        if (not game or not game.session or game.kill_reason or game.exited.is_set()
+                or msg.get("pad_session", game.session.pad_session) != game.session.pad_session):
+            return {"ok": False, "error": "game"}
+        if not isinstance(key, str) or not 1 <= len(key) <= 256 or not key.isprintable():
+            return {"ok": False, "error": "bad_pad"}
+        session = game.session
+        if cmd == "pad_accepted":
+            if key in session.accepting:
+                slot, node, dev = msg.get("slot"), msg.get("node"), msg.get("dev")
+                if type(slot) is not int or session.assigned.get(str(slot)) != key:
+                    return {"ok": False, "error": "bad_pad"}
+                if node == os.path.join(cartjail.PADS_DIR, f"event{slot}"):
+                    if (isinstance(dev, list) and len(dev) == 2
+                            and all(type(d) is int and 0 <= d < 1 << 20 for d in dev)):
+                        game.pad_devs[node] = os.makedev(*dev)
+                    later(0, self.wait_for_pad, game, key, node)
+                else:
+                    self.pad_ready(game, key)
+            return {"ok": True}
+
+        if cmd == "pad_join_cancelled":
+            if key in session.unassigned or key in session.deferred:
+                session.drop(key)
+                self.advance_join(game)
+            return {"ok": True}
+        if cmd == "pad_join_pending":
+            if key in session.assigned.values() or key in session.pending:
+                return {"ok": True}
+            # A developer can seed numbered synthetic pads before connecting them.
+            # A new physical pad must always go through the join flow.
+            for player in session.players:
+                if player["key"] is None and key == f'dev-pad-{player["slot"] + 1}':
+                    session.deferred[key] = player
+                    return self.attach_waiting_pads(game)
+            if session.full or len(session.unassigned) >= 64:
+                return {"ok": True}
+            session.unassigned[key] = {"key": key, **{k: msg[k][:128] for k in ("name", "layout")
+                                                      if isinstance(msg.get(k), str)}}
+            if key not in session.dismissed:
+                session.pending.append(key)
+                if len(session.profiles) == 1:
+                    return self.attach_waiting_pads(game)
+                if self.state == "running":
+                    session.resume_requested = True
+                    return self.home()
+            if self.state == "paused":
+                self.broadcast_state()
+            return {"ok": True}
+
+        if self.state != "paused":
+            return {"ok": False, "error": "bad_request"}
+        if not self.parental.can_resume(game):
+            return DENIED
+        if self.updates.blocked():
+            return {"ok": False, "error": "system_update_in_progress"}
+        if cmd == "assign_player" and "profile" in msg:
+            return self.join_player(game, key, msg["profile"])
+        if cmd == "dismiss_pad_join" and session.pending[:1] == [key]:
+            session.pending.pop(0)
+            session.dismissed.add(key)
+            self.advance_join(game)
+            return {"ok": True}
+        return {"ok": False, "error": "bad_request"}
+
+    def attach_waiting_pads(self, game):
+        """Drain in connection order only after launch and while play is allowed."""
+        session = game.session
+        result = {"ok": True}
+        if (self.state == "launching" or self.updates.blocked() or not self.parental.can_resume(game)):
+            return result
+        changed = bool(session.deferred)
+        for key, player in session.deferred.items():
+            player["key"] = key
+            self.release_pad(game, player)
+        session.deferred.clear()
+        if len(session.profiles) == 1:
+            while session.pending:
+                result = self.join_player(game, session.pending[0], None, advance=False)
+                if not result["ok"]:
+                    break
+                changed = True
+        if changed:
+            self.broadcast_state()
+        return result
+
+    def join_player(self, game, key, profile, *, advance=True):
+        try:
+            player = game.session.join(key, profile, game.jail)
+        except InvalidPlayers as exc:
+            return {"ok": False, "error": exc.error, "detail": str(exc)}
+        except OSError:
+            return {"ok": False, "error": "session_write_failed"}
+        self.release_pad(game, player)
+        if profile:
+            self.library.mark_started(game.game_id, profile)
+            self.library.remember_players([player])
+        if advance:
+            self.advance_join(game)
+        return {"ok": True, "slot": player["slot"]}
+
+    def release_pad(self, game, player):
+        # The snapshot is already published. Don't block the control socket
+        # while waiting for the input service's reply or for udev.
+        key = player["key"]
+        if self.state == "paused" and any(c.makes_pads for c in self.clients):
+            game.session.accepting.add(key)
+            later(self.args.pads_wait, self.pad_ready, game, key)
+        self.broadcast({"event": "accept_pad", "game": game.game_id, "pad_session": game.session.pad_session,
+                        "key": key, "slot": player["slot"]})
+
+    def wait_for_pad(self, game, key, node):
+        until = time.monotonic() + self.args.pads_wait
+        while time.monotonic() < until and not game.exited.is_set() and not self.pad_there(game, node):
+            time.sleep(0.005)
+        self.pad_ready(game, key)
+
+    def pad_ready(self, game, key):
+        with self.lock:
+            if (self.game is game and not game.kill_reason and not game.exited.is_set()
+                    and key in game.session.accepting):
+                game.session.accepting.remove(key)
+                self.advance_join(game)
+
+    def advance_join(self, game):
+        session = game.session
+        if session.resume_requested and not session.pending:
+            if session.accepting:
+                return
+            session.resume_requested = False
+            if not self.updates.blocked() and self.resume().get("ok"):
+                return
+        self.broadcast_state()
+
     def home(self, t_press=None):
         with self.lock:
             game = self.game
+            if game and game.session and game.session.resume_requested and self.state == "paused":
+                game.session.resume_requested = False
+                self.broadcast_state()
+                return {"ok": True}
             if not game or self.state != "running":
                 return {"ok": False, "error": f"no running game (state {self.state})"}
             if game.exited.is_set():
@@ -2535,6 +2737,16 @@ class Supervisor:
                 # and a launcher waiting to start another game after it
                 # would be told it's running.
                 return {"ok": False, "error": f"the game is closing ({game.kill_reason})"}
+            if game.session:
+                if self.updates.blocked():
+                    return {"ok": False, "error": "system_update_in_progress"}
+                joined = self.attach_waiting_pads(game)
+                if not joined["ok"]:
+                    return joined
+                if game.session.pending or game.session.accepting:
+                    game.session.resume_requested = True
+                    self.broadcast_state()
+                    return {"ok": True}
             self.focus("couchmix-game")
             if not self._continue_game_process(game):
                 self.focus("couchmix-launcher")
@@ -2917,7 +3129,10 @@ class Supervisor:
         if (cmd in ("launch", "resume") or cmd in LIBRARY_MUTATIONS) and self.updates.blocked():
             return {"ok": False, "error": "system_update_in_progress"}
         if cmd == "launch":
-            return self.launch(msg.get("game") or msg.get("id"), conn=conn)
+            return self.launch(msg.get("game") or msg.get("id"), conn=conn, players=msg.get("players"),
+                               dev_players=msg.get("dev_players"))
+        if cmd in ("pad_join_pending", "pad_join_cancelled", "pad_accepted", "assign_player", "dismiss_pad_join"):
+            return self.session_command(cmd, msg)
         if cmd == "pads_ready":
             return self.pads_ready(msg.get("pads"))
         if cmd in LIBRARY_COMMANDS:
@@ -2939,12 +3154,18 @@ class Supervisor:
                 conn.makes_pads = True
             g = self.game
             hidden = g and policy and not policy.visible(g.game_id)
+            session_fields = g.session_fields() if g else {}
             if hidden:
+                # A restarted input service must still withhold spare pads.
+                # Give it controller routing only, never the roster or join UI.
+                session_fields = {}
+                if conn.makes_pads and g.session:
+                    session_fields = g.session.routing()
                 g = None
             sampler = getattr(self, "thread_sampler", None)
             source = sampler.identity.get("launcher_source_sha256") if sampler else None
             return {
-                "ok": True, "update": self.updates.status(),
+                "ok": True, "update": self.updates.status(), "multi_profile_sessions": True,
                 "state": self.state,
                 "failures": policy.failures_for_player() if policy else dict(self.failures),
                 "parental": policy.state() if policy else None,
@@ -2957,6 +3178,7 @@ class Supervisor:
                 "process_start_ticks": g.game_start_ticks if g else None,
                 **(g.launch_metadata() if g else {"launch_id": None}),
                 "launcher_source_sha256": source,
+                **session_fields,
                 "slots": self.slots,
                 "later_slots": self.later_slots,
                 "profile": self.library.store.active,

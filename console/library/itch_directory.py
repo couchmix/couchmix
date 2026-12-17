@@ -52,7 +52,7 @@ def tile(row, generation=None):
         cover=None, cover_file=None, state="not_installed", tag=None, latest_tag=None,
         update_needed=False, content_rating=rating, content_notes=oars.notes(rating),
     )
-    for field in ("slug", "channels", "hardware", "internet"):
+    for field in ("slug", "channels", "hardware", "internet", "multi_profile"):
         if field in row:
             result[field] = row[field]
     if row.get("cover_url"):

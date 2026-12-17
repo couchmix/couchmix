@@ -22,11 +22,14 @@ import json
 import os
 import pwd
 import select
+import shutil
 import stat
+import tempfile
 import threading
 import time
 
 from runner import device_profile, graphics_probe, hardware, network as game_network, wayland
+from runner.manifest import SLUG
 
 try:
     import seccomp
@@ -42,6 +45,13 @@ JAIL_VRAM_DIR = "/run/couchmix/vulkan/implicit_layer.d"
 TMP_BYTES = 256 << 20
 SHM_BYTES = 256 << 20
 RUN_BYTES = 16 << 20
+GUEST_SAVE_BYTES = 64 << 20
+JAIL_SESSION = "/run/couchmix/session"
+AVATAR_PLACES = (
+    "/opt/couchmix/launcher/assets/avatars",
+    os.path.expanduser("~/couchmix-launcher/assets/avatars"),
+    os.path.abspath(os.path.join(HERE, "../../launcher/assets/avatars")),
+)
 # The game's own cache directory (the supervisor's caches/<id>/), split into
 # two subdirectories bound separately into the jail:
 #   mesa/ -> /var/cache/mesa (MESA_SHADER_CACHE_DIR, capped by Mesa at 128 MiB)
@@ -255,9 +265,27 @@ class Jail:
     def __init__(self, root, save_dir, man, *, fullscreen=False,
                  environ=None, extra_env=None, dri=None, bwrap=BWRAP, shim=None,
                  die_with_parent=True, cache_dir=None, allow_software_gpu=None,
-                 network=None, data_dir=None, gpu_prefixes=None, web_runtime=None):
+                 network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
+                 shared_save_dir=None, player_saves=None, session=None, avatars_dir=None):
         self.root = os.path.abspath(root)
         self.save_dir = os.path.abspath(save_dir) if save_dir else None
+        self.session_dir = None
+        self.session = session
+        if man.multi_profile:
+            if not session or not shared_save_dir or not player_saves:
+                raise ValueError("Multi-profile games need a session and save paths.")
+            if not all(SLUG.fullmatch(pid) for pid in player_saves):
+                raise ValueError("Invalid player save ID.")
+            self.player_saves = {pid: os.path.abspath(path) for pid, path in player_saves.items()}
+            primary = session["primary_profile"]
+            if ((primary is not None and primary not in self.player_saves) or
+                    self.save_dir != self.player_saves.get(primary)):
+                raise ValueError("The primary save must match the launch session.")
+            self.shared_save_dir = os.path.abspath(shared_save_dir)
+            self.avatars_dir = (os.path.abspath(avatars_dir) if avatars_dir else
+                                next((p for p in AVATAR_PLACES if os.path.isdir(p)), None))
+        elif session is not None or shared_save_dir is not None or player_saves is not None:
+            raise ValueError("This game did not opt in to multi-profile sessions.")
         # Without one, Mesa's cache is in /tmp with the rest, and goes with it.
         self.cache_dir = os.path.abspath(cache_dir) if cache_dir else None
         self.data_dir = os.path.abspath(data_dir) if data_dir else None
@@ -283,6 +311,8 @@ class Jail:
         self.allow_software_gpu = (hardware.software_gpu_allowed(self.environ) if allow_software_gpu is None
                                    else allow_software_gpu)
         self.extra_env = dict(extra_env or {})
+        for name in ("COUCHMIX_SESSION_FILE", "COUCHMIX_SHARED_SAVE_DIR"):
+            self.extra_env.pop(name, None)
         budget = self.extra_env.get("COUCHMIX_VRAM_BUDGET", self.environ.get("COUCHMIX_VRAM_BUDGET"))
         self.vram_layer = find_vram_layer() if budget and budget != "0" else None
         self.dri = dri_nodes() if dri is None else list(dri)
@@ -324,7 +354,7 @@ class Jail:
             if k.startswith(self.pass_prefixes) or k in PASS_KEYS:
                 e[k] = v
         e.update({
-            "HOME": "/save" if self.save_dir else "/tmp",
+            "HOME": "/save" if self.save_dir or self.man.multi_profile else "/tmp",
             "PATH": "/usr/bin:/bin", "USER": self.user, "LOGNAME": self.user,
             "TMPDIR": "/tmp", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
             # Caches (fontconfig's, a game's own) aren't saves: without a
@@ -348,6 +378,9 @@ class Jail:
         })
         if self.data_dir:
             e["COUCHMIX_DATA_DIR"] = "/data"
+        if self.man.multi_profile:
+            e["COUCHMIX_SHARED_SAVE_DIR"] = "/shared"
+            e["COUCHMIX_SESSION_FILE"] = JAIL_SESSION + "/session.json"
         if self.shim:
             e["LD_PRELOAD"] = JAIL_SHIM
         if self.cache_dir:
@@ -379,6 +412,22 @@ class Jail:
 
     def runtime_dir(self):
         return self.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{self.uid}"
+
+    def write_session(self, session):
+        """Publish one complete snapshot through the game's read-only directory mount."""
+        if self.session_dir is None:
+            raise ValueError("There is no live session.")
+        # Stage outside the mount, on the same filesystem. A reader sees the old
+        # generation or the new one, never a partially written temporary file.
+        fd, path = tempfile.mkstemp(dir=self.runtime_dir())
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as staged:
+                json.dump(session, staged, ensure_ascii=False)
+            os.replace(path, os.path.join(self.session_dir, "session.json"))
+        except BaseException:
+            os.unlink(path)
+            raise
+        self.session = session
 
     def display_socket(self):
         """The compositor's own socket, or None."""
@@ -429,8 +478,14 @@ class Jail:
             a += ["--bind", self.data_dir, "/data"]
         if self.save_dir:
             a += ["--bind", self.save_dir, "/save"]
+        elif self.man.multi_profile:
+            a += ["--size", str(GUEST_SAVE_BYTES), "--tmpfs", "/save"]
         else:
             a += ["--dir", "/save"]
+        if self.man.multi_profile:
+            a += ["--bind", self.shared_save_dir, "/shared"]
+            for pid, path in self.player_saves.items():
+                a += ["--bind", path, "/saves/" + pid]
         a += ["--size", str(TMP_BYTES), "--tmpfs", "/tmp",
               "--proc", "/proc", "--dev", "/dev",
               "--perms", "1777", "--size", str(SHM_BYTES), "--tmpfs", "/dev/shm"]
@@ -447,6 +502,10 @@ class Jail:
         else:  # no pads to give it: an empty /dev/input, which SDL watches
             a += ["--dir", "/dev/input"]
         a += ["--size", str(RUN_BYTES), "--tmpfs", "/run", "--perms", "0700", "--dir", rt]
+        if self.man.multi_profile:
+            a += ["--ro-bind", self.session_dir, JAIL_SESSION]
+            if self.avatars_dir:
+                a += ["--ro-bind-try", self.avatars_dir, "/run/couchmix/avatars"]
         way = self.wayland_socket()
         if way:
             a += ["--ro-bind", way, f"{rt}/wayland-0"]
@@ -480,6 +539,14 @@ class Jail:
         RuntimeError if a requested tool is missing."""
         if self.dev_trace and not self.shim:
             raise RuntimeError("the requested development tracer couchmix-shim.so isn't installed")
+        if self.man.multi_profile:
+            for path in (self.shared_save_dir, *self.player_saves.values()):
+                os.makedirs(path, exist_ok=True)
+                if not stat.S_ISDIR(os.lstat(path).st_mode):
+                    raise ValueError("The game's save path must be a directory.")
+            if self.session_dir is None:
+                self.session_dir = tempfile.mkdtemp(prefix="couchmix-session-", dir=self.runtime_dir())
+                self.write_session(self.session)
         if self.data_dir:
             os.makedirs(self.data_dir, mode=0o755, exist_ok=True)
             if not stat.S_ISDIR(os.lstat(self.data_dir).st_mode):
@@ -497,7 +564,7 @@ class Jail:
                 self.wayland.close()
                 self.wayland = None
                 raise
-        home_dir = "/save" if self.save_dir else "/tmp"
+        home_dir = "/save" if self.save_dir or self.man.multi_profile else "/tmp"
         passwd = (f"{self.user}:x:{self.uid}:{self.gid}:Couchmix game:{home_dir}:/usr/sbin/nologin\n"
                   "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n").encode()
         group = f"{self.user}:x:{self.gid}:\nnogroup:x:65534:\n".encode()
@@ -582,6 +649,9 @@ class Jail:
         try:
             self._end_network()
         finally:
+            if self.session_dir is not None:
+                shutil.rmtree(self.session_dir, ignore_errors=True)
+                self.session_dir = None
             if self.proxy is not None:
                 self.proxy.close()
                 self.proxy = None

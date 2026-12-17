@@ -171,7 +171,14 @@ def metadata(slug, entry):
     """The complete allowlist of fields copied from a developer's manifest."""
     return _game({"title": entry.get("title", "").strip()[:256] or slug,
                   "description": entry.get("description", "").strip()[:2000],
-                  "players": entry.get("players", 1), "path": entry.get("path", ".")})
+                  "players": entry.get("players", 1), "path": entry.get("path", "."),
+                  **({"multi_profile": entry["multi_profile"]} if "multi_profile" in entry else {})})
+
+
+def check_multi_profile(entry):
+    if "multi_profile" in entry:
+        _require(type(entry["multi_profile"]) is bool, "Expected a boolean multi_profile declaration.")
+        _require(not entry["multi_profile"] or entry["players"] >= 2, "multi_profile requires at least 2 players.")
 
 
 def _game(entry):
@@ -187,6 +194,9 @@ def _game(entry):
     players = entry.get("players")
     _require(type(players) is int and 1 <= players <= 8, "Invalid player count.")
     out["players"] = players
+    if "multi_profile" in entry:
+        check_multi_profile(entry)
+        out["multi_profile"] = entry["multi_profile"]
     if entry.get("support") is True:
         out["support"] = True
     return out

@@ -229,11 +229,39 @@ class DirectoryGame(unittest.TestCase):
         self.assertEqual((game.exec, game.host_exec()), (["bin/blocks"], ["/app/bin/blocks"]))
         self.assertEqual((game.env, game.hardware), ({}, None))
         self.assertFalse(game.static_elf)
+        self.assertFalse(game.multi_profile)
         self.assertEqual((game.internet, game.native_scale, game.cover), (False, False, None))
         self.assertEqual(manifest.load_tree(self.root, arch="arm64", title="Repo name").name, "Repo name")
         for cover in ("cover.jpeg", "cover.jpg", "cover.png"):
             self.file(cover, b"cover")
             self.assertEqual(manifest.load_tree(self.root, arch="arm64").cover, cover)
+
+    def test_multi_profile_opt_in_and_reserved_web_root(self):
+        self.file("index.html", b"")
+        for players, flag in ((1, True), (2, "true"), (2, 1), (2, None)):
+            self.configure(entry="index.html", players=players, multi_profile=flag)
+            for read in (manifest.installed_manifest, manifest.load_tree):
+                with self.subTest(read=read, flag=flag), self.assertRaises(manifest.Refused) as error:
+                    read(self.root)
+                self.assertEqual(error.exception.reason, "manifest_damaged")
+                self.assertIn("games.blocks.multi_profile", error.exception.detail)
+        self.configure(entry="index.html", players=4, multi_profile=True)
+        self.file("assets/__couchmix/icon.png", b"")
+        self.assertTrue(manifest.load_tree(self.root).multi_profile)
+        self.assertTrue(manifest.installed_manifest(self.root).multi_profile)
+        reserved = self.root / "__couchmix"
+        reserved.mkdir()
+        with self.assertRaisesRegex(manifest.Refused, "__couchmix"):
+            manifest.load_tree(self.root)
+        reserved.rmdir()
+        reserved.touch()
+        with self.assertRaisesRegex(manifest.Refused, "__couchmix"):
+            manifest.load_tree(self.root)
+        self.configure(entry="index.html")
+        self.assertFalse(manifest.load_tree(self.root).multi_profile)
+        self.file("play", b"#!/bin/sh\n", 0o755)
+        self.configure(exec=["play"], players=2, multi_profile=True)
+        self.assertTrue(manifest.load_tree(self.root).multi_profile)
 
     def test_web_entry_is_portable_and_resolves_inside_the_jail(self):
         self.configure(entry="index.html", path="games/blocks")

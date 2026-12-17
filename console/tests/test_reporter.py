@@ -299,7 +299,11 @@ class ServiceTests(AsyncCase):
         async def supervisor(reader, writer):
             self.assertEqual(json.loads(await reader.readline()), {"cmd": "status"})
             writer.write(sentry.encode({"reply_to": "status", "ok": True, "parental": {"enabled": False},
+                                        "session_players": [{"slot": 1, "profile": "private_text"}],
+                                        "pending_pads": [{"key": "private_text", "name": "private_text"}],
                                         "update": {"board": "pi5", "current_version": "2.0.0"}}) + b"\n")
+            writer.write(sentry.encode({"event": "profiles", "profiles": [
+                {"id": "p2", "name": "private_text", "avatar": 2}]}) + b"\n")
             writer.write(sentry.encode({"event": "terminated", "game": GAME, "reason": "oom", "rc": 137,
                                         "t": time.monotonic(), "memory_peak": 123, "detail": "private_text",
                                         "game_runtime": "web", "launch_id": "000001-github-team-song-song-34",
@@ -338,6 +342,7 @@ class ServiceTests(AsyncCase):
         manual = await self.call("report", trigger="manual", restricted=False)
         self.assertEqual((await self.read())["state"], "sent")
         self.assertNotEqual(manual["event_id"], r["event_id"])
+        self.assertNotIn(b"private_text", gzip.decompress(self.sent[-1][2]))
         event, _ = unpack(self.sent[-1][2])
         self.assertEqual(event["tags"]["kernel"], "6.10.2")
 

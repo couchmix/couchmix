@@ -20,6 +20,7 @@ from runner import manifest, oars
 from runner.saves import DISK_RESERVE
 
 from . import archives, web_runtime
+from .avatars import AVATAR_SLUGS
 from .directory import identity
 from .game_data import GameData, remove_tree
 from .github import CACHE_TTL, CHANNELS, GitHub, ReleaseError, newer
@@ -105,6 +106,7 @@ class Store:
                     ("repo_id", "INTEGER"),
                     ("owner_id", "INTEGER"),
                     ("players", "INTEGER"),
+                    ("multi_profile", "INTEGER NOT NULL DEFAULT 0"),
                     ("default_internet", "INTEGER NOT NULL DEFAULT 0"),
                     ("prerelease", "INTEGER NOT NULL DEFAULT 0"),
                     ("content_rating", "TEXT"),
@@ -135,7 +137,8 @@ class Store:
                         FROM installed_games g LEFT JOIN game_channels c ON c.game=g.id
                         WHERE g.source='github'
                     ) g LEFT JOIN game_updates u ON u.game=g.id AND u.channel=g.channel""")
-            self.reconcile(backfill_ratings="content_rating" not in columns)
+            self.reconcile(backfill_ratings="content_rating" not in columns,
+                           backfill_sessions="multi_profile" not in columns)
         self.client = GitHub(self.meta)
         self.itch = ItchLibrary(self)
 
@@ -183,12 +186,44 @@ class Store:
         return self.db.execute("SELECT profile FROM current").fetchone()[0]
 
     def profiles(self):
-        return [dict(row) for row in self.db.execute("SELECT * FROM profiles ORDER BY created, id")]
+        rows = [dict(row) for row in self.db.execute("SELECT * FROM profiles ORDER BY created, id")]
+        for row in rows:
+            if not SLUG.fullmatch(row["id"]):
+                raise ValueError("Invalid profile ID in library.")
+            # Match the launcher's fallback for a legacy or removed avatar.
+            if type(row["avatar"]) is not int or not 0 <= row["avatar"] < len(AVATAR_SLUGS):
+                row["avatar"] = 0
+        return rows
 
-    def profile_command(self, cmd, msg, running):
+    def pad_profiles(self):
+        row = self.db.execute("SELECT value FROM library_settings WHERE key='pad_profiles'").fetchone()
+        return json.loads(row[0]) if row else {}
+
+    def set_pad_profiles(self, mapping):
+        """Keep the 64 most recent controller preferences. None forgets a choice."""
+        known = {p["id"] for p in self.profiles()}
+        if (not isinstance(mapping, dict) or len(mapping) > 64 or
+                any(not isinstance(key, str) or not 1 <= len(key) <= 256 or not key.isprintable()
+                    or (pid is not None and (not isinstance(pid, str) or pid not in known))
+                    for key, pid in mapping.items())):
+            raise ValueError("Invalid controller profile preferences.")
+        with self.db:
+            preferences = self.pad_profiles()
+            for key, pid in mapping.items():
+                preferences.pop(key, None)
+                if pid is not None:
+                    preferences[key] = pid
+            preferences = dict(list(preferences.items())[-64:])
+            self.db.execute("INSERT OR REPLACE INTO library_settings VALUES ('pad_profiles', ?)",
+                            (json.dumps(preferences),))
+        return {"pad_profiles": preferences}
+
+    def profile_command(self, cmd, msg, running, *, locked_profiles=()):
         rows = self.profiles()
         if cmd == "profiles":
-            return {"profiles": rows, "active": self.active, "max": 8}
+            return {"profiles": rows, "active": self.active, "max": 8, "pad_profiles": self.pad_profiles()}
+        if cmd == "set_pad_profiles":
+            return self.set_pad_profiles(msg.get("pad_profiles"))
         pid = msg.get("id")
         row = next((r for r in rows if r["id"] == pid), None)
         if cmd != "add_profile" and not row:
@@ -200,8 +235,8 @@ class Store:
             name = name.strip()
             if any(r["name"].casefold() == name.casefold() and r != row for r in rows):
                 return {"ok": False, "error": "name_taken"}
-            avatar = msg.get("avatar", (row or {}).get("avatar", len(rows) % 32))
-            if type(avatar) is not int or not 0 <= avatar < 32:
+            avatar = msg.get("avatar", (row or {}).get("avatar", len(rows) % len(AVATAR_SLUGS)))
+            if type(avatar) is not int or not 0 <= avatar < len(AVATAR_SLUGS):
                 return {"ok": False, "error": "bad_avatar"}
             if cmd == "add_profile":
                 if len(rows) >= 8:
@@ -221,15 +256,20 @@ class Store:
                 self.db.execute("UPDATE current SET profile=?", (pid,))
             return {"active": pid, "changed": changed}
         if cmd == "delete_profile":
+            if pid in locked_profiles or (running and pid == self.active):
+                return {"ok": False, "error": "game"}
             if len(rows) == 1:
                 return {"ok": False, "error": "last_profile"}
-            if running and pid == self.active:
-                return {"ok": False, "error": "game"}
             path = self.saves / pid
             with self.db:
                 self.db.execute("DELETE FROM profiles WHERE id=?", (pid,))
                 if pid == self.active:
                     self.db.execute("UPDATE current SET profile=?", (self.profiles()[0]["id"],))
+                prefs = self.pad_profiles()
+                if pid in prefs.values():
+                    prefs = {key: value for key, value in prefs.items() if value != pid}
+                    self.db.execute("UPDATE library_settings SET value=? WHERE key='pad_profiles'",
+                                    (json.dumps(prefs),))
             removed = path.exists()
             if removed:
                 remove_tree(path)
@@ -359,7 +399,7 @@ class Store:
                     except FileNotFoundError:
                         pass
 
-    def reconcile(self, *, backfill_ratings=False):
+    def reconcile(self, *, backfill_ratings=False, backfill_sessions=False):
         # Keep previous saves even when a retired source or architecture cannot run here.
         with self.db:
             self.db.execute("DELETE FROM games WHERE source NOT IN ('github','dev','itch')")
@@ -367,8 +407,9 @@ class Store:
                 try:
                     source, slug = parts(row["id"])
                     path = Path(row["install_dir"])
+                    expected_slug = slug.rsplit("/", 1)[-1]
                     if source == "itch":
-                        ItchLibrary.validate_install(self, row, slug, path)
+                        expected_slug = ItchLibrary.validate_install(self, row, slug, path)
                     if (
                         source != row["source"]
                         or not path.is_dir()
@@ -383,14 +424,18 @@ class Store:
                 except (OSError, ValueError):
                     self.db.execute("DELETE FROM games WHERE id=?", (row["id"],))
                     continue
-                if source == "github" and backfill_ratings:
+                if source != "dev" and (backfill_sessions or backfill_ratings):
                     try:
-                        rating = manifest.installed_rating(path, slug.rsplit("/", 1)[-1])
-                    except (OSError, manifest.Refused):
+                        installed = manifest.installed_manifest(path)
+                    except manifest.Refused:
                         continue
-                    if rating is not None:
+                    if installed.slug != expected_slug:
+                        continue
+                    if backfill_sessions and installed.multi_profile:
+                        self.db.execute("UPDATE games SET multi_profile=1 WHERE id=?", (row["id"],))
+                    if backfill_ratings and installed.content_rating is not None:
                         self.db.execute("UPDATE games SET content_rating=? WHERE id=?",
-                                        (json.dumps(rating), row["id"]))
+                                        (json.dumps(installed.content_rating), row["id"]))
             self.db.execute("DELETE FROM game_updates WHERE game NOT IN (SELECT id FROM games WHERE source='github')")
         # The SSH guest may have exited after publishing the folder, before registration.
         # Reading its published directory under the same lock also refreshes old metadata.
@@ -489,6 +534,7 @@ class Store:
     @staticmethod
     def _game_fields(row):
         game = dict(row)
+        game["multi_profile"] = bool(game.get("multi_profile"))
         rating = game.get("content_rating")
         if isinstance(rating, str):  # A SQLite row, rather than an already decoded summary.
             rating = json.loads(rating)
@@ -507,9 +553,11 @@ class Store:
 
     def games(self):
         rows = self.db.execute(
-            """SELECT g.*, h.last_played, h.playtime_s, h.play_count, u.update_needed
+            """SELECT g.*, h.last_played, h.playtime_s, h.play_count, u.update_needed,
+                      COALESCE(s.internet, g.default_internet) AS internet
             FROM installed_games g LEFT JOIN history h ON h.game=g.id AND h.profile=? AND h.account=''
             LEFT JOIN release_checks u ON u.game=g.id
+            LEFT JOIN game_settings s ON s.game=g.id
             ORDER BY COALESCE(h.last_played,0) DESC, g.title COLLATE NOCASE""",
             (self.active,),
         )
@@ -517,6 +565,8 @@ class Store:
 
     def _tile(self, row):
         game = self._game_fields(row)
+        if "internet" in game:
+            game["internet"] = bool(game["internet"])
         game.pop("repo_id", None)
         game.pop("owner_id", None)
         if game["source"] == "itch":
@@ -555,12 +605,16 @@ class Store:
             save = self.save_dir(gid)
             saved = tree_size(save)
             has_save = bool(saved or any(files for _, _, files in os.walk(save)))
+            shared = self.shared_save_dir(gid)
+            shared_size = tree_size(shared)
             game.update(
                 internet=self.internet(gid),
                 data_bytes=usage.bytes if usage else None,
                 has_data=usage.has_data if usage else None,
                 save_path=str(save),
                 has_save=has_save,
+                has_shared_save=bool(shared_size or any(files for _, _, files in os.walk(shared))),
+                shared_save_bytes=shared_size,
                 save={"bytes": saved, "state": "saved" if has_save else "none"},
             )
             if game["source"] == "github":
@@ -876,7 +930,13 @@ class Store:
         )
 
     def save_dir(self, gid, profile=None):
-        return self.saves.joinpath(profile or self.active, *parts(gid))
+        pid = self.active if profile is None else profile
+        if not SLUG.fullmatch(pid):
+            raise ValueError("Invalid profile ID.")
+        return self.saves.joinpath(pid, *parts(gid))
+
+    def shared_save_dir(self, gid):
+        return self.saves.joinpath("_shared", *parts(gid))
 
     def cache_dir(self, gid, profile=None):
         return self.caches.joinpath(profile or self.active, *parts(gid))
@@ -900,15 +960,18 @@ class Store:
             )
         return {"id": gid, "internet": enabled}
 
-    def played(self, gid, seconds=0, started=False, profile=None):
+    def played(self, gid, seconds=0, started=False, profile=None, *, profiles=None):
         gid = canonical_id(gid)
+        # An explicit empty list is an all-Guest session and earns no history.
+        participants = (profile or self.active,) if profiles is None else dict.fromkeys(profiles)
+        now = time.time()
         with self.db:
-            self.db.execute(
+            self.db.executemany(
                 """INSERT INTO history(profile,game,account,last_played,playtime_s,play_count)
                 VALUES (?,?,'',?,?,?) ON CONFLICT(profile,game,account) DO UPDATE SET
                 last_played=CASE WHEN excluded.play_count>0 THEN excluded.last_played ELSE last_played END,
                 playtime_s=playtime_s+excluded.playtime_s, play_count=play_count+excluded.play_count""",
-                (profile or self.active, gid, time.time(), max(0, seconds), int(started)),
+                [(pid, gid, now, max(0, seconds), int(started)) for pid in participants if pid is not None],
             )
 
     def clear_save(self, gid):
@@ -923,6 +986,14 @@ class Store:
                     (self.active, gid, time.time()),
                 )
         return {"had_save": cleared, "moved_to": None}
+
+    def clear_shared_save(self, gid):
+        gid = self.game(gid)["id"]
+        path = self.shared_save_dir(gid)
+        cleared = any(files for _, _, files in os.walk(path)) and self.downloads.retire(path)
+        if cleared:
+            fsync_dir(path.parent)
+        return {"id": gid, "had_shared_save": cleared}
 
     def clear_data(self, gid):
         gid = self.game(gid)["id"]
@@ -953,7 +1024,7 @@ class Store:
                     self._retire(path)
                 self._clear_dev_stages(slug)
             self.downloads.retire(self.data_dir(gid))
-            save_kept = False
+            save_kept = any(files for _, _, files in os.walk(self.shared_save_dir(gid)))
             for p in self.profiles():
                 if any(files for _, _, files in os.walk(self.save_dir(gid, p["id"]))):
                     save_kept = True

@@ -58,6 +58,7 @@ class Publisher(unittest.TestCase):
         return publish.build(self.source, {REPO: APPROVAL}, clock=lambda: NOW)
 
     def test_publish_and_change_destination(self):
+        self.source.games.return_value["pong"]["multi_profile"] = True
         publish.review_changes(self.source, {REPO: APPROVAL}, {})
         for link in (LINK, CUSTOM):
             self.node["fundingLinks"] = [link]
@@ -68,6 +69,8 @@ class Publisher(unittest.TestCase):
             self.assertEqual(row["repo_id"], APPROVAL["repo_id"])
             self.assertEqual(set(row["games"]), {"pong", "snake"})
             self.assertTrue(row["games"]["pong"]["support"])
+            self.assertIs(row["games"]["pong"]["multi_profile"], True)
+            self.assertNotIn("multi_profile", row["games"]["snake"])
             self.assertNotIn("exec", row["games"]["pong"])
             self.assertNotIn("support", row["games"]["snake"])
             self.assertEqual(row["games"]["snake"]["path"], "games/maze")

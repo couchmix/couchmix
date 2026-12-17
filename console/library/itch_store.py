@@ -68,6 +68,7 @@ class ItchLibrary:
                 or not isinstance(row["itch_release"], str) or row["repo_id"] is not None or row["owner_id"] is not None):
             raise ValueError("Invalid itch.io installation.")
         itch_package.validate_release(row["id"], row["tag"], row["asset_id"], itch.load_json(row["itch_release"]))
+        return bound["slug"]
 
     def __init__(self, store):
         self.store = store

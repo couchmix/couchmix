@@ -33,8 +33,9 @@ class Contract(unittest.TestCase):
     def test_only_public_fields_leave_the_checkout(self):
         entry = dict(ROW, path="private", exec=["app"], env={"secret": "private"}, support=True,
                      download_key="private", title="private", internet=False, hardware={"memory_mb": 512},
-                     content_rating={"oars-1.1": {}})
-        expected = dict(ROW, hardware={"memory_mb": 512}, internet=False, content_rating={"oars-1.1": {}})
+                     content_rating={"oars-1.1": {}}, multi_profile=True)
+        expected = dict(ROW, hardware={"memory_mb": 512}, internet=False, content_rating={"oars-1.1": {}},
+                        multi_profile=True)
         self.assertEqual(itch_catalog.approval(123456, "Alice/Star-Hop", "star-hop", entry), expected)
         self.assertEqual(itch_catalog.approval(123456, "alice/star-hop", "star-hop", ROW), ROW)
         self.assertEqual(itch_catalog.approval_filename(123456), "123456.json")
@@ -47,7 +48,7 @@ class Contract(unittest.TestCase):
                         ("project", "alice/../star-hop"), ("slug", "."), ("slug", "Star"),
                         ("players", True), ("players", 0), ("players", 9), ("description", "a" * 2001),
                         ("description", "name\u202etest"), ("description", 5), ("support", True),
-                        ("checkout", "https://example.org"), ("internet", 0), ("title", "x"),
+                        ("checkout", "https://example.org"), ("internet", 0), ("multi_profile", 0), ("title", "x"),
                         ("content_rating", {}), ("content_rating", {"oars-1.1": {"custom": "mild"}}),
                         ("hardware", {"memory_mb": True}), ("hardware", {"unknown": 0}),
                         ("hardware", {"graphics": {"gl": "x"}})]]]:

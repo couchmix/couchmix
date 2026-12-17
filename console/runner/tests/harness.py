@@ -57,9 +57,17 @@ def main(argv=None):
         os.makedirs(save, exist_ok=True)
         if a.cache_dir:
             os.makedirs(a.cache_dir, exist_ok=True)
+        options = {}
+        if man.multi_profile:
+            from supervisor.sessions import Session
+            player = {"id": "default", "name": "Player 1", "avatar": 0}
+            session = Session(None, {}, [player], "default", man.players)
+            options.update(player_saves={"default": save}, shared_save_dir=os.path.join(tmp, "shared"),
+                           session=session.snapshot(),
+                           environ={**os.environ, "XDG_RUNTIME_DIR": os.getenv("XDG_RUNTIME_DIR") or tmp})
         j = jail.Jail(root, save, man,
                       fullscreen=a.fullscreen, cache_dir=a.cache_dir,
-                      data_dir=os.path.join(tmp, "data"))
+                      data_dir=os.path.join(tmp, "data"), **options)
         args, fds = j.build()
         if a.print:
             print(" ".join(args))

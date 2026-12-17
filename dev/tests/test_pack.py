@@ -109,6 +109,38 @@ class Pack(unittest.TestCase):
             archives.unpack(report["path"], tree, report["asset"])
             self.assertEqual(manifest.load_tree(tree, arch=target).content_rating, rating)
 
+    def test_multi_profile_round_trip_and_web_console_assets(self):
+        self.game()
+        write(self.root / "index.html", "<canvas>")
+        for target, launch in (("arm64", {"exec": ["bin/game"]}), ("web", {"entry": "index.html"})):
+            if target == "web":
+                (self.root / "bin/game").unlink()
+            entry = {**launch, "multi_profile": True, "players": 2}
+            write(self.root / "couchmix.json", json.dumps({"games": {"moon-race": entry}}))
+            rc, output, err = run("check", "--json", cwd=self.root)
+            self.assertEqual(rc, 0, (output, err))
+            rc, report, err = self.pack_json("--arch", target)
+            self.assertEqual(rc, 0, (report, err))
+            tree = Path(self.temp.name) / target
+            tree.mkdir()
+            archives.unpack(report["path"], tree, report["asset"])
+            self.assertTrue(manifest.load_tree(tree, arch=target).multi_profile)
+
+        def rejected(field):
+            for args in (("check",), ("pack", "--no-build")):
+                rc, output, err = run(*args, "--json", cwd=self.root)
+                self.assertEqual(rc, 1, (output, err))
+                self.assertIn(field, json.loads(output)["error"])
+
+        for bad in ({"players": 1}, {"multi_profile": 1}):
+            write(self.root / "couchmix.json", json.dumps({"games": {"moon-race": {**entry, **bad}}}))
+            rejected("games.moon-race.multi_profile")
+        write(self.root / "couchmix.json", json.dumps({"games": {"moon-race": entry}}))
+        (self.root / "__couchmix").mkdir()
+        rejected("__couchmix")
+        write(self.root / "__couchmix/avatars/fox.png")
+        rejected("__couchmix")
+
     def test_check_points_to_invalid_content_fields(self):
         for rating, field in (
             (None, ""), ([], ""), ({}, ""), ({"oars-2.0": {}}, ".oars-2.0"),

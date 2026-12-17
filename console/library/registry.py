@@ -88,6 +88,7 @@ class Record:
     owner_id: int | None = None
     content_rating: dict | None = None
     itch_release: dict | None = None
+    multi_profile: bool = False
 
 
 def directory_record(gid, path, title=None, pinned=True, *, tag=None, asset_id=None, prerelease=False,
@@ -125,5 +126,6 @@ def directory_record(gid, path, title=None, pinned=True, *, tag=None, asset_id=N
         asset_id,
         bool(prerelease),
         content_rating=game.content_rating,
+        multi_profile=game.multi_profile,
         itch_release={"hardware": game.hardware} if source == "itch" else None,
     )

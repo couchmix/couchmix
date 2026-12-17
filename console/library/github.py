@@ -174,6 +174,7 @@ def tile(repo, ref, slug, entry):
         cover=None,
         cover_file=None,
         players=entry.get("players", 1),
+        multi_profile=entry.get("multi_profile", False),
         cover_ref=ref,
         content_rating=rating,
         content_notes=oars.notes(rating),

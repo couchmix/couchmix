@@ -1090,7 +1090,7 @@ class DevPad(Pad):
 
     def update(self, service, buttons, axes):
         changes = virtualpad.dev_events(self.down, buttons, self.axes, axes)
-        if service.state in GAME_OWNS_INPUT and changes:
+        if service.state in GAME_OWNS_INPUT and changes and service.game_slot(self.key) is not None:
             vp = service.virtual.get(service.game_slot(self.key))
             if vp is None:
                 raise OSError("game pad unavailable: check /dev/uinput access")
@@ -1201,6 +1201,10 @@ class Service:
         self.slots = Slots()
         self.game_slots = {}  # slot -> {"key", "connected"}: the game's numbering, while a game runs
         self.virtual = {}  # slot -> virtualpad.VirtualPad, while a game runs
+        self.gate_new_pads = False
+        self.join_overlay = False
+        self.pending_pads = {}
+        self.pad_session = None
         self.ff = None  # virtualpad.ForceFeedback: the clones' uploads answered, from the first clone
         self.ignored = set()  # SDL instance ids of our own virtual pads
         # A player order set while a game was suspended (the launcher's
@@ -1464,7 +1468,7 @@ class Service:
                 self.log("pad_test", key=p.key, gone=True)
                 self.publish({"event": "pad_state", "key": p.key, "gone": True}, testers)
             self.watch.forget(p.key)
-            if self.state == "running":
+            if self.state == "running" and (not self.gate_new_pads or self.game_slot(p.key) is not None):
                 self.to_sup(cmd="pad_lost", key=p.key, why="removed", slot=self.game_slot(p.key))
             if self.state in GAME_OWNS_SLOTS:
                 self.game_pad_removed(p.key)
@@ -1516,6 +1520,49 @@ class Service:
             vp.close()
             self.log("virtual_pad", slot=slot, gone=True)
 
+    def start_session(self, msg):
+        """Keep the game's numbering, even across input-service restarts.
+        A pad present but deliberately left out at launch is a Home-menu
+        candidate. Only a new connection should interrupt the game."""
+        self.gate_new_pads = True
+        self.pad_session = msg.get("pad_session")
+        self.max_players = msg["max_players"]
+        self.game_slots = {int(s): {"key": k, "connected": self.pad_of(k) is not None}
+                           for s, k in msg["assigned_slots"].items()}
+        waiting = set(msg.get("waiting_keys", []))
+        for key in waiting:
+            if not self.pad_of(key):
+                self.to_sup(cmd="pad_join_cancelled", pad_session=self.pad_session, key=key)
+        self.make_clones()
+        for key in self.connected_keys():
+            if self.game_slot(key) is None:
+                self.hold_pad(key, notify=key not in waiting)
+        self.show_leds()
+
+    def hold_pad(self, key, notify=True):
+        if key in self.pending_pads or (len(self.game_slots) >= self.max_players
+                                       and all(v["key"] for v in self.game_slots.values())):
+            return
+        pad = self.pad_of(key)
+        info = {"key": key, "name": pad.name, "layout": pad.layout}
+        self.pending_pads[key] = info
+        if notify:
+            self.to_sup(cmd="pad_join_pending", pad_session=self.pad_session, **info)
+
+    def accept_pad(self, msg):
+        key, slot = msg["key"], msg["slot"]
+        if (not self.gate_new_pads or msg.get("pad_session") != self.pad_session
+                or self.game_slots.get(slot, {}).get("key") not in (None, key)):
+            return
+        self.pending_pads.pop(key, None)
+        pad = self.pad_of(key)
+        self.game_slots[slot] = {"key": key, "connected": pad is not None}
+        vp = self.make_virtual(slot, pad)
+        self.show_leds()
+        self.publish_pads()
+        self.to_sup(cmd="pad_accepted", pad_session=self.pad_session, key=key, slot=slot,
+                    node=vp.path if vp else None, dev=list(vp.dev) if vp and vp.dev else None)
+
     def game_started(self):
         """A game launches: the library's numbering is its, and each
         slot's virtual pad is made, in slot order (the order the game's SDL
@@ -1528,8 +1575,11 @@ class Service:
         player order set during pause. Drop any disconnected pads."""
         order = self.slots.wire() if self.ordered or not self.game_slots else {
             s: v["key"] for s, v in self.game_slots.items()}
-        self.slots.adopt(order, self.connected_keys())
+        self.slots.adopt({s: k for s, k in order.items() if k}, self.connected_keys())
         self.game_slots = {}
+        self.gate_new_pads = self.join_overlay = False
+        self.pending_pads.clear()
+        self.pad_session = None
 
     def make_clones(self):
         """Each slot's clone, in slot order; then, while the game is
@@ -1556,6 +1606,9 @@ class Service:
         """A pad during a game: back in its slot, or the next free one, with
         a virtual pad for it. Its slot, or None with every slot taken."""
         slot = self.game_slot(key)
+        if slot is None and self.gate_new_pads:
+            self.hold_pad(key)
+            return None
         if slot is None:
             slot = next((s for s in range(self.slots.max) if s not in self.game_slots), None)
             if slot is None:
@@ -1568,6 +1621,8 @@ class Service:
     def game_pad_removed(self, key):
         """A pad gone during a game: its slot and virtual pad wait for it,
         let go meanwhile."""
+        if self.pending_pads.pop(key, None):
+            self.to_sup(cmd="pad_join_cancelled", pad_session=self.pad_session, key=key)
         slot = self.game_slot(key)
         if slot is None:
             return
@@ -1841,7 +1896,7 @@ class Service:
         (every press is shown, not acted on), but never kept from a game
         that's playing."""
         t = time.monotonic()
-        sent = {"running": "home", "paused": "resume"}.get(self.state)
+        sent = {"running": "home", "paused": "home" if self.join_overlay else "resume"}.get(self.state)
         kept = None
         if sent and self.state != "running":
             kept = "asleep" if self.asleep else "pad_test" if self.testing else None
@@ -1894,7 +1949,11 @@ class Service:
 
     def handle_sup(self, msg):
         ev = msg.get("event")
-        if msg.get("reply_to") == "status" and msg.get("ok"):
+        if ev == "state" or msg.get("reply_to") == "status":
+            self.join_overlay = msg.get("pause_reason") == "player_join" or bool(msg.get("waiting_for_pads"))
+        if ev == "accept_pad":
+            self.accept_pad(msg)
+        elif msg.get("reply_to") == "status" and msg.get("ok"):
             self.state = msg.get("state")
             if self.state in GAME_OWNS_INPUT:
                 self.game_took_pads()
@@ -1903,12 +1962,15 @@ class Service:
             if self.state in GAME_OWNS_SLOTS:
                 # A restart of this service during a game: the numbering the
                 # supervisor has, and virtual pads for it again.
-                self.game_slots = {int(s): v for s, v in slots.items()}
-                if not self.game_slots:
-                    for key in self.connected_keys():
-                        self.slots.assign(key)
-                    self.game_slots = {s: {"key": k, "connected": True} for s, k in self.slots.by_slot.items()}
-                self.make_clones()
+                if msg.get("gate_new_pads"):
+                    self.start_session(msg)
+                else:
+                    self.game_slots = {int(s): v for s, v in slots.items()}
+                    if not self.game_slots:
+                        for key in self.connected_keys():
+                            self.slots.assign(key)
+                        self.game_slots = {s: {"key": k, "connected": True} for s, k in self.slots.by_slot.items()}
+                    self.make_clones()
                 # An order set while the game was suspended, before this
                 # service restarted: the supervisor kept it for when the
                 # game ends. It's ours again, as if set here.
@@ -1953,7 +2015,10 @@ class Service:
                 self.ordered = False
                 self.push_slots()
             elif self.state in GAME_OWNS_SLOTS and prev not in GAME_OWNS_SLOTS:
-                self.game_started()
+                if msg.get("gate_new_pads"):
+                    self.start_session(msg)
+                else:
+                    self.game_started()
             elif self.state in GAME_OWNS_INPUT and self.ordered:
                 self.show_leds()  # resumed: the game's numbering on the LEDs again
             self.publish_pads()
@@ -2017,6 +2082,8 @@ class Service:
         slot = number - 1
         in_game = self.state in GAME_OWNS_SLOTS
         key = (self.game_slots.get(slot, {}).get("key") if in_game else self.slots.by_slot.get(slot))
+        if self.gate_new_pads:
+            key = f"dev-pad-{number}"
         p = self.pad_of(key) if key else None
         if (p is not None and (not isinstance(p, DevPad) or p.owner not in (None, client))
                 or p is None and key not in (None, f"dev-pad-{number}")):
@@ -2033,10 +2100,10 @@ class Service:
             p = DevPad(slot)
             if p.iid in self.pads:
                 return {"ok": False, "error": "synthetic pad was assigned to another slot"}
-            if in_game:
-                self.game_slots[slot] = {"key": p.key, "connected": True}
-            else:
+            if not in_game:
                 self.slots.by_slot[slot] = p.key
+            elif not self.gate_new_pads:
+                self.game_slots[slot] = {"key": p.key, "connected": True}
             self.pad_added(p)
             if not in_game:
                 self.push_slots()
@@ -2047,7 +2114,7 @@ class Service:
                 p.owner = None
             elif op == "state":
                 p.update(self, {PAD_BUTTONS.index(b) for b in names}, axes)
-            elif in_game and self.make_virtual(slot, p) is None:
+            elif in_game and self.game_slot(p.key) is not None and self.make_virtual(self.game_slot(p.key), p) is None:
                 raise OSError("game pad unavailable: check /dev/uinput access")
         except OSError as e:
             return {"ok": False, "error": str(e)}
@@ -2211,7 +2278,7 @@ class Service:
         lost, back = self.watch.poll(now)
         for key in lost:
             self.log("pad_silent", key=key, state=self.state)
-            if self.state == "running":
+            if self.state == "running" and (not self.gate_new_pads or self.game_slot(key) is not None):
                 self.to_sup(cmd="pad_lost", key=key, why="silent", t=now, slot=self.game_slot(key))
         for key in back:
             self.log("pad_back", key=key)

@@ -119,7 +119,7 @@ def select(project, directory=None):
             cover = next((name for name in COVERS if (root / name).is_file()), None)
             if cover is not None:
                 files[cover] = _in_project(root, cover)
-    files["couchmix.json"] = catalog.standalone(project.name, entry)
+    files["couchmix.json"] = catalog.standalone(project.name, entry, root=folder)
     return files
 
 

@@ -1526,6 +1526,46 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(os.listdir(pads_dir), [])
         self.assertEqual([r["kind"] for r in self.logged() if r["kind"] == "pads_ready"], ["pads_ready"])
 
+    def test_session_gates_new_pads_and_restores_existing_slots(self):
+        made, _ = self.clones()
+        self.start()
+
+        def connect(i):
+            self.svc.pad_added(ci.Pad(i, None, f"pad-{i}", f"event-{i}", "Pad", 8, True))
+
+        connect(10)
+        connect(11)
+        self.sup.send({"event": "state", "state": "launching", "pad_session": "launch", "gate_new_pads": True,
+                       "assigned_slots": {"1": "pad-11"}, "waiting_keys": ["pad-10"], "max_players": 3})
+        self.until(lambda: self.sup.sent("pads_ready"))
+        self.assertEqual(list(self.svc.virtual), [1])
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        connect(12)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        connect(13)
+        self.sup.send({"event": "state", "state": "paused", "pause_reason": "player_join"})
+        self.until(lambda: self.svc.state == "paused")
+        connect(14)
+        self.until(lambda: len(self.sup.sent("pad_join_pending")) == 3)
+        self.assertEqual([p["key"] for p in self.sup.sent("pad_join_pending")], ["pad-12", "pad-13", "pad-14"])
+        self.assertEqual(list(self.svc.virtual), [1])
+        self.svc.pad_removed(13)
+        self.until(lambda: self.sup.sent("pad_join_cancelled"))
+        self.sup.send({"event": "accept_pad", "key": "pad-12", "slot": 0, "pad_session": "launch"})
+        self.until(lambda: self.sup.sent("pad_accepted"))
+        self.assertEqual(self.svc.game_slot("pad-12"), 0)
+        self.svc.pad_removed(12)
+        connect(12)
+        self.assertEqual(self.svc.game_slot("pad-12"), 0)
+        self.assertEqual(made.count(("published", 0)), 1)
+        self.svc.home("pad-11", 1, "button")
+        self.until(lambda: self.sup.sent("home"))
+        self.assertFalse(self.sup.sent("resume"))
+        self.sup.set_state("idle")
+        self.until(lambda: not self.svc.virtual)
+        self.assertFalse(self.svc.pending_pads)
+
     def test_pad_lost_says_the_games_slot(self):
         """A pad that comes during a game takes the next free slot, the
         game's, which the supervisor's slots (the library's) never had:

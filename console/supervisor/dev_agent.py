@@ -82,9 +82,11 @@ class Link:
         if cmd not in ("status", "launch", "quit", "home"):
             raise ValueError("Unsupported playtest operation.")
         args = {"id": msg.get("id")} if cmd == "launch" else {}
+        if cmd == "launch" and "dev_players" in msg:
+            args["dev_players"] = msg["dev_players"]
         try:
             result = self.call(cmd, **args)
-            fields = ("state", "game", "preparing", "uptime_s") if cmd == "status" else ()
+            fields = ("state", "game", "preparing", "uptime_s", "multi_profile_sessions") if cmd == "status" else ()
             reply = {"ok": True, **{k: result[k] for k in fields if k in result}}
         except ValueError as exc:
             reply = {"ok": False, "error": str(exc)}

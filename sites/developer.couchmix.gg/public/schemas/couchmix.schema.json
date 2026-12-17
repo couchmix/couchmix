@@ -36,10 +36,23 @@
         { "required": ["entry"] }
       ],
       "dependentRequired": { "env": ["exec"] },
+      "if": { "required": ["multi_profile"], "properties": { "multi_profile": { "const": true } } },
+      "then": {
+        "required": ["players"],
+        "properties": {
+          "players": { "minimum": 2 },
+          "entry": { "not": { "pattern": "^__couchmix/" } }
+        }
+      },
       "properties": {
         "title": { "$ref": "#/$defs/text", "description": "Display name. Defaults to the slug." },
         "description": { "$ref": "#/$defs/text" },
         "players": { "type": "integer", "minimum": 1, "maximum": 8, "default": 1 },
+        "multi_profile": {
+          "type": "boolean",
+          "default": false,
+          "description": "Enable local profile selection, per-player saves and shared records for two or more players. Web games reserve the top-level __couchmix path."
+        },
         "path": {
           "description": "Game folder relative to the repository root.",
           "anyOf": [{ "const": "." }, { "$ref": "#/$defs/path" }],

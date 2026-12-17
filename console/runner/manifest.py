@@ -101,7 +101,7 @@ def games(data):
     """Validate a repo manifest, preserving each entry for filtering at pack time."""
     entries = _entries(data)
     for slug, entry in entries.items():
-        Manifest(entry, title=slug)
+        Manifest(entry, title=slug, slug=slug)
     return entries
 
 
@@ -125,13 +125,21 @@ def _regular_file(path):
         yield stream
 
 
-def installed_rating(path, slug):
-    """Read just the manifest when migrating installs made before ratings."""
-    with _regular_file(path / "couchmix.json") as stream:
-        entries = _entries(stream.read(MANIFEST_MAX + 1))
-    if len(entries) == 1 and slug in entries:
-        return oars.declaration(entries[slug])
-    return None
+def _single_game(data, title=None, cover=None):
+    entries = _entries(data)
+    if len(entries) != 1:
+        raise Refused("manifest_damaged", "couchmix.json in a game directory must contain exactly one game")
+    slug, obj = next(iter(entries.items()))
+    return Manifest(obj, title=title or slug, cover=cover, slug=slug)
+
+
+def installed_manifest(path):
+    """Read launch metadata before the full load_tree inventory, or during migration."""
+    try:
+        with _regular_file(Path(path) / "couchmix.json") as stream:
+            return _single_game(stream.read(MANIFEST_MAX + 1))
+    except OSError as error:
+        raise Refused("bad_tree", f"cannot read {error.filename or path}: {error.strerror}") from error
 
 
 def path_inside(s):
@@ -208,6 +216,11 @@ class Manifest:
         self.players = obj.get("players", 1)
         if type(self.players) is not int or not 1 <= self.players <= 8:
             raise Refused("manifest_damaged", '"players" must be an integer from 1 to 8')
+        self.multi_profile = obj.get("multi_profile", False)
+        if type(self.multi_profile) is not bool:
+            raise Refused("manifest_damaged", f"games.{slug or title}.multi_profile must be true or false")
+        if self.multi_profile and self.players < 2:
+            raise Refused("manifest_damaged", f"games.{slug or title}.multi_profile requires at least 2 players")
         self.cover = cover
         self.arch = None  # Native ABI or "web", filled by load_tree.
         self.hardware = parse_hardware(obj["hardware"]) if "hardware" in obj else None
@@ -225,6 +238,8 @@ class Manifest:
                 raise Refused("bad_exec", '"entry" must be a relative .html path inside the game directory')
             if "env" in obj:
                 raise Refused("bad_env", 'web games cannot set "env" in couchmix.json')
+            if self.multi_profile and self.entry.startswith("__couchmix/"):
+                raise Refused("manifest_damaged", f"games.{slug or title} reserves __couchmix for console assets")
             self.exec = []
         else:
             if "exec" not in obj:
@@ -532,15 +547,14 @@ def load_tree(path, *, title=None, source_files=None, arch=None) -> Manifest:
         if not isinstance(data, bytes):
             with _regular_file(data) as stream:
                 data = stream.read(MANIFEST_MAX + 1)
-        entries = _entries(data)
-        if len(entries) != 1:
-            raise Refused("manifest_damaged", "couchmix.json in a game directory must contain exactly one game")
-        slug, obj = next(iter(entries.items()))
         # The game directory is already the root of the packed game. "path" only
         # describes the layout of the source repository.
         cover = next((name for name in COVERS if name in files), None)
-        man = Manifest(obj, title=title or slug, cover=cover, slug=slug)
+        man = _single_game(data, title, cover)
         if man.entry:
+            if man.multi_profile and ((source_files is None and (root / "__couchmix").exists()) or
+                                      any(rel.split("/", 1)[0] == "__couchmix" for rel in files)):
+                raise Refused("manifest_damaged", f"games.{man.slug} reserves __couchmix for console assets")
             _check_web(files, man, source_files)
             man.arch = "web"
             return man

@@ -24,6 +24,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from driver import Driver, CONSOLE, qt  # noqa: E402
 
+sys.path.insert(0, CONSOLE)
 sys.path.insert(0, os.path.join(CONSOLE, "tests"))
 
 if qt:
@@ -32,6 +33,17 @@ if qt:
 SAM = {"id": "p00000001", "name": "Sam", "avatar": 7}
 KIM = {"id": "p00000002", "name": "Kim", "avatar": 22}
 ONE = [{"id": "default", "name": "Player 1", "avatar": 31}]
+
+
+class AvatarRegistry(unittest.TestCase):
+    def test_session_art_matches_profile_indices(self):
+        from pathlib import Path
+        from couchmix_launcher import profiles
+        from library import avatars
+
+        self.assertEqual(tuple(a.lower() for a in profiles.AVATARS), avatars.AVATAR_SLUGS)
+        assets = Path(HERE).parent / "assets" / "avatars"
+        self.assertEqual({p.stem for p in assets.glob("*.png")}, set(avatars.AVATAR_SLUGS))
 
 
 @unittest.skipIf(qt is None, "needs PySide6")

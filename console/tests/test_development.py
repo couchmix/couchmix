@@ -146,6 +146,21 @@ class RealSandbox(DevelopmentFixture):
 
 
 class Development(DevelopmentFixture):
+    def test_profile_playtest_resolves_names_on_console(self):
+        agent = self.laptop()
+        manifest = self.project.root / "couchmix.json"
+        data = json.loads(manifest.read_text())
+        data["games"]["racer"].update(players=2, multi_profile=True)
+        manifest.write_text(json.dumps(data))
+        KIT.sync_game(agent, self.project, pinned=False)
+        KIT.play(agent, self.project, players=KIT.player_spec("1:jo,2:guest"))
+        self.assertEqual(fake_starts(self.data)[-1]["binds"]["/save"], self.sup.save_path(GAME, self.jo))
+        self.assertNotIn("profiles", agent.sup("status"))
+        with self.assertRaisesRegex(KIT.Fail, "full console access"):
+            KIT.play(agent, self.project, reset_shared=True)
+        self.quit()
+
+
     def test_expiring_session_allows_game_to_save_during_quit(self):
         set_fake_mode(self.data, "save_on_quit")
         agent = self.laptop()

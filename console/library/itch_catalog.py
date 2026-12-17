@@ -7,7 +7,7 @@ from . import catalog, itch
 
 URL = "https://raw.githubusercontent.com/couchmix/catalog/published/itch-v1.json"
 REQUIRED = {"game_id", "project", "slug", "description", "players"}
-OPTIONAL = {"hardware", "content_rating", "internet"}
+OPTIONAL = {"hardware", "content_rating", "internet", "multi_profile"}
 
 
 def approval_filename(game_id):
@@ -34,6 +34,7 @@ def validate_approval(row):
     _text(row["description"], 2000, multiline=True)
     if type(row["players"]) is not int or not 1 <= row["players"] <= 8:
         raise ValueError("Expected 1–8 players.")
+    catalog.check_multi_profile(row)
     if "internet" in row and type(row["internet"]) is not bool:
         raise ValueError("Expected a boolean internet declaration.")
     if "hardware" in row:

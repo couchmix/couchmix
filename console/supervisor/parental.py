@@ -198,8 +198,7 @@ class ParentalControls:
     def refresh(self, reason=None):
         self.sup.broadcast({"event": "parental", "parental": self.state(), "reason": reason})
         if self.sup.game:
-            self.sup.broadcast({"event": "state", "state": self.sup.state,
-                                "game": self.sup.game.game_id, "cart": self.sup.game.cart})
+            self.sup.broadcast_state()
         self.sup.library.changed()
 
     def lock(self, reason):
@@ -219,6 +218,8 @@ class ParentalControls:
         # Expiring a development session already asked its game to quit.
         # Freezing it now would stop the game's save handler from finishing.
         if game and not game.kill_reason and not self.can_resume(game):
+            if game.session:
+                game.session.resume_requested = False
             if self.sup.state == "running":
                 self.sup.home()
             elif self.sup.state == "launching":
@@ -406,8 +407,11 @@ class ParentalControls:
         if cmd == "parental_approve":
             return self.approve(msg.get("games"))
         if cmd == "parental_play_once":
-            self.end(conn)
             if self.owner or not identity(msg) or self.sup.updates.blocked():
+                self.end(conn)
                 return INVALID
-            return self.sup.launch(msg["id"], conn=conn, once=identity(msg))
+            result = self.sup.launch(msg["id"], conn=conn, once=identity(msg), players=msg.get("players"))
+            if not result or result.get("error") != "pads_changed":
+                self.end(conn)
+            return result
         return INVALID

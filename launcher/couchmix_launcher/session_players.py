@@ -227,7 +227,7 @@ class SessionScreens:
             for player in state.get("session_players", ()):
                 if player.get("key") and player.get("profile"):
                     self.pad_profiles[player["key"]] = player["profile"]
-        if self.session_state.get("overlay") and not state.get("overlay"):
+        if msg.get("waiting_for_pads") or self.session_state.get("overlay") and not state.get("overlay"):
             self.resume_pending = False
         self.session_state = state if self.state == "paused" else {}
         grid = self.session_grid

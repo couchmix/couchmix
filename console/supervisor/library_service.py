@@ -19,10 +19,10 @@ from supervisor.parental import DENIED, identity
 from supervisor.itch_service import COMMANDS as ITCH_COMMANDS, ItchService, failure as itch_failure
 from library.itch_store import validate_identity
 
-PROFILE_COMMANDS = {"profiles", "add_profile", "edit_profile", "set_profile", "delete_profile"}
+PROFILE_COMMANDS = {"profiles", "add_profile", "edit_profile", "set_profile", "delete_profile", "set_pad_profiles"}
 LIBRARY_COMMANDS = PROFILE_COMMANDS | ITCH_COMMANDS | {
     "library", "game", "github_search", "github_cover", "dev_register", "download", "update", "check_update",
-    "remove", "set_internet", "clear_save", "clear_data", "storage",
+    "remove", "set_internet", "clear_save", "clear_shared_save", "clear_data", "storage",
     "set_channel", "set_default_channel", "web_runtime", "install_web_runtime",
 }
 LIBRARY_MUTATIONS = LIBRARY_COMMANDS - {"profiles", "library", "game", "storage", "github_search", "github_cover",
@@ -238,13 +238,23 @@ class LibraryService:
         chmod_dirs_nofollow(path)
         shutil.rmtree(path)
 
+    def remember_players(self, players):
+        choices = {p["key"]: p["profile"] for p in players if p["key"] and p["profile"]}
+        if choices:
+            try:
+                with self.write_run_state():
+                    self.store.set_pad_profiles(choices)
+                self.sup.broadcast({"event": "profiles", **self.store.profile_command("profiles", {}, None)})
+            except ERRORS:
+                self.sup.events.write("pad_preferences_failed")
+
     def mark_started(self, gid, profile):
         with self.write_run_state():
-            self.store.played(gid, started=True, profile=profile)
+            self.store.played(gid, started=True, profiles=profile if isinstance(profile, list) else [profile])
 
     def add_playtime(self, gid, seconds, profile):
         with self.write_run_state():
-            self.store.played(gid, seconds=seconds, profile=profile)
+            self.store.played(gid, seconds=seconds, profiles=profile if isinstance(profile, list) else [profile])
 
     def command(self, cmd, msg, conn):
         gid = msg.get("id")
@@ -282,13 +292,18 @@ class LibraryService:
             if cmd == "game":
                 if not policy.visible(gid):
                     return self.denied(cmd, msg)
-            elif cmd not in ("profiles", "edit_profile", "set_profile", "library", "storage", "web_runtime"):
+            elif cmd not in ("profiles", "edit_profile", "set_profile", "set_pad_profiles",
+                             "library", "storage", "web_runtime"):
                 return DENIED
         try:
             if cmd in PROFILE_COMMANDS:
                 old = self.store.active
                 try:
-                    result = self.store.profile_command(cmd, msg, self.sup.running_game_id())
+                    game = self.sup.game
+                    locked = {game.profile} if game else set()
+                    if game and game.session:
+                        locked.update(game.session.profiles)
+                    result = self.store.profile_command(cmd, msg, self.sup.running_game_id(), locked_profiles=locked)
                 finally:
                     # Deleting the active player can change the database even
                     # if cleanup of their save directory fails afterwards.
