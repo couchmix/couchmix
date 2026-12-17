@@ -1,10 +1,13 @@
 """Fast, offline checks for runtime packaging and publication."""
 import json
+import os
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -14,6 +17,25 @@ import release
 
 
 class RuntimeBuild(unittest.TestCase):
+    def test_session_probe_requires_a_claim_before_using_the_board(self):
+        probe = Path(__file__).with_name("board.py")
+        require_claim = runpy.run_path(str(probe))["require_claim"]
+        source = probe.resolve().parents[2] / "setup/claim.py"
+        for layout in ("setup", "pi"):
+            with self.subTest(layout=layout), tempfile.TemporaryDirectory() as home, \
+                    patch.dict(os.environ, HOME=home):
+                console = Path(home) / "console"
+                (console / layout).mkdir(parents=True)
+                (console / layout / "claim.py").write_bytes(source.read_bytes())
+                with self.assertRaisesRegex(RuntimeError, "claim this console first"):
+                    require_claim(console, "tester")
+                claim = Path(home) / "couchmix/claim.json"
+                claim.parent.mkdir()
+                claim.write_text(json.dumps({"who": "tester", "until": time.time() + 60}))
+                with self.assertRaisesRegex(RuntimeError, "claim this console first"):
+                    require_claim(console, "other")
+                require_claim(console, "tester")
+
     def test_tampered_cached_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "input.zip"

@@ -13,13 +13,13 @@ import inspect
 import json
 import os
 from pathlib import Path
+import runpy
 import signal
 import subprocess
 import sys
 import tempfile
 import time
 
-sys.path.insert(0, "/opt/couchmix/console")
 SHM_BYTES = 256 << 20
 FAILURES = {"missing": "HTTP 404", "nogpu": "Hardware WebGL2 is unavailable",
             "crash": "reason: 'killed'", "gpucrash": "type: 'GPU'"}
@@ -148,11 +148,19 @@ def validate(mode, status, output, started, previous, tokens):
     return last["saves"]["written"]
 
 
+def require_claim(console, who):
+    # Load the claim helper shipped alongside this console's runner. Older
+    # images used pi/. Importing "setup" by name can pick up another package.
+    helper = console / "setup/claim.py"
+    if not helper.is_file():
+        helper = console / "pi/claim.py"
+    holder = runpy.run_path(str(helper))["holder"]()
+    check(who and holder and holder["who"] == who, "claim this console first with setup/claim.sh")
+
+
 def run(args, mode, profile, previous, tokens):
-    from pi import claim
     from runner import jail, manifest
-    holder = claim.holder()
-    check(args.who and holder and holder["who"] == args.who, "claim this console first with setup/claim.sh")
+    require_claim(Path(jail.__file__).resolve().parents[1], args.who)
     windows = subprocess.check_output(["wlrctl", "toplevel", "list"], text=True, timeout=3)
     check("couchmix-game:" not in windows, "close the running game before testing")
     print(f"Running {mode} with {profile}", flush=True)
@@ -231,4 +239,5 @@ def main():
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, "/opt/couchmix/console")
     main()
