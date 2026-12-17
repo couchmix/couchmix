@@ -1,10 +1,11 @@
 ---
 title: Saves, downloads and networking
-description: Native games use /save for player progress and /data for shared downloads. Web games save to localStorage or IndexedDB in a separate profile for each player.
+description: Native games use /save for progress and /data for shared downloads. Multi-profile games also get personal saves and a shared area for family records.
 ---
 
 Native games save player progress in `/save` and shared downloads in
-`/data`. Web games use [browser storage](#web-saves).
+`/data`. Web games use [browser storage](#web-saves). To save for several
+players in one game, enable [multi-profile sessions](#multi-profile-saves).
 
 [An itch.io demo and full game](/docs/publish/itch/) use the same saves for
 each player. Keep save formats compatible and test a demo upgrade. Another
@@ -33,7 +34,7 @@ function saveLevel(nextLevel) {
 | Path | Contents and lifetime |
 | --- | --- |
 | `/app` | Read-only game files. This is the working directory. Updates replace these files. |
-| `/save` | Progress and settings for the active profile. Also `$HOME` and `$COUCHMIX_SAVE_DIR`. |
+| `/save` | Progress and settings for the active profile, or the primary player in a multi-profile session. Also `$HOME` and `$COUCHMIX_SAVE_DIR`. |
 | `/data` | Downloads for this game, shared across profiles. Also `$COUCHMIX_DATA_DIR`. |
 | `/tmp` | Up to 256 MiB of temporary files for one launch. |
 | `$XDG_CACHE_HOME` | Files the game can recreate. Couchmix can clear an oversized cache after exit. |
@@ -41,6 +42,34 @@ function saveLevel(nextLevel) {
 The console manages the shader cache separately from saves. Players can
 clear saves and downloads independently on the game page. Check that
 downloaded files still exist before loading a save that refers to them.
+
+## Multi-profile saves
+
+With [`multi_profile`](/docs/build/multi-profile/) enabled, each player
+can use the same settings whether they play solo or join someone else.
+
+| Purpose | Native | Web runtime v2 |
+| --- | --- | --- |
+| Personal progress | Each participant’s `save_dir` at `/saves/<id>` | `couchmix.storage.forSlot(slot)` or `forProfile(id)` |
+| Shared records for this game on this console | `/shared` or `$COUCHMIX_SHARED_SAVE_DIR` | `couchmix.storage.shared` |
+| Existing single-player data | `/save` | `localStorage` and IndexedDB |
+
+The lowest controller slot with a profile at launch owns `/save` and
+browser storage for the entire run. Joining later never changes that
+choice. An all-Guest launch gets a temporary 64 MiB `/save`, including
+browser storage, which disappears on exit. Guests have no personal
+`save_dir` or storage area. Shared records still persist.
+
+To support late joins, native games can reach the save folders of every
+profile present at launch **for this game**. Read and write only the
+participants’ folders listed in the session file. Web games can request
+personal storage only for participants.
+
+The console keeps personal saves and shared records through updates and
+uninstalls. **Clear save data** removes the active profile’s save.
+**Clear shared data** removes the shared records for everyone. Deleting a
+profile leaves shared records intact, including any copied names or avatars.
+**Clear downloaded data** affects `/data`, which also goes away on uninstall.
 
 ## Save a game
 
@@ -56,7 +85,7 @@ leave it intact.
 
 ### Which save will I see?
 
-The game ID and the active profile determine which files appear in
+The game ID and the profile that owns the save determine which files appear in
 `/save`. For a game with the slug `star-hop`, the source is part of the ID.
 
 - `couchmix dev`, `run` and `push` use `dev:star-hop`. Two local projects
@@ -68,13 +97,17 @@ With full console access, run `couchmix run --reset-save` to test a first
 launch. This moves the
 active profile’s Local Dev save aside. Other profiles, the GitHub install
 and shared downloads keep their data.
+Use `couchmix run --reset-shared-save` to clear only the Local Dev
+game’s shared records.
 
 ## Disk space
 
 Leave at least **256 MiB** free. Couchmix can stop a running game if its
 saves, downloads or cache grow while free space is below that reserve.
 The download folder can hold up to 100,000 files and directories combined.
-Saves have no fixed file count limit.
+Native saves have no fixed file count limit. The
+[web storage API](/docs/build/multi-profile/#web-games) limits each
+personal or shared area separately.
 
 In a native game, call `statvfs` on `/data` before a large download. This
 function returns the number of bytes available after the reserve, or zero

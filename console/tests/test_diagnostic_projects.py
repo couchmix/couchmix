@@ -1,5 +1,6 @@
 """Native diagnostic projects and the game's sandbox command line."""
 
+import json
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +14,7 @@ from runner import jail, manifest  # noqa: E402
 
 
 DIAGNOSTICS = Path(__file__).resolve().parents[1] / "carts"
-GAMES = ("probe", "hello-gl", "hello-sdl3")
+GAMES = ("probe", "hello-gl", "hello-sdl3", "time-trial")
 
 
 def man(**over):
@@ -21,6 +22,45 @@ def man(**over):
 
 
 class DiagnosticProjects(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("cc") and shutil.which("pkg-config") and
+                         subprocess.run(["pkg-config", "--exists", "sdl3", "sdl3-image", "sdl3-ttf"]).returncode == 0,
+                         "needs SDL3, SDL3_image and SDL3_ttf development packages")
+    def test_time_trial_mid_lap_join_and_solo_return(self):
+        with tempfile.TemporaryDirectory() as root:
+            out = Path(root)
+            flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "sdl3", "sdl3-image", "sdl3-ttf"],
+                                            text=True).split()
+            source = Path(__file__).with_name("time_trial_pads.c")
+            subprocess.run(["cc", "-Wall", "-Wextra", source, "-o", out / "test", *flags], check=True)
+            env = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_RENDER_DRIVER="software",
+                       COUCHMIX_SESSION_FILE="session.json", COUCHMIX_SHARED_SAVE_DIR=".")
+            for pid in ("a", "b"):
+                (out / pid).mkdir()
+            a = dict(id="a", slot=0, name="Chris", save_dir="a")
+            b = dict(id="b", slot=1, name='Lo"ïc', save_dir="b")
+            guest = dict(id=None, slot=2, name="Guest", save_dir=None)
+
+            def snapshot(filename, generation, players):
+                players = [dict(p, device=f"/dev/input/event{p['slot']}") for p in players]
+                data = dict(version=1, generation=generation, players=players, primary_profile=players[0]["id"])
+                (out / filename).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+            def saved(name):
+                return json.loads((out / name).read_bytes())
+
+            snapshot("session.json", 1, [a, guest])
+            snapshot("joined.json", 2, [a, b, guest])
+            (out / "records.json").write_text('[{"id":"a","ms":null},{"id":"invalid","ms":"0"}]')
+            (out / "b/prefs.json").write_text('{"paint":null}')
+            subprocess.run(["./test"], cwd=out, env=dict(env, TEST_TEAM="1"), check=True, timeout=15)
+            self.assertEqual(saved("a/prefs.json"), {"paint": 1})
+            self.assertEqual(saved("b/prefs.json"), {"paint": 2})
+            self.assertFalse((out / "prefs.json").exists())
+            snapshot("session.json", 1, [dict(b, slot=0)])
+            subprocess.run(["./test"], cwd=out, env=env, check=True, timeout=15)
+            self.assertEqual(saved("b/prefs.json"), {"paint": 3})
+            self.assertEqual({p["id"]: p["name"] for p in saved("records.json")}, {"a": "Chris", "b": 'Lo"ïc'})
+
     @unittest.skipUnless(shutil.which("make"), "needs make")
     def test_metadata_and_build_command(self):
         for name in GAMES:
@@ -36,7 +76,7 @@ class DiagnosticProjects(unittest.TestCase):
                 self.assertIn(f"out/{name}/couchmix.json", plan)
 
     @unittest.skipUnless(shutil.which("make") and shutil.which("pkg-config") and
-                         subprocess.run(["pkg-config", "--exists", "sdl2", "sdl3", "glesv2"]).returncode == 0,
+                         subprocess.run(["pkg-config", "--exists", "sdl2", "sdl3", "sdl3-image", "sdl3-ttf", "glesv2"]).returncode == 0,
                          "needs the sim's SDL2, SDL3 and GLES development packages")
     def test_build_and_open_each_folder(self):
         with tempfile.TemporaryDirectory() as out:

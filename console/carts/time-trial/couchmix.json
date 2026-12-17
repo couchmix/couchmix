@@ -1,0 +1,11 @@
+{
+  "games": {
+    "time-trial": {
+      "title": "Time Trial",
+      "description": "Tap to sprint, customize your car and race the family clock.",
+      "players": 4,
+      "multi_profile": true,
+      "exec": ["bin/game"]
+    }
+  }
+}

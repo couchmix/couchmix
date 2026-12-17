@@ -104,6 +104,12 @@ over SSH and share the same local saves.
 | `couchmix run` | Play once. Use `--watch` to restart on edits, or `--reset-save` to clear the active profile's progress for this game. |
 | `couchmix push` | Keep the game in the library. Add `--launch` to start it too. |
 
+For [multi-profile games](/docs/build/multi-profile/#test-on-a-console),
+`run`, `run --watch` and `dev` accept `--players 1:Chris,2:guest`.
+Use controller numbers 1 through 4 and profile names, profile IDs or
+`guest`. With full console access, `--reset-shared-save` clears the
+game’s shared Local Dev records before the first launch.
+
 With game development access, the console installs the web runtime
 itself if needed. With full access, all three commands can install the
 [shared web runtime](/docs/reference/runtime/#first-launch) on the console

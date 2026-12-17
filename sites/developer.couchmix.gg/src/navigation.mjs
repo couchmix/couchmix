@@ -20,6 +20,7 @@ export const sidebar = [
       'docs/build/dotnet',
       'docs/build/native',
       'docs/build/web',
+      'docs/build/multi-profile',
       { label: 'Multiple games in one repo', slug: 'docs/build/multiple-games' },
     ],
   },

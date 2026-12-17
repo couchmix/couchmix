@@ -12,7 +12,7 @@ FROM debian:trixie
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       ca-certificates curl make gcc libc6-dev pkg-config \
-      libpipewire-0.3-dev libsdl2-dev libsdl3-dev libgles-dev libegl-dev \
+      libpipewire-0.3-dev libsdl2-dev libsdl3-dev libsdl3-image-dev libsdl3-ttf-dev libgles-dev libegl-dev \
       labwc wlrctl grim \
       libgl1-mesa-dri libegl-mesa0 libgles2 \
       python3 python3-dbus-fast python3-evdev python3-seccomp fonts-dejavu-core \

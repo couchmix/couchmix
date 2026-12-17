@@ -198,8 +198,9 @@ the Pi) doesn't look at the claim: hold yours while you run it. `setup/claim.py`
 ## Native diagnostics
 
 The test projects in `carts/` exercise SDL2 input, sound and saves
-(`probe`), GLES rendering (`hello-gl`), and SDL3 (`hello-sdl3`). Build them
-with the ARM64 simulator from the repository root. The output is three
+(`probe`), GLES rendering (`hello-gl`), SDL3 (`hello-sdl3`) and multi-profile
+sessions (`time-trial`). Build them with the ARM64 simulator from the
+repository root. The output is four
 ordinary game folders, each containing `couchmix.json` and `bin/game`.
 
 ```sh
@@ -209,6 +210,20 @@ docker run --rm --platform linux/arm64 --user "$(id -u):$(id -g)" \
   -v "$PWD/console/carts":/src:ro -v "$HOME/couchmix-diagnostics":/out \
   couchmix-sim make -C /src OUT=/out
 ```
+
+To test the two time trials with the kit, build for the console's CPU and
+copy the web sample outside this Git checkout. Use names that exist on your TV.
+
+```sh
+cp -r console/carts/time-trial-web/. "$HOME/couchmix-diagnostics/time-trial-web"
+(cd "$HOME/couchmix-diagnostics/time-trial" && couchmix run --players 1:Chris,2:Leo)
+(cd "$HOME/couchmix-diagnostics/time-trial-web" && couchmix run --players 1:Chris,2:Leo)
+```
+
+The web game needs runtime v2. Change paint with Left or Right, sprint
+with 24 presses of A, and reset the lane with B. Launch again with
+`--players 1:Leo` to see P2’s paint and the family leaderboard. For the
+launcher picker, use `couchmix push` and select the game on the TV.
 
 For an interactive check, run `couchmix push ~/couchmix-diagnostics/probe --launch`
 from a paired laptop. To run the soak, hold the console's claim and copy the

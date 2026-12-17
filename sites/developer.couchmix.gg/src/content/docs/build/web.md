@@ -92,11 +92,26 @@ readPad()
 Run [couchmix logs](/docs/develop/debug/) to see the message. Uncaught
 errors and unhandled promise rejections also appear in the game log.
 
+## Let each player choose a profile
+
+For split-screen play, add `"players": 2` and `"multi_profile": true`
+to the game entry. Reserve the top-level `__couchmix` path for console
+assets. The [multi-profile guide](/docs/build/multi-profile/#web-games)
+shows how to match controller slots to players, load avatar images,
+and keep player settings separate from family scores.
+
+This API needs web runtime v2. A console with session support and the v1
+runtime asks for an update before opening an opted-in game. In desktop
+browsers, check for `window.couchmix` at startup and let players use
+local guest slots when it is absent.
+
 ## Save progress and load assets
 
-Use `localStorage` or IndexedDB to save during play. Couchmix keeps each
-player profile's saves separate. Local Dev and the version installed from
-GitHub also have separate saves.
+Use `localStorage` or IndexedDB to save during play. In a multi-profile
+game, those APIs use the primary player's save. When everyone starts
+as a Guest, they use temporary storage that disappears on exit. Use
+`couchmix.storage.forSlot(slot)` for each player's progress. Local Dev
+and the version installed from GitHub also have separate saves.
 
 Bundle scripts, fonts, sounds and images with your game and load them with
 relative URLs. Internet access is off by default. The browser runs in one

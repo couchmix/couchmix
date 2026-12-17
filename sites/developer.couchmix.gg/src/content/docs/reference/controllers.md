@@ -36,6 +36,13 @@ it to a player. The starter’s
 [`join` and `leave` functions](https://github.com/couchmix/couchmix/blob/main/dev/kit/starter/src/main.c)
 show how to handle both events.
 
+For [multi-profile sessions](/docs/build/multi-profile/), match
+`SDL_GetGamepadPath(pad)` to the player’s `device` in the session file.
+Slots can have gaps. A two-player game might get controllers at
+`/dev/input/event0` and `/dev/input/event2`. Reopen the file whenever
+you get `SDL_EVENT_GAMEPAD_ADDED`. An existing player who reconnects
+keeps their slot and profile.
+
 To try a second player without another controller, run these commands one
 at a time on your computer while the starter is playing. Use a free slot.
 
@@ -53,6 +60,10 @@ Disconnecting the controller should pause the game.
 Read `navigator.getGamepads()` each frame. Slots 0 through 3 correspond
 to players 1 through 4. An empty slot is `null`. Listen for
 `gamepadconnected` and `gamepaddisconnected` when players join or leave.
+
+With multi-profile support, match `Gamepad.index` to `player.slot` in
+`window.couchmix.players`. The runtime sends `playerschange` on
+`window.couchmix` before `gamepadconnected` on `window` for a new player.
 
 ```js
 const playerOne = navigator.getGamepads()[0]

@@ -12,7 +12,7 @@ endif
 CFLAGS ?= -O2
 CFLAGS += -Wall -Wextra
 OUT ?= out
-GAMES := probe hello-gl hello-sdl3
+GAMES := probe hello-gl hello-sdl3 time-trial
 
 .PHONY: all $(GAMES)
 all: $(GAMES)
@@ -21,6 +21,8 @@ $(GAMES): %: $(OUT)/%/bin/game $(OUT)/%/couchmix.json
 $(OUT)/probe/bin/game: LIBS = sdl2
 $(OUT)/hello-gl/bin/game: LIBS = sdl2 glesv2
 $(OUT)/hello-sdl3/bin/game: LIBS = sdl3
+$(OUT)/time-trial/bin/game: LIBS = sdl3 sdl3-image sdl3-ttf
+$(OUT)/time-trial/bin/game: time-trial/jsmn.h
 
 $(OUT)/%/bin/game: %/main.c
 	@mkdir -p $(@D)

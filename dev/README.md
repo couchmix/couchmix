@@ -191,6 +191,31 @@ The kit skips nested game directories when watching, syncing or packing a game's
 
 Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a local pairing. `couchmix upgrade` (or `couchmix update`) updates the installed kit and `couchmix uninstall` removes it.
 
+### Playtest with family profiles
+
+Set `"multi_profile": true` and `"players": 2` or higher in the game entry.
+After creating the profiles on the console, try two players and then a
+solo run with the second player.
+
+```sh
+couchmix run --players 1:Chris,2:Leo
+couchmix run --players 1:Leo
+couchmix dev --players 1:Leo,2:guest --reset-shared-save
+```
+
+Use controller numbers 1–4 and a profile name or ID. The console resolves
+names without sending the roster to a development laptop. The special
+name `guest` selects a temporary player. Each controller number and
+non-Guest profile can appear only once. Without `--players`, the first
+connected controller uses the active profile and the others play as Guests
+up to the game’s limit.
+
+`--reset-shared-save` needs full console access. It clears only this
+Local Dev game's shared records before the first launch. Edits in a watch
+session keep new records. `--reset-save` still clears only the active
+console profile's save. See the [multiplayer guide](../sites/developer.couchmix.gg/src/content/docs/build/multi-profile.md)
+for live joins, personal saves, and the web runtime v2 requirement.
+
 ## Publish on itch.io
 
 [Publish from a private checkout](https://developer.couchmix.gg/docs/publish/itch/) with a preview kit that includes `publish-target`. A local release uses Butler 15.32.0 or newer and needs no GitHub account. Public Search works on itch.io preview consoles without sign-in. Linking and online installs need an [OAuth client approved for device authorization](../console/ITCH-ROLLOUT.md). New paid checkouts require separate activation.
