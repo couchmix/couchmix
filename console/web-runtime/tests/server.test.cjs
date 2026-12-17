@@ -16,7 +16,7 @@ test('redirects stay on the local game server', () => {
   }
 })
 
-async function setup(t) {
+async function setup(t, session = false) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cm-web-'))
   const root = path.join(dir, 'app')
   await fs.mkdir(root)
@@ -25,7 +25,13 @@ async function setup(t) {
   await fs.writeFile(path.join(dir, 'private'), 'do not serve')
   await fs.symlink('index.html', path.join(root, 'link'))
   await fs.symlink('..', path.join(root, 'escape'))
-  const server = http.createServer(handler(root)).listen(0, '127.0.0.1')
+  const avatars = path.join(dir, 'avatars')
+  await fs.mkdir(avatars)
+  await fs.writeFile(path.join(avatars, 'fox.png'), 'image')
+  await fs.symlink('../private', path.join(avatars, 'cat.png'))
+  await fs.mkdir(path.join(root, '__couchmix', 'avatars'), {recursive: true})
+  await fs.writeFile(path.join(root, '__couchmix', 'avatars', 'fox.png'), 'legacy')
+  const server = http.createServer(handler(root, session ? avatars : undefined)).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
     server.close()
@@ -42,6 +48,25 @@ async function setup(t) {
     request.end()
   })
 }
+
+test('same-origin avatar route is opt-in, read-only and restricted to PNG slugs', async t => {
+  const route = '/__couchmix/avatars/'
+  const legacy = await setup(t)
+  assert.equal((await legacy(route + 'fox.png')).data, 'legacy')
+  const get = await setup(t, true)
+  const {headers, data} = await get(route + 'fox.png')
+  assert.equal(data, 'image')
+  assert.equal(headers['content-type'], 'image/png')
+  assert.equal(headers['cross-origin-opener-policy'], 'same-origin')
+  assert.equal(headers['cross-origin-resource-policy'], 'same-origin')
+  assert.equal(headers['cross-origin-embedder-policy'], 'require-corp')
+  assert.equal(headers['x-content-type-options'], 'nosniff')
+  assert.equal((await get(route + 'fox.png', {}, 'HEAD')).data, '')
+  assert.equal((await get(route + 'fox.png', {}, 'POST')).status, 405)
+  for (const name of ['cat.png', 'owl.png', 'FOX.png', 'fox.jpg', 'fox%2f.png', '%2e%2e/private']) {
+    assert.ok([403, 404].includes((await get(route + name)).status))
+  }
+})
 
 test('isolated origin, WASM and media streaming', async t => {
   const get = await setup(t)

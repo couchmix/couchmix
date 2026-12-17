@@ -55,7 +55,7 @@ checks. Cross-checking needs the target qemu-user executable on PATH.
 
 ```sh
 python3 console/web-runtime/build.py arm64 /tmp/runtime --sdk podman --rootfs /path/to/rootfs
-node --test console/web-runtime/tests/server.test.cjs
+node --test console/web-runtime/tests/*.test.cjs
 ```
 
 Claim the device with `console/setup/claim.sh`. Copy the staged runtime,
@@ -65,7 +65,15 @@ appropriate Wayland display.
 
 ```sh
 WAYLAND_DISPLAY=wayland-0 python3 board.py --who "$WHO" --runtime runtime --probe probe
+WAYLAND_DISPLAY=wayland-0 python3 board.py --who "$WHO" team solo guest guest
 ```
+
+The second sequence needs a console with multi-profile support and a v2
+candidate. It creates two synthetic players, checks that P2 sees their
+personal save when playing solo, then launches twice with only a Guest.
+Both Guest runs must see the latest shared record and start with fresh
+IndexedDB and localStorage. Run the packaged Xvfb tests below as well.
+They exercise hotplug ordering, a canvas draw and the isolated preload.
 
 The page emits JSON after `WEB_PROBE`. Press A for 350 ms of rumble, B to
 save again, or X to log a deliberate exception. Compare each written token
@@ -87,7 +95,10 @@ or AAC is available after replacing the library.
 2. Run `python3 console/web-runtime/release.py --run RUN_ID` with an
    authenticated GitHub CLI. Review the reported version, sizes and hashes.
    Put them and a new `web-runtime-vN` tag in
-   `console/runner/web_runtime_pins.py` and land the change.
+   `console/runner/web_runtime_pins.py` and land the change. Starting with v2, the
+   installer also requires `resources/app/session.cjs` and
+   `resources/app/storage.cjs`. Opted-in games refuse to start on v1 so
+   players cannot lose records to a desktop fallback.
 3. Dispatch the workflow on main again with the original run ID in
    `publish_run`. This verifies the candidate against the OS pins and
    checks both uploaded files before publishing. Keep previous tags and

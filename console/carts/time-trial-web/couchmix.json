@@ -1,0 +1,11 @@
+{
+  "games": {
+    "time-trial-web": {
+      "title": "Time Trial Web",
+      "description": "Sprint to the finish with up to four players. Pick your paint and beat the family record.",
+      "players": 4,
+      "multi_profile": true,
+      "entry": "index.html"
+    }
+  }
+}

@@ -21,6 +21,22 @@ window.addEventListener('error', e => failure(e.message));
 window.addEventListener('unhandledrejection', e => failure(e.reason));
 document.addEventListener('visibilitychange', () => log('visibility', {state: document.visibilityState}));
 
+// Report only slot counts and synthetic probe tokens, never profile names.
+async function probePlayers() {
+    const {players, generation, storage} = window.couchmix;
+    const areas = players.map(p => storage.forSlot(p.slot)).filter(Boolean);
+    const key = 'web-probe';
+    const oldShared = await storage.shared.get(key);
+    const previous = await Promise.all(areas.map(area => area.get(key)));
+    const token = String(Date.now());
+    await Promise.all([storage.shared, ...areas].map(area => area.set(key, token)));
+    log('players', {generation, count: players.length, oldShared, previous, token});
+}
+if (window.couchmix) {
+    window.couchmix.addEventListener('playerschange', probePlayers);
+    probePlayers();
+}
+
 // Compare both previous tokens to "written" from the preceding run. A change
 // of origin loses both, which would be missed by checking equality alone.
 const key = 'web-probe';

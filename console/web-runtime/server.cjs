@@ -35,7 +35,7 @@ function byteRange(header, size) {
   return start <= end ? {start, end} : null
 }
 
-function handler(root) {
+function handler(root, avatars) {
   return async (req, res) => {
     const refuse = code => res.writeHead(code).end()
     if (req.headers.host !== req.socket.localAddress + ':' + req.socket.localPort) return refuse(403)
@@ -48,7 +48,13 @@ function handler(root) {
       const parts = name.slice(1).split('/')
       if (parts.some(p => !p || p === '..' || p === '.')) return refuse(403)
       // /app is a read-only tree. Reject symlinks even within that tree.
-      const filename = path.join(root, name)
+      let filename = path.join(root, name)
+      if (avatars && parts[0] === '__couchmix') {
+        if (parts.length !== 3 || parts[1] !== 'avatars' || !/^[a-z0-9_-]{1,32}\.png$/.test(parts[2])) {
+          return refuse(404)
+        }
+        filename = path.join(avatars, parts[2])
+      }
       if (await fs.promises.realpath(filename) !== filename) return refuse(403)
       file = await fs.promises.open(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK)
       const stat = await file.stat()
@@ -83,8 +89,8 @@ function handler(root) {
   }
 }
 
-function serve(root) {
-  const server = http.createServer(handler(root))
+function serve(root, avatars) {
+  const server = http.createServer(handler(root, avatars))
   return new Promise((resolve, reject) => {
     server.once('error', reject)
     server.listen(port, host, () => resolve(server))

@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const {origin, serve, sameOrigin} = require('./server.cjs')
 const startPads = require('./pads.cjs')
+const GameSession = require('./session.cjs')
 
 const profile = '/save/webdata'
 fs.mkdirSync(profile, {recursive: true})
@@ -13,19 +14,30 @@ app.setName('couchmix-game')
 process.noAsar = true
 
 let closing = false
-let window, server, stopPads
-function shutdown() {
+let window, server, stopPads, game
+let drained = false
+function shutdown(event, failed = false) {
+  if (drained) return
+  // Keep the main process alive until writes already accepted over IPC are
+  // finished. app.quit() re-enters before-quit and close after the drain.
+  if (game) event?.preventDefault()
   if (closing) return
   closing = true
   stopPads?.()
   server?.close()
   if (app.isReady()) session.defaultSession.flushStorageData()
+  if (game) {
+    game.close().then(() => {
+      drained = true
+      if (failed) app.exit(1)
+      else app.quit()
+    })
+  } else if (failed) app.exit(1)
 }
 function fail(error) {
   if (closing) return
   console.error('[couchmix-web]', error)
-  shutdown()
-  app.exit(1)
+  shutdown(null, true)
 }
 
 process.on('uncaughtException', fail)
@@ -41,7 +53,8 @@ app.on('render-process-gone', (_, contents, details) => fail(details))
 async function start() {
   const entry = process.argv.at(-1)
   if (!entry.startsWith('/app/')) throw new Error('Expected an entry under /app')
-  server = await serve('/app')
+  if (process.env.COUCHMIX_SESSION_FILE) game = new GameSession(process.env.COUCHMIX_SESSION_FILE)
+  server = await serve('/app', game?.avatars)
   const ses = session.defaultSession
   ses.setCodeCachePath(path.join(process.env.XDG_CACHE_HOME, 'code'))
   ses.setPermissionRequestHandler((contents, permission, callback) => callback(false))
@@ -52,6 +65,7 @@ async function start() {
     frame: false, fullscreen: true, backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
+      additionalArguments: game ? ['--couchmix-session'] : [],
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       devTools: false, disableDialogs: true, spellcheck: false,
     },
@@ -84,7 +98,8 @@ async function start() {
   // Chromium's file chooser is independent of JavaScript dialogs.
   page.debugger.attach()
   const intercept = page.debugger.sendCommand('Page.setInterceptFileChooserDialog', {enabled: true, cancel: true})
-  stopPads = startPads(page, fail)
+  game?.attach(page, fail)
+  stopPads = startPads(page, fail, game)
   const url = origin + '/' + entry.slice(5).split('/').map(encodeURIComponent).join('/')
   // An entry page may immediately replace itself. Probe the document that
   // actually loads, even if the original loadURL promise was superseded.

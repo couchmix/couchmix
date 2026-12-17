@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Time Trial Web</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 6vh 5vw; background: #121a2d; color: white; font: 600 2.4vmin system-ui; }
+  header, footer, .driver, li { display: flex; align-items: center; gap: 1.4vmin; }
+  header { justify-content: space-between; }
+  h1 { margin: 0; font-size: 7vmin; font-weight: 900; font-style: italic; letter-spacing: -.05em; }
+  h1 span, strong { color: #e1ff5d; }
+  main { display: grid; grid-template-columns: 1fr 24vw; gap: 3vw; margin: 6vh 0; min-height: 57vh; }
+  #lanes { display: grid; grid-auto-rows: 13vh; gap: 1.6vh; align-content: center; }
+  .lane { background: #24314c; padding: 1vmin 2vmin; border-left: .7vmin solid var(--paint); }
+  .driver { height: 5vh; }
+  img { height: 4.6vh; width: 4.6vh; border-radius: 50%; }
+  .slot { color: var(--paint); }
+  .name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  time { font-variant-numeric: tabular-nums; }
+  .track { position: relative; height: 6vh; margin-right: 6vmin; }
+  .track::before { content: ''; position: absolute; inset: 48% 0; border-top: .4vh dashed #53617e; }
+  .track::after { content: ''; position: absolute; left: 100%; top: 5%; width: 2.4vmin; height: 90%;
+    background: repeating-conic-gradient(white 0 25%, #121a2d 0 50%) 0 0 / 1.2vmin 1.2vmin; }
+  .car { position: absolute; top: 25%; width: 5.5vmin; height: 3vmin; background: var(--paint);
+    border-radius: .6vmin 1.4vmin 1.4vmin .6vmin; z-index: 1; box-shadow: 0 .5vmin #121a2d; }
+  .car::after { content: ''; position: absolute; inset: 12% 32% 12% 25%; background: #121a2d;
+    border-right: .7vmin solid white; border-radius: .2vmin .7vmin .7vmin .2vmin; }
+  aside { padding: 3vmin 2vmin; border: .25vmin solid #53617e; border-radius: 2vmin; }
+  ol { margin: 2vh 0 0; padding: 0; }
+  li { padding: .6vh 0; font-size: 2.1vmin; }
+  footer { color: #b6c4de; justify-content: center; gap: 2vmin; }
+  #notice { font-size: 2vmin; color: #e1ff5d; }
+</style>
+<header>
+  <h1>TIME <span>TRIAL</span></h1>
+  <div id="notice" role="status"></div>
+</header>
+<main>
+  <div id="lanes"></div>
+  <aside><strong>FAMILY BESTS</strong><ol></ol></aside>
+</main>
+<footer><strong>← →</strong> Paint <strong>A</strong> Tap 24 times to sprint <strong>B</strong> Reset lane</footer>
+<template>
+  <section class="lane">
+    <div class="driver"><span class="slot"></span><img alt=""><span class="name"></span><time></time></div>
+    <div class="track"><div class="car"></div></div>
+  </section>
+</template>
+<script src="race.js"></script>
+</html>

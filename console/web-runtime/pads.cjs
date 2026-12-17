@@ -6,12 +6,21 @@ const { createInterface } = require('node:readline')
 
 // Keep a snapshot for documents loading while controllers are already connected.
 // Never wait on the helper from either the renderer or the main event loop.
-module.exports = function startPads(contents, fail) {
+module.exports = function startPads(contents, fail, session) {
   const helper = spawn(path.join(__dirname, 'pads'), [], { stdio: ['pipe', 'pipe', 'inherit'] })
   const slots = Array(4).fill(null)
   let stopped = false
   let ready = false
   const report = error => { if (!stopped) fail(error) }
+  function refresh() {
+    try {
+      session?.refresh()
+      return true
+    } catch (error) {
+      report(error)
+      return false
+    }
+  }
   helper.on('error', report)
   helper.stdin.on('error', report)
   helper.on('exit', (code, signal) => report(new Error(`pad helper exited (${signal || code})`)))
@@ -20,10 +29,14 @@ module.exports = function startPads(contents, fail) {
     if (stopped) return
     const state = JSON.parse(line)
     const slot = state[0]
+    // A thaw can deliver the SDL event before the filesystem notification.
+    // Queue the new roster on the same IPC channel before releasing the pad.
+    if (state.length > 1 && !slots[slot] && !refresh()) return
     slots[slot] = state.length > 1 ? state : null
     if (ready && !contents.isDestroyed()) contents.send('pad', state)
   })
   contents.on('dom-ready', () => {
+    if (stopped || !refresh()) return
     ready = true
     for (const state of slots) if (state) contents.send('pad', state)
   })

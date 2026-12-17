@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'console/web-runtime/**'
+      - 'console/carts/time-trial-web/**'
       - 'console/runner/web_runtime_pins.py'
       - '.github/workflows/web-runtime.yml'
   workflow_dispatch:
@@ -34,8 +35,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Check game origin, paths and media
-        run: node --test console/web-runtime/tests/server.test.cjs
+      - name: Check game origin, media, sessions and storage
+        run: node --test console/web-runtime/tests/*.test.cjs
       - name: Build and verify against the console userspace
         env:
           ARCH: ${{ matrix.arch }}

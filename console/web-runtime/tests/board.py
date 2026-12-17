@@ -24,6 +24,7 @@ SHM_BYTES = 256 << 20
 FAILURES = {"missing": "HTTP 404", "nogpu": "Hardware WebGL2 is unavailable",
             "crash": "reason: 'killed'", "gpucrash": "type: 'GPU'"}
 MODES = ("term", "close", "pause", "network", "redirect", *FAILURES)
+SESSIONS = {"team": ["p1", "p2"], "solo": ["p2"], "guest": [None]}
 
 
 def check(ok, message):
@@ -112,7 +113,7 @@ def exercise(game, process, mode, unit, seconds):
     return status
 
 
-def validate(mode, status, output, started, previous):
+def validate(mode, status, output, started, previous, tokens):
     print(mode, "exit", status)
     if mode in FAILURES:
         check(status == 1 and FAILURES[mode] in output, f"{mode} did not fail as expected")
@@ -130,12 +131,24 @@ def validate(mode, status, output, started, previous):
         check(any(e["event"] == "gap" and e["gapMs"] >= 1400 and e["frame"] < sample["frame"]
                   for e in events), "missing freeze or post-thaw sample")
     saved = next(e for e in events if e["event"] == "saves")
+    if mode in SESSIONS:
+        ids = [pid for pid in SESSIONS[mode] if pid]
+        event = last["players"]
+        check(event["generation"] == 1 and event["count"] == len(SESSIONS[mode]), "unexpected roster")
+        check(len(event["previous"]) == len(ids), "wrong number of writable profile areas")
+        for pid, value in zip([None] + ids, [event["oldShared"]] + event["previous"]):
+            check(pid not in tokens or tokens[pid] == value, "session save did not persist")
+            tokens[pid] = event["token"]
+        if mode == "guest":
+            check(saved["local"] is None and saved["idb"] is None, "guest webdata persisted")
+        return None
+    check("players" not in last, "bridge installed without opt-in")
     if previous is not None:
         check(saved["local"] == saved["idb"] == previous, "save did not persist across launches")
     return last["saves"]["written"]
 
 
-def run(args, mode, profile, previous):
+def run(args, mode, profile, previous, tokens):
     from pi import claim
     from runner import jail, manifest
     holder = claim.holder()
@@ -155,6 +168,15 @@ def run(args, mode, profile, previous):
         man = manifest.load_tree(args.probe)
         man.entry = entry
         options = {"web_runtime": args.runtime}
+    if mode in SESSIONS:
+        from supervisor.sessions import Session
+        man.players, man.multi_profile = 2, True
+        profiles = [dict(id=pid, name=pid, avatar=i) for i, pid in enumerate(SESSIONS["team"])]
+        players = [dict(slot=i, profile=pid) for i, pid in enumerate(SESSIONS[mode])]
+        session = Session(players, {}, profiles, "p1", man.players)
+        saves = {p["id"]: profile / p["id"] for p in profiles}
+        save = saves.get(session.primary)
+        options.update(session=session.snapshot(), player_saves=saves, shared_save_dir=profile / "shared")
     game = jail.Jail(args.probe, save, man, fullscreen=True, cache_dir=profile / "cache",
                      dri=[] if mode == "nogpu" else None, network=mode == "network", **options)
     unit = f"web-probe-{os.getpid()}-{time.monotonic_ns()}.scope"
@@ -182,7 +204,7 @@ def run(args, mode, profile, previous):
                 log.seek(0)
                 output = log.read()
                 print(output, end="", flush=True)
-            return validate(mode, status, output, started, previous)
+            return validate(mode, status, output, started, previous, tokens)
     finally:
         game.release()
 
@@ -194,7 +216,7 @@ def main():
     parser.add_argument("--probe", type=Path, default=Path("probe"))
     parser.add_argument("--profile", type=Path, help="keep save/ and cache/ under this directory")
     parser.add_argument("--seconds", type=int, default=7, help="seconds before pause or shutdown")
-    parser.add_argument("modes", nargs="*", choices=MODES, help="default: all in order")
+    parser.add_argument("modes", nargs="*", choices=(*MODES, *SESSIONS), help="default: non-session modes")
     args = parser.parse_args()
     if not args.who or args.seconds < 4:
         parser.error("supply your claim with --who and allow at least 4 seconds to sample")
@@ -203,8 +225,9 @@ def main():
         os.environ["WAYLAND_DISPLAY"] = dict(s.split("=", 1) for s in env.splitlines() if "=" in s)["WAYLAND_DISPLAY"]
     with tempfile.TemporaryDirectory() as temp:
         previous = None
+        tokens = {}
         for mode in args.modes or MODES:
-            previous = run(args, mode, args.profile or Path(temp), previous)
+            previous = run(args, mode, args.profile or Path(temp), previous, tokens)
 
 
 if __name__ == "__main__":

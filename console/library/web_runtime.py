@@ -25,6 +25,10 @@ from .github import ReleaseError
 PROGRAMS = {"couchmix-web", "electron", "chrome_crashpad_handler", "resources/app/pads"}
 REQUIRED = PROGRAMS | {"libffmpeg.so", "resources/app/package.json", "resources/app/main.cjs",
                        "resources/app/server.cjs", "resources/app/pads.cjs", "resources/app/preload.cjs"}
+SESSION_FILES = {"resources/app/session.cjs", "resources/app/storage.cjs"}
+# Older consoles must still be able to install their pinned runtime for legacy games.
+if pins.RELEASE != "web-runtime-v1":
+    REQUIRED |= SESSION_FILES
 MARKER = ".sha256"
 UPLOAD = re.compile(r"web-push-[a-z0-9_]{8}")
 
@@ -49,6 +53,16 @@ def _check_files(path):
         file = path / name
         if not stat.S_ISREG(file.lstat().st_mode) or (name in PROGRAMS and not os.access(file, os.X_OK)):
             raise ValueError(f"Invalid web runtime file {name}.")
+
+
+def supports_sessions(installed):
+    """A verified installation, or the bundle we would download on first use."""
+    if installed is None:
+        return SESSION_FILES <= REQUIRED
+    try:
+        return all(stat.S_ISREG((Path(installed) / name).lstat().st_mode) for name in SESSION_FILES)
+    except OSError:
+        return False
 
 
 def installed(directory):

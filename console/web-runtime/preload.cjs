@@ -111,3 +111,66 @@ const update = contextBridge.executeInMainWorld({
   args: [(slot, id, strong, weak, ms) => ipcRenderer.send('rumble', slot, id, strong, weak, ms)],
 })
 ipcRenderer.on('pad', (_event, state) => update(state))
+
+// Keep the getters in the page world. Copying a live object across the
+// context bridge would freeze its initial generation for the entire run.
+function installSession({session, slugs}, request) {
+  const listeners = new Set()
+  const freeze = value => {
+    for (const item of Object.values(value)) {
+      if (item && (typeof item === 'object' || typeof item === 'function')) freeze(item)
+    }
+    return Object.freeze(value)
+  }
+  let current = freeze(session)
+  const areas = new Map()
+  function area(id) {
+    if (!areas.has(id)) areas.set(id, freeze({
+      get: async key => request(id, 'get', key),
+      set: async (key, value) => request(id, 'set', key, value),
+      delete: async key => request(id, 'delete', key),
+      keys: async () => request(id, 'keys'),
+      clear: async () => request(id, 'clear'),
+    }))
+    return areas.get(id)
+  }
+  function forProfile(id) {
+    return typeof id === 'string' && current.players.some(p => p.id === id) ? area(id) : null
+  }
+  Object.defineProperty(window, 'couchmix', {value: freeze({
+    version: current.version,
+    primaryProfile: current.primaryProfile,
+    get generation() { return current.generation },
+    get players() { return current.players },
+    avatarUrl: slug => slugs.includes(slug) ? '/__couchmix/avatars/' + slug + '.png' : null,
+    addEventListener: (type, listener) => {
+      if (type === 'playerschange' && typeof listener === 'function') listeners.add(listener)
+    },
+    removeEventListener: (type, listener) => {
+      if (type === 'playerschange') listeners.delete(listener)
+    },
+    storage: {
+      shared: area(null),
+      forProfile,
+      forSlot: slot => forProfile(current.players.find(p => p.slot === slot)?.id),
+    },
+  })})
+  return next => {
+    if (next.generation <= current.generation) return
+    current = freeze(next)
+    for (const listener of Array.from(listeners)) {
+      try { listener() } catch (error) { reportError(error) }
+    }
+  }
+}
+
+if (process.isMainFrame && process.argv.includes('--couchmix-session')) {
+  const initial = ipcRenderer.sendSync('couchmix:session')
+  if (initial) {
+    const changed = contextBridge.executeInMainWorld({
+      func: installSession,
+      args: [initial, (...args) => ipcRenderer.invoke('couchmix:storage', ...args)],
+    })
+    ipcRenderer.on('couchmix:players', (_event, snapshot) => changed(snapshot))
+  }
+}

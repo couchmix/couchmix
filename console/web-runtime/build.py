@@ -93,7 +93,7 @@ def stage(arch, out, cache, work):
     app = out / "resources/app"
     app.mkdir(parents=True)
     (app / "package.json").write_text('{"name":"couchmix-game","version":"1.0.0","main":"main.cjs"}\n')
-    for file in ("main.cjs", "server.cjs", "preload.cjs", "pads.cjs"):
+    for file in ("main.cjs", "server.cjs", "preload.cjs", "pads.cjs", "session.cjs", "storage.cjs"):
         shutil.copy(HERE / file, app)
 
 

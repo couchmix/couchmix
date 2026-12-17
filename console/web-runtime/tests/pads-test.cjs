@@ -10,7 +10,7 @@ function fail(error) {
   app.exit(1)
 }
 
-setTimeout(() => fail('Timed out waiting for virtual pad'), 10000)
+setTimeout(() => fail('Timed out running the packaged web runtime tests'), 30000)
 app.whenReady().then(async () => {
   const window = new BrowserWindow({
     show: false,
@@ -34,11 +34,11 @@ app.whenReady().then(async () => {
     assert.deepEqual(await page.executeJavaScript(`connected.then(event => {
       const pads = navigator.getGamepads(), p = pads[3]
       return [
-        typeof process, typeof require, event instanceof GamepadEvent, p instanceof Gamepad,
+        typeof process, typeof require, typeof window.couchmix, event instanceof GamepadEvent, p instanceof Gamepad,
         event.gamepad === p, p.index, p.mapping, p.connected, pads.slice(0,3),
         p.axes.slice(0,2), p.buttons.flatMap((b,i) => b.pressed ? [i] : [])
       ]
-    })`), ['undefined', 'undefined', true, true, true, 3, 'standard', true,
+    })`), ['undefined', 'undefined', 'undefined', true, true, true, 3, 'standard', true,
       [null, null, null], [-1, 1], [0, 6, 9, 12]])
   }
   // Check exact commands as well as promise results. A zero duration with
@@ -76,5 +76,6 @@ app.whenReady().then(async () => {
   ])
   stop()
   console.log('PASS SDL2 → isolated preload → Gamepad → rumble → SDL2')
+  await require('./session-test.cjs')(fail)
   app.quit()
 }).catch(fail)

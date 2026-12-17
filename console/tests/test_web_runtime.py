@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from test_github import CATALOG, GID, META, RELEASES, REPO, Network, Response, asset, tar_game
 from library import github, web_runtime
@@ -65,6 +65,35 @@ class WebRuntime(unittest.TestCase):
     def set_bundle(self, data):
         self.archive.write_bytes(data)
         self.pin.update(size=len(data), sha256=hashlib.sha256(data).hexdigest())
+
+    def test_multi_profile_launch_requires_the_session_bridge(self):
+        from supervisor.library_service import LibraryService
+        from runner.manifest import Refused
+        service = LibraryService.__new__(LibraryService)
+        service.store = SimpleNamespace(web_runtime=lambda: self.root)
+        self.assertEqual(service.prepare_web_game(SimpleNamespace(session=None)), self.root)
+        game = SimpleNamespace(session=object())
+        with self.assertRaises(Refused) as refused:
+            service.prepare_web_game(game)
+        self.assertEqual(refused.exception.reason, "web_runtime_outdated")
+        for file in web_runtime.SESSION_FILES:
+            target = self.root / file
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.touch()
+        self.assertEqual(service.prepare_web_game(game), self.root)
+        target.unlink()
+        target.symlink_to(self.archive)
+        with self.assertRaises(Refused):
+            service.prepare_web_game(game)
+        service.store.web_runtime = lambda: None
+        service.store.ensure_web_runtime = Mock()
+        with patch.object(web_runtime, "REQUIRED", web_runtime.REQUIRED - web_runtime.SESSION_FILES):
+            with self.assertRaises(Refused) as outdated:
+                service.prepare_web_game(game)
+            self.assertEqual(outdated.exception.reason, "web_runtime_outdated")
+            service.store.ensure_web_runtime.assert_not_called()
+        with patch.object(web_runtime, "REQUIRED", web_runtime.REQUIRED | web_runtime.SESSION_FILES):
+            self.assertTrue(web_runtime.supports_sessions(None))
 
     def test_bootstrap_once_and_repair_missing_file_on_reinstall(self):
         events = []

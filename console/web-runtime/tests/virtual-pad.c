@@ -3,8 +3,12 @@
 #include <SDL2/SDL.h>
 #include <assert.h>
 
+static int joined = -1;
+
 static const char *path_for_index(int index)
 {
+    if (index == joined)
+        return "/dev/input/event2";
     return SDL_JoystickIsVirtual(index) ? "/dev/input/event3" : NULL;
 }
 
@@ -64,6 +68,12 @@ int main(void)
     assert(!motor_low && !motor_high);
     while (fgets(line, sizeof(line), stdin)) {
         rumble(line);
+        if (motor_low == 32768 && motor_high == 65535 && joined == -1) {
+            joined = SDL_JoystickAttachVirtualEx(&desc);
+            assert(joined >= 0);
+            update();
+            fflush(stdout);
+        }
         if (vibrated) {
             SDL_GameControllerClose(gc);
             SDL_JoystickClose(js);

@@ -460,6 +460,8 @@ class LibraryService:
         """The active slot can request a new pin after an OS upgrade.
         Run on the launch worker so the TV can still cancel or open Home."""
         installed = self.store.web_runtime()
+        if game.session and not web_runtime.supports_sessions(installed):
+            raise Refused("web_runtime_outdated", "Update Couchmix to play this multi-profile web game.")
         if installed:
             return installed
         last = 0

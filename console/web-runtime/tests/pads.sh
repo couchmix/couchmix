@@ -12,5 +12,8 @@ app=$work/resources/app
 # shellcheck disable=SC2046
 cc -Wall -Wextra -Werror -std=c11 "$here/virtual-pad.c" -o "$app/pads" $(pkg-config --cflags --libs sdl2)
 cp "$here/pads-test.cjs" "$app/main.cjs"
+cp "$here/session-test.cjs" "$app/"
+cp "$here/../../../launcher/assets/avatars/fox.png" "$app/"
+cp -R "$here/../../carts/time-trial-web" "$app/"
 LD_LIBRARY_PATH="$work/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
     "$work/electron" --no-sandbox --disable-gpu --user-data-dir="$work/profile"
