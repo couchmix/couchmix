@@ -200,6 +200,13 @@ pads, by player number. A on a connected paired pad offers Test and
 Forget; on one that isn't connected it asks to forget it; on one by cable
 it opens Test.
 
+On the Odin 2 Portal, open **Settings > Sound > Pair headphones or speaker**
+and choose a nearby device. Back stops the search. Press A on a saved device
+to connect, disconnect or forget it. Bluetooth playback takes priority even
+when docked and starts at 50% volume. Volume and mute are saved separately
+for Bluetooth. If the headphones disconnect, audio returns to the display
+or local output at its previous level.
+
 Time zone is one row, the zone in use ("Los Angeles
 United States"), and under it how it came to be: on a console from the
 image couchmix-system looks it up the first time it's online (connectivity

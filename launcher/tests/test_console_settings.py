@@ -87,6 +87,187 @@ class SystemBase(Base):
         return [r["label"] for g in self.c.settings_view()["groups"] for r in g["rows"] if r["check"]]
 
 
+class BluetoothAudio(SystemBase):
+    BUDS = "AA:BB:CC:DD:EE:01"
+    BOX = "AA:BB:CC:DD:EE:02"
+
+    def sound(self):
+        c = self.settings()
+        c.on_system({**system_state(), "device": {"audio": {"bluetooth": True}}})
+        self.to("sound", "Pair headphones or speaker")
+        self.assertNotIn("audio_scan_start", self.bt.cmds())
+        return c
+
+    def found(self, sid, address, rssi, **props):
+        self.c.on_bt(dict(event="found", session=sid, kind="audio", verdict="audio_candidate",
+                          address=address, rssi=rssi, **props))
+
+    def scan(self):
+        c = self.sound()
+        self.press("confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="audio_scan_start", transport="bredr", rssi_min=-85))
+        c.on_bt(dict(reply_to="audio_scan_start", ok=True, session={"id": 1}))
+        return c
+
+    def test_capability_and_adapter_required(self):
+        c = self.sound()
+        c.on_bt(dict(event="adapter", present=False))
+        self.assertEqual(c.settings_view()["groups"][-1]["note"], "No Bluetooth adapter found.")
+        self.bt.up = False
+        c.on_bt_down()
+        self.assertEqual(c.settings_view()["groups"][-1]["tone"], "bad")
+        for audio in (None, {}, {"bluetooth": 1}, {"bluetooth": False}):
+            c.on_system({**system_state(), "device": {"audio": audio}})
+            self.assertNotIn("Bluetooth audio", [g["label"] for g in c.settings_view()["groups"]])
+        self.assertNotIn("audio_scan_start", self.bt.cmds())
+
+    def test_scan_follows_screen_and_ignores_obsolete_replies(self):
+        c = self.sound()
+        self.press("confirm", "back", "confirm")
+        self.assertEqual(self.bt.cmds()[-3:], ["audio_scan_start", "audio_scan_stop", "audio_scan_start"])
+        c.on_bt(dict(reply_to="audio_scan_start", ok=True, session={"id": 8}))
+        self.found(8, self.BOX, -30)
+        self.assertFalse(c.audiopair_view()["rows"])
+        c.on_bt(dict(reply_to="audio_scan_start", ok=True, session={"id": 9}))
+        self.found(9, self.BUDS, -56)
+        c.on_bt(dict(event="session_done", session=8, result="canceled"))
+        self.assertEqual(c.audiopair_view()["total"], 1)
+        c.on_sup({"event": "state", "state": "launching", "game": "a1"})
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_stop")
+        self.assertFalse(c.audiopair_view())
+
+    def test_controller_pairing_takes_over_and_adapter_loss_stops_discovery(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -45)
+        c.on_bt(dict(event="adapter", present=False))
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_stop")
+        self.assertFalse(c.audiopair_view()["rows"])
+        self.press("confirm")
+        self.assertNotIn("pair_device", self.bt.cmds())
+        c.on_bt(dict(event="adapter", present=True))
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_start")
+        c.open_pairing("no_pad")
+        self.assertEqual(self.bt.cmds()[-2:], ["audio_scan_stop", "pair_start"])
+
+    def test_selection_stays_on_same_address_as_stronger_devices_arrive(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -72, name="Buds", paired=True)
+        self.assertEqual(c.audiopair_view()["index"], 0)
+        self.found(1, self.BOX, -51, name="Box")
+        self.found(1, self.BUDS, -72, name="New name", paired=True)
+        view = c.audiopair_view()
+        self.assertEqual([d["name"] for d in view["rows"]], ["Box", "New name"])
+        self.assertEqual(view["index"], 1)
+        self.press("confirm", "confirm")
+        self.assertEqual(self.bt.sent[-1], {"cmd": "connect", "address": self.BUDS})
+        self.assertEqual(self.bt.cmds().count("connect"), 1)
+        self.assertEqual(c.audiopair_view()["rows"][1]["state"], "connecting")
+        c.on_bt(dict(reply_to="connect", ok=True, connected=True, address=self.BUDS))
+        self.assertEqual(c.screen, "settings")
+        self.assertIn("Connected to New name", c.toasts_said)
+
+    def test_late_reply_cannot_finish_next_selection_and_session_done_is_terminal(self):
+        c = self.sound()
+        c.on_bt(dict(reply_to="list", ok=True, pads=[], audio=[
+            dict(name="Buds", address=self.BUDS), dict(name="Box", address=self.BOX)]))
+        c.audio_action("connect", self.BUDS)
+        # A spontaneous connection can arrive before the command reply.
+        c.on_bt(dict(event="connected", kind="audio", address=self.BUDS))
+        c.audio_action("connect", self.BOX)
+        c.on_bt(dict(reply_to="connect", ok=False, error="busy"))
+        self.assertEqual(c.audio_job["address"], self.BOX)
+        c.on_bt(dict(reply_to="connect", ok=True, address=self.BOX, session={"id": 3}))
+        c.on_bt(dict(event="session_done", session=2, result="canceled"))
+        self.assertEqual(c.audio_job["id"], 3)
+        c.on_bt(dict(event="session_done", session=3, result="connected", address=self.BOX))
+        self.assertIsNone(c.audio_job)
+        self.assertEqual(c.toasts_said, ["Connected to Buds", "Connected to Box"])
+
+    def test_forgetting_while_connecting_does_not_toast_a_failure(self):
+        c = self.sound()
+        c.on_bt(dict(reply_to="list", ok=True, pads=[], audio=[dict(name="Box", address=self.BOX)]))
+        self.press("down", "confirm", "confirm")
+        c.on_bt(dict(reply_to="connect", ok=True, address=self.BOX, session={"id": 7}))
+        self.press("confirm", "down", "confirm", "left", "confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="forget", address=self.BOX))
+        c.on_bt(dict(event="failed", session=7, address=self.BOX, reason="canceled"))
+        c.on_bt(dict(event="session_done", session=7, result="canceled"))
+        c.on_bt(dict(event="forgotten", address=self.BOX, reason="forget"))
+        self.assertIsNone(c.audio_job)
+        self.assertEqual(c.toasts_said, [])
+
+    def test_missing_failure_event_restarts_discovery_and_retries_the_saved_bond(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -52, name="Buds")
+        self.press("confirm")
+        c.on_bt(dict(reply_to="pair_device", ok=True, address=self.BUDS, session={"id": 2}))
+        c.on_bt(dict(event="paired", session=2, address=self.BUDS))
+        c.on_bt(dict(event="session_done", session=2, result="connect_failed"))
+        view = c.audiopair_view()
+        self.assertTrue(view["scanning"])
+        self.assertFalse(view["busy"])
+        self.assertEqual(view["rows"][0]["error"], "Couldn't connect.")
+        self.press("confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="connect", address=self.BUDS))
+
+    def test_refused_power_resumes_scan_and_gamepad_home_stops_it_before_resume(self):
+        c = self.scan()
+        c.start_powering("reboot")
+        self.assertFalse(c.audiopair_view()["scanning"])
+        c.on_system({"reply_to": "power", "ok": False, "error": "busy"})
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_start")
+        self.assertTrue(c.audiopair_view()["scanning"])
+        c.state, c.game = "paused", "a1"
+        c.on_input({"event": "press", "action": "home", "slot": 0, "sent": "resume"})
+        self.assertTrue(c.resume_pending)
+        self.assertFalse(c.audiopair_view()["scanning"])
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_stop")
+
+    def test_system_loss_disables_discovered_and_saved_actions(self):
+        c = self.scan()
+        self.found(1, self.BUDS, -42)
+        self.system.up = False
+        c.on_system_down()
+        self.assertEqual(self.bt.cmds()[-1], "audio_scan_stop")
+        self.assertFalse(c.audiopair_view()["rows"])
+        self.press("confirm")
+        self.assertNotIn("pair_device", self.bt.cmds())
+        self.system.up = True
+        c.on_system({**system_state(), "device": {"audio": {"bluetooth": True}}})
+        self.press("back")
+        c.on_bt(dict(reply_to="list", ok=True, pads=[], audio=[dict(name="Box", address=self.BOX)]))
+        self.press("down", "confirm")
+        self.assertEqual(c.picker["kind"], "btaudio")
+        c.on_system({**system_state(), "device": {"audio": {"bluetooth": False}}})
+        self.assertIsNone(c.picker)
+
+    def test_failure_after_back_toasts_without_restarting_discovery(self):
+        c = self.scan()
+        self.found(1, self.BOX, -40, name="Box")
+        self.press("confirm")
+        self.assertEqual(self.bt.cmds()[-2:], ["audio_scan_stop", "pair_device"])
+        c.on_bt(dict(reply_to="pair_device", ok=True, address=self.BOX, session={"id": 2}))
+        self.press("back")
+        c.on_bt(dict(event="failed", session=2, address=self.BOX, reason="pair_failed"))
+        self.assertIn("Couldn't connect to Box.", c.toasts_said)
+        self.assertEqual(c.screen, "settings")
+        self.assertEqual(self.bt.cmds().count("audio_scan_start"), 1)
+
+    def test_saved_devices_are_separate_from_pads_and_sorted_connected_first(self):
+        c = self.sound()
+        saved = [{"name": "Buds", "address": self.BUDS, "connected": True, "battery": 75},
+                 {"name": "Amp", "address": self.BOX, "connected": False}]
+        c.on_bt(dict(reply_to="list", ok=True, pads=[], audio=saved[::-1]))
+        self.assertEqual(c.bt_pads, [])
+        self.assertEqual(list(self.rows(-1).items()), [("Buds", "Battery 75%"), ("Amp", "Not connected")])
+        self.press("down", "down", "confirm", "confirm")
+        self.assertEqual(self.bt.sent[-1], dict(cmd="connect", address=self.BOX))
+        self.assertEqual(self.rows()["Amp"], "Connecting...")
+        c.on_bt(dict(reply_to="connect", ok=False, error="busy"))
+        self.assertIn("Couldn't connect to Amp.", c.toasts_said)
+        self.assertNotIn("audio_scan_start", self.bt.cmds())
+
+
 class SettingsScreen(SystemBase):
     def test_from_the_gear(self):
         c = self.connect()

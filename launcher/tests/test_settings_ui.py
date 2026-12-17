@@ -37,10 +37,12 @@ from unittest.mock import patch
 
 from couchmix_system import device, service  # noqa: E402
 from couchmix_system.service import Service  # noqa: E402
+from fake_bt import FakeBt  # noqa: E402
 from test_display import FakeRandr  # noqa: E402
 from test_sound import HDMI0, HDMI1, FakeAudio  # noqa: E402
 
 if qt:
+    from couchmix_launcher import console
     from couchmix_launcher.console import SECTIONS, read_place
 
 
@@ -108,13 +110,13 @@ class Headless(Driver, unittest.TestCase):
                 break
             time.sleep(0.02)
 
-    def ready(self, play_seconds=0.6, state=None, system=True):
+    def ready(self, play_seconds=0.6, state=None, system=True, bt_socket=None):
         self.start_fake(play_seconds)
         self.sys = None
         if system:
             self.sys = System(self.tmp, self.sock)
             self.addCleanup(self.sys.close)
-        la = self.launcher(system_socket=self.sys.path if system else None, state=state)
+        la = self.launcher(system_socket=self.sys.path if system else None, state=state, bt_socket=bt_socket)
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"
                                   and (not system or la.output() and la.sys_info), timeout=10))
         return la
@@ -193,6 +195,121 @@ class Headless(Driver, unittest.TestCase):
         self.tap("up")
         self.tap("left")
         self.assertTrue(self.pump(lambda: la.sys["sound"]["volume"] == 85 and not la.sys["sound"]["muted"]))
+
+    def sound_with_bluetooth(self, board="odin2portal", saved=None):
+        self.bt = FakeBt(os.path.join(self.tmp, "bt.sock"), step=0.4)
+        self.addCleanup(self.bt.close)
+        self.bt.audio.update(saved or {})
+        with patch.object(service, "load_profile", return_value=device.profile_for(board)):
+            la = self.ready(bt_socket=self.bt.path)
+        self.assertTrue(self.pump(lambda: la.bt.up and self.bt.sent("list")))
+        self.open_settings()
+        self.to("sound")
+        self.assertFalse(self.bt.sessions, "visiting Sound must not start discovery")
+        return la
+
+    def open_audio_scan(self):
+        self.tap("a")
+        self.tap("down", 2)  # Volume, Mute, then Pair
+        self.assertEqual(self.la.pane_key, ("audiopair",))
+        self.tap("a")
+        self.assertEqual(self.la.screen, "audiopair")
+        self.assertTrue(self.pump(lambda: self.bt.session and self.bt.session["mode"] == "audio_scan"))
+
+    def test_bluetooth_audio_hidden_on_tv(self):
+        self.sound_with_bluetooth("pi5", {"AA:BB:CC:DD:EE:01": {"name": "Speaker", "connected": True}})
+        self.assertNotIn("Bluetooth audio", [g["label"] for g in self.la.settings_view()["groups"]])
+        self.assertEqual(self.la.setting_acts(), [("volume",), ("mute",)])
+
+    def test_bluetooth_audio_saved_devices_fit_and_scroll(self):
+        saved = {f"AA:BB:CC:DD:EE:{i:02X}": {"name": f"Speaker {i}", "connected": i == 4, "battery": 75}
+                 for i in range(5)}
+        la = self.sound_with_bluetooth(saved=saved)
+        self.view.resize(1280, 720)
+        self.on_screen("setPane")
+        first = la.settings_view()["groups"][-1]["rows"][0]
+        self.assertEqual((first["label"], first["detail"]), ("Speaker 4", "Battery 75%"))
+        self.tap("a")
+        self.tap("down", 7)
+        self.on_screen("setPane")
+        group = la.settings_view()["groups"][-1]
+        self.assertEqual(group["more"], "3–5 of 5")
+        self.assertEqual([r["label"] for r in group["rows"] if r["focused"]], ["Speaker 3"])
+        self.assertFalse(self.bt.sessions)
+
+    def test_bluetooth_audio_back_dim_wake_and_home(self):
+        la = self.sound_with_bluetooth()
+        self.open_audio_scan()
+        self.tap("b")
+        self.assertTrue(self.pump(lambda: not self.bt.session and self.bt.sent("audio_scan_stop")))
+        self.assertEqual((la.screen, la.section(), la.pane_key), ("settings", "sound", ("audiopair",)))
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: self.bt.session))
+        self.backend.wrap(la.go_dark)("dim", 300)
+        self.assertTrue(self.pump(lambda: not self.bt.session and self.backend.frozen_))
+        self.tap("a")  # wakes, without selecting a device
+        self.assertTrue(self.pump(lambda: self.bt.session and not self.backend.frozen_))
+        self.tap("home")
+        self.assertTrue(self.pump(lambda: not self.bt.session and la.screen == "home"))
+        self.assertEqual(len(self.bt.sent("audio_scan_stop")), 3)
+        self.assertFalse(self.bt.sent("pair_start"))
+
+    def test_bluetooth_audio_manager_restart_and_controller_takeover(self):
+        la = self.sound_with_bluetooth()
+        self.open_audio_scan()
+        self.bt.close()
+        self.assertTrue(self.pump(lambda: not la.bt.up and self.backend.views["audiopair"]["note"] == console.NO_BT))
+        bt = FakeBt(self.bt.path)
+        self.addCleanup(bt.close)
+        self.assertTrue(self.pump(lambda: bt.sent("audio_scan_start")))
+        with patch.object(console, "NO_PAD_GRACE_S", 0.05):
+            self.input({"event": "pads", "pads": []})
+            self.assertTrue(self.pump(lambda: la.screen == "pairing" and bt.sent("pair_start")))
+        commands = [m["cmd"] for m in bt.cmds if m["cmd"] in ("audio_scan_start", "audio_scan_stop", "pair_start")]
+        self.assertEqual(commands, ["audio_scan_start", "audio_scan_stop", "pair_start"])
+        self.assertEqual(bt.describe()["mode"], "pair")
+
+    def test_bluetooth_audio_scan_select_retry_and_controller_isolation(self):
+        la = self.sound_with_bluetooth()
+        self.view.resize(1280, 720)
+        self.open_audio_scan()
+        bt = self.bt
+        chosen = "AA:BB:CC:DD:EE:07"
+        bt.advertise_audio("AA:BB:CC:DD:EE:08", "Too far", -95)
+        for i in range(1, 7):
+            bt.advertise_audio(f"AA:BB:CC:DD:EE:{i:02X}", f"Speaker {i}", -30 - i)
+        bt.advertise_audio(chosen, "Couch Buds", -60, failure="pair_failed")
+        self.assertTrue(self.pump(lambda: self.backend.views["audiopair"].get("total") == 7))
+        self.tap("down", 6)
+        self.on_screen("audioPairPage")
+        view = self.backend.views["audiopair"]
+        self.assertEqual(view["rows"][view["index"]]["address"], chosen)
+        self.assertTrue(self.item("audioPairMore").property("text").endswith("of 7"))
+        self.assertFalse(bt.sent("pair_device"))
+        self.tap("a", 2)  # repeated activation must not start another pair
+        self.assertTrue(self.pump(lambda: any(r["error"] for r in self.backend.views["audiopair"]["rows"])))
+        self.assertEqual([m["address"] for m in bt.sent("pair_device")], [chosen])
+        failed = self.backend.views["audiopair"]["rows"][-1]
+        self.assertEqual(failed["name"], "Couch Buds")
+        self.shot("audio-pair-retry")
+        statuses = [item.property("text") for item, _ in self.drawn(self.item("audioPairRows"))
+                    if item.objectName() == "audioPairRowStatus"]
+        self.assertIn(failed["error"], statuses)
+        bt.advertise_audio(chosen, "Couch Buds", -60)
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.screen == "settings" and la.bt_audio))
+        self.assertEqual(la.section(), "sound")
+        self.assertTrue(any("Connected to Couch Buds" in text for text in la.toasts_said))
+        self.assertEqual(list(bt.audio), [chosen])
+        self.assertIsNone(bt.session)
+        self.to("controllers")
+        self.assertEqual(la.bt_pads, [])
+        self.assertNotIn("Couch Buds", [r["label"] for g in la.settings_view()["groups"] for r in g["rows"]])
+        # A connected headset is neither a controller nor a remembered pad.
+        with patch.object(console, "NO_PAD_GRACE_S", 0.05):
+            self.input({"event": "pads", "pads": []})
+            self.assertTrue(self.pump(lambda: la.screen == "pairing" and bt.sent("pair_start")))
+        self.assertEqual(self.item("pairLine").property("text"), console.PAIR_LINE)
 
     def test_appearance_changes_theme_immediately_and_survives_restart(self):
         state = os.path.join(self.tmp, "launcher-state.json")

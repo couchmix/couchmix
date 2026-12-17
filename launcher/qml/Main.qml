@@ -75,6 +75,7 @@ Item {
         BrowseShelves { anchors.fill: parent; active: root.browsePage }
         GamePage { anchors.fill: parent; active: root.screen === "game" }
         Pairing { anchors.fill: parent; active: root.screen === "pairing" }
+        AudioPairing { anchors.fill: parent; active: root.screen === "audiopair" }
         Order { anchors.fill: parent; active: root.screen === "order" }
         PadTest { anchors.fill: parent; active: root.screen === "padtest" }
         WhosPlaying { anchors.fill: parent; active: root.screen === "whos" }

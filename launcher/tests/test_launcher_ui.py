@@ -879,9 +879,7 @@ Canvas {
         self.tap("b")
         self.assertEqual((la.screen, la.pane), ("settings", False), "back to Settings' sections")
 
-    def test_pairing_against_couchmix_bt(self):
-        """The same screen against couchmix_bt.py's fake backend: a pad put
-        in pairing mode pairs on it, and B closes it and its session."""
+    def start_bt_manager(self):
         bt_sock = os.path.join(self.tmp, "bt.sock")
         bt = subprocess.Popen([sys.executable, os.path.join(CONSOLE, "bt", "couchmix_bt.py"),
                                "--backend", "fake", "--socket", bt_sock, "--results", self.tmp,
@@ -889,6 +887,12 @@ Canvas {
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self.addCleanup(bt.wait)
         self.addCleanup(bt.terminate)
+        return bt_sock
+
+    def test_pairing_against_couchmix_bt(self):
+        """The same screen against couchmix_bt.py's fake backend: a pad put
+        in pairing mode pairs on it, and B closes it and its session."""
+        bt_sock = self.start_bt_manager()
         self.start_fake()
         la = self.launcher(bt_socket=bt_sock)
         self.assertTrue(self.pump(lambda: la.has_library and la.bt.up, timeout=10))
@@ -907,6 +911,73 @@ Canvas {
         self.assertTrue(self.pump(lambda: not (bt_call(bt_sock, cmd="status").get("session")), timeout=5),
                         "nothing scans once it's closed")
         self.assertIn("E4:17:D8:00:06:01", [p["address"] for p in bt_call(bt_sock, cmd="list")["pads"]])
+
+    def test_bluetooth_audio_against_couchmix_bt(self):
+        """Use the real manager, with only its BlueZ transport replaced, throughout."""
+        from test_settings_ui import System
+        from couchmix_system import device, service
+        from couchmix_system.sound import Sink
+        bt_sock = self.start_bt_manager()
+        self.start_fake()
+        with mock.patch.object(service, "load_profile", return_value=device.profile_for("odin2portal")):
+            system = System(self.tmp, self.sock)
+        self.addCleanup(system.close)
+        la = self.launcher(bt_socket=bt_sock, system_socket=system.path)
+        self.assertTrue(self.pump(lambda: la.has_library and la.bt.up and la.bt_pads and la.output(), timeout=10))
+        la.open_settings("sound")
+        self.tap("a")
+        self.tap("down", 2)
+        self.assertEqual(la.pane_key, ("audiopair",))
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: self.backend.views["audiopair"].get("rows")))
+        self.assertEqual([row["name"] for row in self.backend.views["audiopair"]["rows"]],
+                         ["Studio Headphones"], "the phone is filtered out")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.screen == "settings" and la.bt_audio, timeout=10))
+        self.assertEqual(la.section(), "sound")
+        self.assertTrue(self.pump(lambda: not bt_call(bt_sock, cmd="status")["session"]))
+        # Simulate the new PipeWire node appearing just after BlueZ connects.
+        headphones = Sink(80, "bluez_output.E4_17_D8_00_03_01.1", "Studio Headphones")
+        system.audio.levels[headphones.id] = [100, False]
+        system.audio.sinks.append(headphones)
+        system.svc.after(0, system.svc.sync_sound)
+        self.assertTrue(self.pump(lambda: la.sys["sound"]["output"] == headphones.description))
+        self.assertEqual(la.settings_view()["groups"][0]["rows"][0]["detail"], "50%")
+        self.shot("settings-bluetooth-audio")
+
+        def saved():
+            return {r["label"]: r["detail"] for g in la.settings_view()["groups"] for r in g["rows"]}
+
+        def menu(action):
+            self.tap("a")
+            self.assertEqual(la.picker["kind"], "btaudio")
+            self.assertEqual(self.item("pickerTitle").property("text"), "Studio Headphones")
+            self.assertEqual([r["label"] for r in self.backend.views["picker"]["rows"]], [action, "Forget"])
+
+        self.assertIn("Pair headphones or speaker", saved())
+        self.assertEqual(saved()["Studio Headphones"], "Connected")
+        self.tap("down")  # from Pair to the new device
+        menu("Disconnect")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: saved().get("Studio Headphones") == "Not connected"))
+        system.audio.sinks.remove(headphones)
+        system.svc.after(0, system.svc.sync_sound)
+        self.assertTrue(self.pump(lambda: la.sys["sound"]["volume"] == 80))
+        menu("Connect")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: saved().get("Studio Headphones") == "Connected"))
+        menu("Disconnect")
+        self.tap("down")
+        self.tap("a")
+        dialog = self.backend.views["dialog"]
+        self.assertEqual((dialog["title"], dialog["focus"]), ("Forget Studio Headphones?", "no"))
+        self.assertTrue(bt_call(bt_sock, cmd="list")["audio"], "still paired until confirmed")
+        self.tap("left")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: "Studio Headphones" not in saved()))
+        devices = bt_call(bt_sock, cmd="list")
+        self.assertEqual(devices["audio"], [])
+        self.assertEqual([p["name"] for p in devices["pads"]], ["Pro Controller"])
 
     def test_opens_by_itself_with_no_pad(self):
         """At start with no controller: the pairing screen after the

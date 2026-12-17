@@ -76,6 +76,7 @@ import tempfile
 import time
 
 from . import qr
+from .btaudio import BluetoothAudio
 from .itch_ui import ItchScreens, destination, error_message
 from . import covers
 from . import library_ui as lib
@@ -505,9 +506,10 @@ def write_boot_mark(path, text):
         os.close(fd)
 
 
-class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen,
+class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen,
               timezone.TimeZoneScreens, InstallationScreens):
     NO_SYSTEM = NO_SYSTEM
+    NO_BT = NO_BT
     safe_text = staticmethod(safe)
 
     def __init__(self, sup, inp, bt, log, timer, clock=time.monotonic, system=None, place_path=None,
@@ -566,6 +568,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         self.pad_pause_sent = False
         # couchmix-bt.
         self.bt_pads = []
+        self.init_bt_audio()
         self.bt_adapter_present = None
         self.prompt = None
         # The pairing screen: where B goes, and the pads pairing on it
@@ -761,6 +764,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 self.inp.send(cmd="quiet", on=name == "wifipass")
             self.browsing_tabs = False
             self.screen = name
+            self.sync_audio_scan()
             focus = self.row_index() if name == "home" else self.all_index() if name == "all" else None
             self.log("screen", screen=name, id=self.page if name == "game" else None, focus=focus)
 
@@ -912,8 +916,8 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             return self.press_pmenu(action)
         if self.screen == "settings":
             return self.press_settings(action)
-        handler = {"pairing": self.press_pairing, "order": self.press_order, "game": self.press_game,
-                   "all": self.press_all,
+        handler = {"audiopair": self.press_audiopair, "pairing": self.press_pairing, "order": self.press_order,
+                   "game": self.press_game, "all": self.press_all,
                    "padtest": self.press_padtest, "whos": self.press_whos,
                    "profile": self.press_pform, "wifipass": self.press_wifipass,
                    "wifijoin": self.press_wifijoin, "setupwifi": self.press_setupwifi,
@@ -1076,6 +1080,9 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             self.log("forget_press", address=c["id"])
             if not self.bt.send(cmd="forget", address=c["id"]):
                 self.say(NO_BT)
+            elif self.audio_job and self.audio_job["address"] == c["id"]:
+                # The manager cancels Connect before it reports forgotten.
+                self.audio_job = None
             return
         self.log(cmd + "_press", id=c["id"])  # remove_press (Delete), clear_save_press
         if not self.send_game_cmd(cmd, c["id"]):
@@ -1122,6 +1129,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 if (msg.get("sent") == "resume" and self.state == "paused" and not self.quitting()
                         and not self.resume_locked):
                     self.resume_pending = True
+                    self.sync_audio_scan()
                     # Back to the game: a dialog (a switch question, or
                     # Delete on another game) or the Options menu
                     # is moot and must not reappear stale when it ends.
@@ -1415,8 +1423,10 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         self.cancel_itch()
         # Clear at once: the game is in front again before the next frame.
         self.resume_pending = True
+        self.sync_audio_scan()
         if not self.sup.send(cmd="resume", t=self.clock()):
             self.resume_pending = False
+            self.sync_audio_scan()
             self.say(NOT_ANSWERING)
 
     def close_suspended(self, source):
@@ -2531,6 +2541,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
 
     def sync_pairing(self):
         """Start or stop our session to match the screen."""
+        self.sync_audio_scan()
         want = self.pair_wanted()
         if want and self.pair_session is None and not self.pair_stale and (
                 self.pair_retry_at is None or self.clock() >= self.pair_retry_at):
@@ -2648,6 +2659,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         self.check_no_pad()
 
     def on_bt_down(self):
+        self.audio_lost()
         self.bt_adapter_present = None
         self.pair_session = None
         self.pair_starts = []
@@ -2657,17 +2669,24 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         self.prompt = None
 
     def on_bt(self, msg):
+        self.on_audio_bt(msg)
         ev, rt = msg.get("event"), msg.get("reply_to")
         if rt == "list" and msg.get("ok"):
-            self.bt_pads = [p for p in dicts(msg.get("pads")) if string(p.get("address"))]
+            self.bt_pads = [p for p in dicts(msg.get("pads")) if string(p.get("address"))
+                            and p.get("kind", "gamepad") == "gamepad"]
+            self.bt_audio = [p for p in dicts(msg.get("audio")) if string(p.get("address"))
+                             and p.get("kind", "audio") == "audio"]
+            if (self.picker or {}).get("kind") == "btaudio" and not self.picker_items():
+                self.picker = None
         elif rt == "status" and msg.get("ok"):
             if "adapter" in msg:
                 self.bt_adapter_present = msg["adapter"] is not None
+                self.sync_audio_scan()
             # A session the last launcher left running (couchmix-bt keeps a
             # session going until it's cancelled): not ours to leave on.
             s = msg.get("session")
             if isinstance(s, dict) and s.get("multi") is True and self.pair_session is None \
-                    and not self.pair_wanted():
+                    and not self.pair_wanted() and self.audio_scan is None:
                 self.log("pair_cancel_sent", session=s.get("id"), why="left_running")
                 self.bt.send(cmd="pair_cancel")
         elif rt == "pair_start":
@@ -2678,6 +2697,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 self.sync_pairing()
         elif ev == "adapter" and isinstance(msg.get("present"), bool):
             self.bt_adapter_present = msg["present"]
+            self.sync_audio_scan()
         elif ev == "discovering" and msg.get("on") is True and self.ours(msg):
             self.bt_adapter_present = True
             self.pair_session.pop("discovery_failed", None)
@@ -3096,6 +3116,8 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 # here, it's due again once the game's over.
                 self.close_pairing("game")
                 self.no_pad_armed = self.no_pad_armed or (self.pads_seen and not self.connected())
+            elif self.screen == "audiopair":
+                self.set_screen("home")
             elif self.screen == "order":
                 self.close_order("game")
             elif self.screen == "padtest":
@@ -3226,6 +3248,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             self.log("command_refused", cmd=rt, error=msg.get("error"))
             if rt == "resume":
                 self.resume_pending = False
+                self.sync_audio_scan()
         elif rt == "quit" and not msg.get("ok") and self.switch and self.state == "idle":
             self.switched()  # it had already gone
         elif rt == "quit" and not msg.get("ok") and (self.closing or self.state == "idle"):
@@ -3817,7 +3840,8 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             return self.devmode_off_words()
         if self.confirm and self.at_screens() and self.confirm["cmd"] == "forget":
             return {"kind": "confirm", "title": safe(f"Forget {self.confirm['name']}?", 300),
-                    "body": "To play with it again, pair it again.", "yes": "Forget", "no": "Cancel"}
+                    "body": ("To use it again, pair it again." if self.confirm.get("audio")
+                             else "To play with it again, pair it again."), "yes": "Forget", "no": "Cancel"}
         if self.confirm and self.at_screens() and self.confirm["cmd"] == "remove":
             c = self.confirm
             rec = {**(c.get("rec") or {}), "name": c["name"]}
@@ -4008,6 +4032,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         the output off once that frame is out (dark_drawn). Either way the
         launcher draws nothing more until it wakes (backend.py freezes)."""
         old, self.sleep = self.sleep, level
+        self.sync_audio_scan()
         self.dark_sent = False
         self.log("screen_" + level, after_s=round(quiet, 1), state=self.state, screen=self.screen,
                  **{"from": old})
@@ -4062,6 +4087,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             # Back from off, it may be someone else on the sofa.
             self.open_whos("wake")
         self.join_screen_seen()
+        self.sync_audio_scan()
         if old != "awake":
             self.refresh_itch()
             self.scan_now()  # a list of networks up: none were asked for in the dark
@@ -4136,6 +4162,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         if self.install_busy():
             self.install_error("Connection to the installer was interrupted. Check the selected drive before retrying.")
         self.sys = {}
+        self.sync_audio_scan()
         self.sound_key_seq = None
         self.volume_toast = None
         self.low_battery = False
@@ -4196,6 +4223,9 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             self.seen_displays = now_displays
             self.trial_changed()
             self.power_changed()
+            if self.screen == "audiopair" and not self.audio_supported():
+                self.set_screen("settings")
+            self.sync_audio_scan()
             if new_display and not self.woken_by("display", None, False):
                 self.liven_pairing("display")
             self.screen_power_seen()
@@ -4234,6 +4264,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 verb = POWER_WORDS.get(action, ("do that",))[0].lower()
                 if action == "suspend" and self.sleep != "awake":
                     self.wake("suspend_failed", None)
+                self.sync_pairing()
                 self.say(f"The console couldn't {verb} right now.")
             else:
                 self.say(safe(msg.get("error") or "That didn't work.", 200))
@@ -4304,6 +4335,9 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         device = {"model": string(value.get("model")),
                   "warnings": [safe(w["summary"], 200) for w in dicts(value.get("hardware_warnings"))
                                if string(w.get("summary"))]}
+        audio = value.get("audio")
+        if isinstance(audio, dict):
+            device["bluetooth_audio"] = audio.get("bluetooth") is True
         if isinstance(names, list) and all(string(n) for n in names):
             device["power_button_names"] = names
         if isinstance(power, dict) and isinstance(power.get("can_firmware_setup"), bool):
@@ -4646,7 +4680,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         self.system.send(cmd="info")
         if self.has_library:
             self.sup.send(cmd="storage")  # what's free is on Storage's row
-        if section in ("controllers", "updates", "itch"):
+        if section in ("controllers", "updates", "itch", "sound"):
             self.section_shown()
 
     def section(self):
@@ -4663,7 +4697,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             self.sup.send(cmd="update_status")
         elif what == "about":
             self.system.send(cmd="info")  # uptime and temperature, as they are now
-        elif what == "controllers":
+        elif what == "controllers" or (what == "sound" and self.audio_supported()):
             self.bt.send(cmd="list")
         elif what == "storage" and self.has_library:
             self.sup.send(cmd="storage")
@@ -4760,6 +4794,10 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             self.send_system("mute")
         elif what == "pair":
             self.open_pairing("menu")
+        elif what == "audiopair":
+            self.open_audiopair()
+        elif what == "btaudio":
+            self.open_picker("btaudio", address=act[1])
         elif what == "order":
             self.open_order()
         elif what == "forget":
@@ -4784,8 +4822,8 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 self.choose_network(act[1], "settings")
 
     def bt_name(self, address):
-        pad = next((p for p in self.bt_pads if p["address"] == address), {})
-        return safe(pad.get("name") or address, 60)
+        device = next((p for p in self.bt_pads + self.bt_audio if p["address"] == address), {})
+        return safe(device.get("name") or address, 60)
 
     # Lists over Settings, chosen from as the power menu is: the TV's modes
     # (a TV can offer 44, and listed in Display they would push other
@@ -4833,6 +4871,8 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
         if kind == "stick_lights_mode":
             modes = (self.sys.get("stick_lights") or {}).get("modes") or ()
             return [(m, STICK_LIGHT_MODES.get(m, m.capitalize()), "") for m in modes]
+        if kind == "btaudio":
+            return self.audio_picker_items((self.picker or {}).get("address"))
         if kind == "pad":
             p = self.picker or {}
             items = [("test", "Test", "")] if self.pad_by_key(p.get("key")) else []
@@ -4877,7 +4917,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             return sl.get("color") if sl.get("enabled") else "off"
         if kind == "stick_lights_mode":
             return (self.sys.get("stick_lights") or {}).get("mode")
-        if kind in ("pad", "net"):
+        if kind in ("pad", "net", "btaudio"):
             return None
         if kind in ("tzregion", "tzcity"):
             return self.tz_chosen(kind)
@@ -4984,8 +5024,12 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                 self.open_wifipass(p["ssid"], "settings")
             elif p["kind"] == "net":
                 self.ask_forget_net(p["ssid"])
-            elif p["kind"] == "pad":
+            elif p["kind"] == "btaudio" and chosen != "forget":
+                self.audio_action(chosen, p["address"])
+            elif p["kind"] in ("pad", "btaudio"):
                 self.confirm = {"cmd": "forget", "id": p["address"], "name": self.bt_name(p["address"])}
+                if p["kind"] == "btaudio":
+                    self.confirm["audio"] = True
                 self.log("confirm_open", cmd="forget", id=p["address"])
             else:
                 self.send_system("set_mode", mode=chosen, output=self.output()["name"])
@@ -5006,7 +5050,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
             return "Stick lights"
         if p.get("kind") == "stick_lights_mode":
             return "Stick lights effect"
-        if p.get("kind") == "pad":
+        if p.get("kind") in ("pad", "btaudio"):
             return self.bt_name(p.get("address"))
         if p.get("kind") == "net":
             return safe(p.get("ssid") or "", 64)
@@ -5157,7 +5201,7 @@ class Console(Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup
                        R("choice", "Mute", "", ("mute",), muted)])]
         if s.get("output"):
             out.append(G("Output", [R("info", s["output"])]))
-        return out
+        return out + self.audio_groups()
 
     def controller_groups(self):
         """Pair a controller, then the pads: those playing by player
