@@ -30,7 +30,7 @@ def resolve_names(request, profiles):
     return result
 
 
-def assignments(request, slots, profiles, active, limit):
+def assignments(request, slots, profiles, active, limit, *, require_keys=False):
     connected = {s: slots[str(s)]["key"] for s in range(4)
                  if slots.get(str(s), {}).get("connected", False)}
     if request is None:
@@ -49,7 +49,9 @@ def assignments(request, slots, profiles, active, limit):
                                 or any(p["profile"] == pid for p in result)):
             raise InvalidPlayers("Choose an available profile.")
         key = connected.get(slot)
+        # Keyboard-only confirmation must not silently take a newly connected pad.
         if (("key" in entry and (not key or entry["key"] != key))
+                or require_keys and key and "key" not in entry
                 or key and any(p["key"] == key for p in result)):
             raise InvalidPlayers("Check the controllers and try again.", "pads_changed")
         result.append(dict(slot=slot, key=key, profile=pid))
@@ -57,10 +59,15 @@ def assignments(request, slots, profiles, active, limit):
 
 
 class Session:
-    def __init__(self, request, slots, profiles, active, limit):
+    def __init__(self, request, slots, profiles, active, limit, *, spare_keys=None):
+        if spare_keys is not None and (
+                request is None or not isinstance(spare_keys, list) or len(spare_keys) > 4
+                or not all(isinstance(k, str) and 1 <= len(k) <= 256 for k in spare_keys)):
+            raise InvalidPlayers("Invalid spare controllers.")
         self.profiles = {p["id"]: p for p in profiles}  # names and avatars frozen at launch
         self.limit = min(4, limit)
-        self.players = assignments(request, slots, self.profiles, active, self.limit)
+        self.players = assignments(request, slots, self.profiles, active, self.limit,
+                                   require_keys=spare_keys is not None)
         self.primary = next(iter(self.participants), None)
         self.generation = 1
         self.pending = []  # FIFO of keys; unassigned also includes spares and dismissed pads
@@ -73,7 +80,11 @@ class Session:
         self.accepting = set()  # wait for udev before thawing
         for s in range(4):
             pad = slots.get(str(s))
-            if pad and pad["connected"] and pad["key"] not in self.assigned.values() and not self.full:
+            if not pad or not pad["connected"] or pad["key"] in self.assigned.values() or self.full:
+                continue
+            # Only suppress pads the picker actually showed at confirmation.
+            # Older clients and CLI launches use the current slot snapshot.
+            if spare_keys is None or pad["key"] in spare_keys:
                 self.unassigned[pad["key"]] = {"key": pad["key"]}
                 self.dismissed.add(pad["key"])
 

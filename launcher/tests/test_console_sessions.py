@@ -36,6 +36,7 @@ class Players(Base):
         self.assertIn("another controller", c.session_view()["hint"])
         self.tap("p0", "confirm")
         self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile="jo", key="p0")])
+        self.assertEqual(c.launch_cmd["spare_keys"], [])
         self.assertEqual(c.profile, "sam")
         self.assertNotIn("players", self.kinds("play")[-1])
         c.send_launch()
@@ -45,6 +46,7 @@ class Players(Base):
         self.assertIn("Controllers changed", c.toasts_said[-1])
         self.press("right", "right", "confirm")
         self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile=None)])
+        self.assertEqual(c.launch_cmd["spare_keys"], [])
 
     def test_hotplug_and_spare_pad_do_not_block_lock_in(self):
         c = self.ready()
@@ -62,6 +64,10 @@ class Players(Base):
         self.tap("p0", "back", "right", "confirm", "confirm")
         self.assertEqual(c.launch_cmd["players"], [dict(key="p0", slot=0, profile=None),
                                                    dict(key="p2", slot=2, profile="sam")])
+        self.pads("p0", "p1", "p2", "late")
+        c.send_launch()
+        self.assertEqual(self.sup.last("launch")["spare_keys"], ["p1"])
+        self.assertNotIn("spare_keys", self.kinds("play")[-1])
 
     def test_solo_after_disconnect_or_failed_launch_can_move_and_cancel(self):
         c = self.ready()
@@ -143,7 +149,7 @@ class Players(Base):
         c.send_launch()
         cmd = self.sup.last("parental_play_once")
         self.assertEqual(cmd, dict(cmd="parental_play_once", token="grant", id=rec["id"], tag="v1",
-                                   asset_id=7, players=[dict(slot=0, key="p0", profile="sam")]))
+                                   asset_id=7, players=[dict(slot=0, key="p0", profile="sam")], spare_keys=[]))
         self.assertNotIn("grant", repr(self.logged))
         c.on_sup(dict(reply_to="parental_play_once", ok=False, error="pads_changed"))
         self.press("back")

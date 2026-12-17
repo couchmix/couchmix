@@ -1917,7 +1917,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return
         self.launch_cmd = cmd
         self.begin_launch({"game": cmd.get("game") or cmd.get("id")})
-        self.log("play", **{k: v for k, v in cmd.items() if k not in ("cmd", "token", "players")})
+        self.log("play", **{k: v for k, v in cmd.items() if k not in ("cmd", "token", "players", "spare_keys")})
         self.check_sleep()
 
     def begin_launch(self, what):

@@ -151,7 +151,10 @@ class SessionPlayers:
             controls = f"{confirm}  Join      {back}  Not now"
             hint = f"{self.waiting} more waiting" if self.waiting else ""
         else:
-            controls = f"{confirm}  Join      {back}  Done" if self.slots else f"{back}  Done"
+            # Home offers one player number to whichever controller confirms first.
+            controls = f"{back}  Done"
+            if self.slots:
+                controls = f"{confirm}  Join as P{min(self.slots.values()) + 1}      {controls}"
             hint = ("All players are in" if len(self.joined) >= self.capacity else
                     "Connect another controller to join" if not self.slots else "")
         return dict(mode=self.mode, cards=cards, columns=self.columns, controls=controls, hint=hint,
@@ -257,7 +260,10 @@ class SessionScreens:
         if result == "cancel":
             self.set_screen(grid.back)
         elif result == "launch":
-            self.play(dict(grid.command, players=grid.players()))
+            # Capture the spares now. A pad that wakes while the launcher
+            # clears its window still needs to get a join prompt.
+            spares = [k for k in grid.slots if k and k not in grid.locked]
+            self.play(dict(grid.command, players=grid.players(), spare_keys=spares))
             if len(grid.slots) == 1:
                 grid.locked.clear()
         elif isinstance(result, str):

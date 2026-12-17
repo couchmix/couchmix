@@ -410,7 +410,8 @@ class ParentalControls:
             if self.owner or not identity(msg) or self.sup.updates.blocked():
                 self.end(conn)
                 return INVALID
-            result = self.sup.launch(msg["id"], conn=conn, once=identity(msg), players=msg.get("players"))
+            result = self.sup.launch(msg["id"], conn=conn, once=identity(msg),
+                                     players=msg.get("players"), spare_keys=msg.get("spare_keys"))
             if not result or result.get("error") != "pads_changed":
                 self.end(conn)
             return result

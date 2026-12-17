@@ -981,7 +981,8 @@ class Supervisor:
         self.broadcast(ev)
         return {"ok": False, "reason": reason, "detail": detail}
 
-    def launch(self, game, conn=None, *, once=None, watch=None, players=None, dev_players=None):
+    def launch(self, game, conn=None, *, once=None, watch=None, players=None, dev_players=None,
+               spare_keys=None):
         """Hold the installation stable through startup and its files until exit."""
         with self.lock:
             if self.game:
@@ -1031,7 +1032,8 @@ class Supervisor:
                         raise InvalidPlayers("--players requires a multi-profile Local Dev game.")
                     players = resolve_names(dev_players, store.profiles())
                 if header.multi_profile:
-                    session = Session(players, self.slots, store.profiles(), profile, header.players)
+                    session = Session(players, self.slots, store.profiles(), profile, header.players,
+                                      spare_keys=spare_keys)
                 elif players is not None:
                     default = assignments(players, self.slots, {profile}, profile, 1)
                     if default[0]["slot"] != 0 or default[0]["profile"] != profile:
@@ -3130,7 +3132,7 @@ class Supervisor:
             return {"ok": False, "error": "system_update_in_progress"}
         if cmd == "launch":
             return self.launch(msg.get("game") or msg.get("id"), conn=conn, players=msg.get("players"),
-                               dev_players=msg.get("dev_players"))
+                               dev_players=msg.get("dev_players"), spare_keys=msg.get("spare_keys"))
         if cmd in ("pad_join_pending", "pad_join_cancelled", "pad_accepted", "assign_player", "dismiss_pad_join"):
             return self.session_command(cmd, msg)
         if cmd == "pads_ready":

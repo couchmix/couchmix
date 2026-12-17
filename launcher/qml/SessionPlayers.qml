@@ -51,6 +51,9 @@ Item {
     component Badge: Rectangle {
         required property int slot
         property bool locked: false
+        // At Home any spare can take the next slot. Its color identifies
+        // the cursor until the player number is known.
+        readonly property bool unassigned: picker.info.mode === "home" && picker.pads.length > 1 && !locked
         color: picker.colors[slot]
         width: (locked ? 74 : 52) * picker.u
         height: 38 * picker.u
@@ -58,11 +61,21 @@ Item {
         border.color: Theme.ground
         border.width: 2 * picker.u
         Label {
+            id: number
+            visible: !parent.unassigned
             anchors.centerIn: parent
             text: "P" + (parent.slot + 1) + (parent.locked ? " ✓" : "")
             color: Theme.light ? "white" : "#0c1221"
             font.pixelSize: 22 * picker.u
             font.weight: Theme.bold
+        }
+        Icon {
+            visible: parent.unassigned
+            anchors.centerIn: parent
+            width: 28 * picker.u
+            height: width
+            color: number.color
+            path: Theme.icons.pad
         }
     }
 

@@ -229,6 +229,18 @@ class Leds(unittest.TestCase):
         self.assertTrue(ci.set_pad_leds("event5", 1, root=root))
         self.assertEqual(self.lit(base), ["white:player-2", "white:player-4"])
 
+    def test_unassigned_pads_lose_player_lights_but_keep_the_home_light(self):
+        dev = "0005:057E:2009.0003"
+        names = [f"{dev}:green:player-{i}" for i in range(1, 5)] + [f"{dev}:blue:player-5"]
+        root, base = self.pad(names, lit=[names[1], names[-1]])
+        self.assertTrue(ci.set_pad_leds("event5", None, root=root))
+        self.assertEqual(self.lit(base), ["blue:player-5"])
+
+        colors = [f"0005:054C:05C4.0002:{c}" for c in ("red", "green", "blue")]
+        root, base = self.pad(colors, lit=colors)
+        self.assertTrue(ci.set_pad_leds("event5", None, root=root))
+        self.assertEqual(self.lit(base), [])
+
     def test_only_a_change_is_written(self):
         dev = "0005:057E:2009.0003"
         root, base = self.pad([f"{dev}:green:player-{i}" for i in range(1, 5)], lit=[f"{dev}:green:player-1"])
@@ -1525,6 +1537,40 @@ class ServiceTest(unittest.TestCase):
         self.until(lambda: ("closed", 1) in made)
         self.assertEqual(os.listdir(pads_dir), [])
         self.assertEqual([r["kind"] for r in self.logged() if r["kind"] == "pads_ready"], ["pads_ready"])
+
+    def test_session_clears_lights_on_spares_and_waiting_pads_until_they_get_a_slot(self):
+        self.clones()
+        self.start()
+        shown = {}
+
+        def connect(i):
+            self.svc.pad_added(ci.Pad(i, None, f"pad-{i}", f"event-{i}", "Pad", 8, True))
+
+        def show(node, slot):
+            shown[node] = slot
+            return True
+
+        with patch.object(ci, "set_pad_leds", show):
+            connect(10)
+            connect(11)
+            self.assertEqual(shown, {"event-10": 0, "event-11": 1})
+            self.sup.send({"event": "state", "state": "launching", "pad_session": "launch",
+                           "gate_new_pads": True, "assigned_slots": {"0": "pad-10"},
+                           "waiting_keys": ["pad-11"], "max_players": 2})
+            self.until(lambda: self.sup.sent("pads_ready"))
+            self.assertIsNone(shown["event-11"])
+            self.sup.set_state("running")
+            self.until(lambda: self.svc.state == "running")
+            connect(12)
+            self.assertIsNone(shown["event-12"], "a new pad may have kernel-assigned lights")
+            self.sup.set_state("paused")
+            self.until(lambda: self.svc.state == "paused")
+            self.sup.send({"event": "accept_pad", "key": "pad-12", "slot": 1, "pad_session": "launch"})
+            self.until(lambda: self.sup.sent("pad_accepted"))
+            self.assertEqual(shown, {"event-10": 0, "event-11": None, "event-12": 1})
+            self.sup.set_state("idle")
+            self.until(lambda: self.svc.state == "idle")
+            self.assertEqual(shown, {"event-10": 0, "event-11": 2, "event-12": 1})
 
     def test_session_gates_new_pads_and_restores_existing_slots(self):
         made, _ = self.clones()

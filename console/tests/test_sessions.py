@@ -72,6 +72,30 @@ class Sessions(SessionBase):
                 self.assertEqual(self.ok("status")["state"], "idle")
         self.assertEqual(self.starts(), [])
 
+    def test_only_spares_visible_at_confirmation_skip_the_join_prompt(self):
+        self.ok("add_profile", name="Leo")
+        # The picker showed A and C. B woke before the launch request arrived.
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B", "2": "pad-C"})
+        self.start(players=[dict(slot=0, key="pad-A", profile="default")], spare_keys=["pad-C"])
+        self.assertEqual(self.ok("status")["waiting_keys"], ["pad-C"])
+        self.ok("pad_join_pending", key="pad-C")
+        self.assertEqual(self.ok("status")["state"], "running")
+        self.ok("pad_join_pending", key="pad-B")
+        self.assertEqual(self.ok("status")["pending_pad"]["key"], "pad-B")
+        self.stop()
+
+    def test_keyboard_launch_cannot_take_a_pad_that_woke_after_confirmation(self):
+        players = [dict(slot=0, profile="default")]
+        for spares in ("pad-C", [None], [""] * 5):
+            result = self.c.call("launch", id=self.game_id, players=players, spare_keys=spares)
+            self.assertEqual(result["error"], "bad_request")
+        result = self.c.call("launch", id=self.game_id, players=players, spare_keys=[])
+        self.assertEqual(result["error"], "pads_changed")
+        self.ok("set_pads", pads={})
+        self.start(players=players, spare_keys=[])
+        self.assertEqual(self.ok("status")["assigned_slots"], {"0": None})
+        self.stop()
+
     def test_resume_waits_for_auto_join_without_a_picker(self):
         self.start()
         self.assertEqual(self.c.call("assign_player", key="early", profile=None)["error"], "bad_request")

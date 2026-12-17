@@ -505,8 +505,8 @@ def write_led(path, value):
 
 
 def set_pad_leds(node, slot, root="/sys/class/input"):
-    """Show the pad's player number on its LEDs. Needs the udev rule in
-    the image builder; without it the kernel's own numbering stays."""
+    """Show the pad's player number or clear it for an unassigned pad.
+    Without the image's udev rule the kernel's own numbering stays."""
     if not node:
         return False
     base = f"{root}/{node}/device/device/leds"
@@ -516,13 +516,15 @@ def set_pad_leds(node, slot, root="/sys/class/input"):
         return False
     players = player_leds(leds)
     ok = False
-    if players and len(players) in PLAYER_LEDS and slot < len(PLAYER_LEDS[len(players)]):
-        lit = PLAYER_LEDS[len(players)][slot]
+    patterns = PLAYER_LEDS.get(len(players))
+    if patterns and (slot is None or slot < len(patterns)):
+        lit = () if slot is None else patterns[slot]
         for i, led in enumerate(players, 1):
             ok = write_led(f"{base}/{led}/brightness", 1 if i in lit else 0) or ok
     colors = {l.rsplit(":", 1)[-1]: l for l in leds if l.rsplit(":", 1)[-1] in ("red", "green", "blue")}
-    if len(colors) == 3 and slot < len(LIGHTBAR):
-        for name, v in zip(("red", "green", "blue"), LIGHTBAR[slot]):
+    if len(colors) == 3 and (slot is None or slot < len(LIGHTBAR)):
+        color = (0, 0, 0) if slot is None else LIGHTBAR[slot]
+        for name, v in zip(("red", "green", "blue"), color):
             ok = write_led(f"{base}/{colors[name]}/brightness", v) or ok
     return ok
 
@@ -1045,7 +1047,7 @@ class Pad:
         self.buttons = LAYOUT_BUTTONS.get(layout, BUTTONS)  # SDL button -> action
         self.identity = {}  # SDL's type, vendor and product, for the log
         self.fd = None  # our own read-only handle on its event node, to wake on
-        self.shown = None  # the slot its LEDs show
+        self.shown = -1  # LED slot, initially unknown (kernel default). None means cleared.
         self.battery = None
         # Its first 30 s: input reports read from its node, and presses,
         # logged at REPORT_CHECKS (Service.check_reports).
@@ -1323,7 +1325,10 @@ class Service:
         slot_of = self.slots.of if self.ordered and self.state == "paused" else self.slot_of
         for p in self.pads.values():
             slot = slot_of(p.key)
-            if slot is not None and p.shown != slot and set_pad_leds(p.node, slot):
+            # A spare's library number can belong to someone else in this game.
+            if slot is None and not self.gate_new_pads:
+                continue
+            if p.shown != slot and set_pad_leds(p.node, slot):
                 p.shown = slot
                 self.log("pad_leds", key=p.key, slot=slot)
 
