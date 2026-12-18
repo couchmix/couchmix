@@ -256,7 +256,6 @@ class BuildIntegrationTests(unittest.TestCase):
             self.assertEqual(re.findall(r'href="([^"]+)"[^>]*aria-label="Couchmix on ([^"]+)"', brand), [
                 (root + "discord/", "Discord"),
                 (github, "GitHub"),
-                ("https://www.reddit.com/r/couchmix", "Reddit"),
             ])
             self.assertEqual(re.findall(r"<h2>(.*?)</h2>", nav), ["Devices", "Project"])
             devices, project = nav.split("<h2>Project</h2>")
@@ -629,6 +628,11 @@ class SeoTests(unittest.TestCase):
                 org = by_type["Organization"][0]
                 self.assertEqual(org["legalName"], "Weldloop LLC")
                 self.assertEqual(org["logo"]["url"], f"{self.SITE_URL}assets/apple-touch-icon.png")
+                self.assertCountEqual(org["sameAs"], [
+                    "https://github.com/couchmix/couchmix",
+                    build.DEVELOPER_URL,
+                    build.DISCORD_INVITE_URL,
+                ])
                 if url != self.SITE_URL:
                     self.assertIn("BreadcrumbList", by_type)
                     crumbs = by_type["BreadcrumbList"][0]["itemListElement"]

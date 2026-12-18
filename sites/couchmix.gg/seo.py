@@ -5,7 +5,6 @@ import re
 from xml.sax.saxutils import escape as xml_escape
 
 GITHUB_URL = "https://github.com/couchmix/couchmix"
-REDDIT_URL = "https://www.reddit.com/r/couchmix"
 LICENSE_URL = f"{GITHUB_URL}/blob/main/LICENSE"
 RELEASES_URL = f"{GITHUB_URL}/releases/latest"
 
@@ -82,7 +81,6 @@ def _organization_node(site_url, developer_url, discord_invite_url):
             GITHUB_URL,
             developer_url,
             discord_invite_url,
-            REDDIT_URL,
         ],
     }
 
