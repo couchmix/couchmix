@@ -17,29 +17,28 @@ on:
         default: true
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pages: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
           filter: blob:none
-          persist-credentials: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_offers) }}
+          persist-credentials: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.refresh_offers)) }}
 
       - id: pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Set up website build environment
         run: |
@@ -65,20 +64,65 @@ jobs:
           "$RUNNER_TEMP/website-venv/bin/python" sites/couchmix.gg/build.py "${args[@]}"
 
       - name: Commit refreshed offers
-        if: ${{ steps.refresh.outcome == 'success' }}
+        if: ${{ steps.refresh.outcome == 'success' && github.ref == 'refs/heads/main' }}
         run: |
           if ! git diff --quiet -- sites/couchmix.gg/offers.json; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git add -- sites/couchmix.gg/offers.json
             git commit -m "Refresh website shop offers"
-            # Push with GITHUB_TOKEN does not trigger push workflows; this job deploys Pages directly below.
+            # Push with GITHUB_TOKEN does not trigger push workflows; the deploy job publishes the Pages artifact built here.
             git push origin HEAD:main || echo "::warning::Could not push refreshed offers back to main; deploying refreshed Pages artifact anyway."
           fi
 
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: sites/couchmix.gg/dist
+          include-hidden-files: true
 
-      - id: deployment
-        uses: actions/deploy-pages@v4
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url || steps.deployment_retry_3.outputs.page_url }}
+    steps:
+      # Work around actions/deploy-pages#451: GitHub's artifact listing can lag behind
+      # upload finalization even across jobs. Retry only deploy-pages, never the upload.
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait before retrying Pages deployment (1/3)
+        if: steps.deployment.outcome == 'failure'
+        run: sleep 5
+
+      - name: Deploy to GitHub Pages (retry 1)
+        id: deployment_retry_1
+        if: steps.deployment.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait before retrying Pages deployment (2/3)
+        if: steps.deployment_retry_1.outcome == 'failure'
+        run: sleep 15
+
+      - name: Deploy to GitHub Pages (retry 2)
+        id: deployment_retry_2
+        if: steps.deployment_retry_1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+        continue-on-error: true
+
+      - name: Wait before retrying Pages deployment (3/3)
+        if: steps.deployment_retry_2.outcome == 'failure'
+        run: sleep 45
+
+      - name: Deploy to GitHub Pages (retry 3)
+        id: deployment_retry_3
+        if: steps.deployment_retry_2.outcome == 'failure'
+        uses: actions/deploy-pages@v5
