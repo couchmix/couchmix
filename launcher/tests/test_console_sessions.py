@@ -120,6 +120,14 @@ class Players(Base):
         c.on_sup(state)
         c.close_pairing("home")
         c.resume_pending = True
+        c.on_sup(dict(state, waiting_for_pads=True))
+        self.assertEqual(c.look(), "clear")
+        self.press("home")
+        self.assertEqual(self.sup.last("home"), dict(cmd="home"))
+        c.on_sup(state)
+        self.assertFalse(c.resume_pending)
+        self.assertEqual(c.look(), "content")
+        c.resume_pending = True
         c.on_sup(dict(state, pause_reason="player_join", pending_pads=[]))
         c.on_sup(state)
         self.assertFalse(c.resume_pending)

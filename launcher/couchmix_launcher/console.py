@@ -788,7 +788,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 return "overlay"
             # Home, with the game suspended (and while a switch closes it,
             # until the launch).
-            return "clear" if self.resume_pending else "content"
+            return "clear" if self.resume_pending or self.session_state.get("waiting_for_pads") else "content"
         if self.launch_cmd or self.launch_waiting:
             return starting
         return "content"
@@ -889,7 +889,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if action == "home":  # from the keyboard or the power button
             self.cancel_itch()
             self.log("home_press", source=source, state=self.state)
-            if self.state in GAME_FRONT or self.look() == "overlay":
+            if self.state in GAME_FRONT or self.look() == "overlay" or self.session_state.get("waiting_for_pads"):
                 self.sup.send(cmd="home")
             elif self.state == "paused" and not self.quitting():
                 # Not while it closes (Close game, or a switch): that quit

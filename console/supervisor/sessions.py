@@ -152,6 +152,7 @@ class Session:
         jail.write_session(self.snapshot(addition))
         self.generation += 1
         self.players.append(addition)
+        self.players.sort(key=lambda p: p["slot"])
         self.drop(key)
         self.dismissed.discard(key)
         if self.full:

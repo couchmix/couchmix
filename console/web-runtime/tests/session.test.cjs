@@ -38,7 +38,7 @@ function setup(t) {
 test('session snapshots only expose player fields, enforce slots and pin primary', t => {
   const {file, options, game, replace} = setup(t)
   assert.deepEqual(game.slugs, ['fox'])
-  replace({...initial, generation: 2, players: [{...chris, key: 'private'}, guest, leo]})
+  replace({...initial, generation: 2, players: [{...chris, key: 'private'}, guest, {...leo, avatar: 'star', avatar_index: 32}]})
   game.refresh()
   assert.ok(Object.isFrozen(game.current))
   assert.ok(Object.isFrozen(game.current.players))
@@ -46,6 +46,8 @@ test('session snapshots only expose player fields, enforce slots and pin primary
   assert.deepEqual(game.current.players[0], {slot: 1, kind: 'profile', id: 'p1', name: 'Chris',
     avatar: 'fox', avatarIndex: 0, avatarUrl: '/__couchmix/avatars/fox.png'})
   assert.equal(game.current.players[1].avatarUrl, null)
+  assert.deepEqual(game.current.players[2], {slot: 0, kind: 'profile', id: 'p2', name: 'Leo',
+    avatar: 'star', avatarIndex: 32, avatarUrl: null})
   replace(initial)
   game.refresh()
   assert.equal(game.current.generation, 2)
@@ -62,7 +64,7 @@ test('invalid snapshots are rejected before granting storage', t => {
   for (const invalid of [
     {version: 2}, {generation: -1}, {generation: 1.5}, {primary_profile: 'unknown'}, {players: []},
     {players: [chris, {...leo, slot: 1}]}, {players: [chris, {...leo, id: 'p1'}]},
-    ...[{id: '../p2'}, {id: 'p/2'}, {id: null}, {avatar: '../fox'}, {avatar_index: 32},
+    ...[{id: '../p2'}, {id: 'p/2'}, {id: null}, {avatar: '../fox'}, {avatar_index: -1}, {avatar_index: 1.5},
       {slot: true}, {slot: 4}, {kind: 'guest'}, {name: 1}].map(fields => ({players: [chris, {...leo, ...fields}]})),
   ]) {
     replace({...initial, ...invalid})

@@ -54,6 +54,7 @@ class Sessions(SessionBase):
         self.assertNotEqual(before, self.path.stat().st_ino)
         snap = json.loads(self.path.read_bytes())
         self.assertEqual((snap["generation"], snap["players"][1]["kind"]), (2, "guest"))
+        self.assertEqual([p["slot"] for p in self.ok("status")["session_players"]], [0, 1, 2])
         self.assertEqual(self.ok("status")["state"], "running")
         self.assertFalse(self.c.events("state", mark, state="paused"))
         self.stop()

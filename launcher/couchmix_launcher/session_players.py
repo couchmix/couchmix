@@ -34,7 +34,9 @@ def session_state(msg):
     pending = pad_keys(msg.get("pending_pads"))
     return dict(mounted_profiles=mounted, session_players=joined, max_players=limit(msg.get("max_players")),
                 internet=msg.get("internet") is True, pending=pending,
-                unassigned=pad_keys(msg.get("unassigned_pads")) or pending, overlay=msg.get("pause_reason") == "player_join")
+                unassigned=pad_keys(msg.get("unassigned_pads")) or pending,
+                overlay=msg.get("pause_reason") == "player_join",
+                waiting_for_pads=msg.get("waiting_for_pads") is True)
 
 
 class SessionPlayers:
@@ -230,7 +232,10 @@ class SessionScreens:
             for player in state.get("session_players", ()):
                 if player.get("key") and player.get("profile"):
                     self.pad_profiles[player["key"]] = player["profile"]
-        if msg.get("waiting_for_pads") or self.session_state.get("overlay") and not state.get("overlay"):
+        prev = self.session_state
+        waiting = state.get("waiting_for_pads")
+        if ((prev.get("waiting_for_pads") or prev.get("overlay"))
+                and not waiting and not state.get("overlay")):
             self.resume_pending = False
         self.session_state = state if self.state == "paused" else {}
         grid = self.session_grid

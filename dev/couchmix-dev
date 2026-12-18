@@ -1002,8 +1002,9 @@ def play(agent, project, reset=False, *, players=None, reset_shared=False):
     if reset or reset_shared:
         require_full(agent.target, "Resetting a save")
     status = checked(agent, "status")
-    if players and not status.get("multi_profile_sessions"):
-        raise Fail("Update the console before using --players.")
+    if (players or reset_shared) and not status.get("multi_profile_sessions"):
+        flag = "--players" if players else "--reset-shared-save"
+        raise Fail(f"Update the console before using {flag}.")
     if status.get("state") != "idle":
         if development(agent.target) and (status.get("game") != project.game
                                          or getattr(agent, "playtest", None) != project.game):

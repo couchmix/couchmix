@@ -307,9 +307,11 @@ class DirectoryDeployment(unittest.TestCase):
         self.assertEqual(self.server.commands[-3:], ["status", "clear_shared_save", "launch"])
         self.assertEqual(self.server.cleared_shared, "dev:star-haul")
         self.server.legacy = True
-        with self.assertRaisesRegex(cmdev.Fail, "Update the console"):
+        with self.assertRaisesRegex(cmdev.Fail, "Update the console.*--players"):
             cmdev.play(self.agent, self.project, players=cmdev.player_spec("1:Chris"), reset_shared=True)
-        self.assertEqual(self.server.commands[-2:], ["launch", "status"])
+        with self.assertRaisesRegex(cmdev.Fail, "Update the console.*--reset-shared-save"):
+            cmdev.play(self.agent, self.project, reset_shared=True)
+        self.assertEqual(self.server.commands[-3:], ["launch", "status", "status"])
         for bad in ("", "1", "2:", "1:A,1:B", "5:C", "a:B"):
             with self.assertRaises(cmdev.argparse.ArgumentTypeError):
                 cmdev.player_spec(bad)

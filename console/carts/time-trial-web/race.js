@@ -118,7 +118,9 @@ async function start() {
     addEventListener('gamepadconnected', ({gamepad}) => { if (gamepad.index < 4) guest(gamepad.index) })
   }
   addEventListener('keydown', event => {
-    if (!event.repeat) action(lanes.get(0), {Space: 0, KeyR: 1, ArrowLeft: 14, ArrowRight: 15}[event.code])
+    if (event.repeat) return
+    const first = [...lanes.entries()].sort((a, b) => a[0] - b[0])[0]?.[1]
+    action(first, {Space: 0, KeyR: 1, ArrowLeft: 14, ArrowRight: 15}[event.code])
   })
   leaderboard()
   requestAnimationFrame(frame)

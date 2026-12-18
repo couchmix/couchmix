@@ -35,7 +35,7 @@ function snapshot(data, slugs) {
     } else {
       if (kind !== 'profile' || typeof id !== 'string' || !profileId.test(id) || ids.has(id) ||
           typeof name !== 'string' || typeof slug !== 'string' || !avatar.test(slug) ||
-          !Number.isInteger(avatarIndex) || avatarIndex < 0 || avatarIndex >= 32) throw new Error('Invalid player')
+          !Number.isInteger(avatarIndex) || avatarIndex < 0) throw new Error('Invalid player')
       ids.add(id)
     }
     // Never forward native paths, pad keys or arbitrary fields to the renderer.
