@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-18T13:59:31Z",
+  "updated_at": "2026-12-19T13:21:37Z",
   "fx_usd": {
-    "date": "2026-12-18",
+    "date": "2026-12-20",
     "rates": {
-      "CAD": 1.4438,
-      "CNY": 6.7017,
-      "EUR": 0.93373,
-      "GBP": 0.78197,
-      "HKD": 7.8394,
+      "CAD": 1.444,
+      "CNY": 6.7014,
+      "EUR": 0.93367,
+      "GBP": 0.78145,
+      "HKD": 7.8398,
       "USD": 1.0,
-      "VND": 26079.0
+      "VND": 26071.0
     }
   },
   "offers": {
@@ -25,7 +25,7 @@
       "price_usd": 259.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:ayn-odin-2-portal|AYN|Max · 16 GB / 1 TB": {
       "item_type": "device",
@@ -38,7 +38,7 @@
       "price_usd": 449.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:ayn-odin-2-portal|AYN|Pro · 12 GB / 512 GB": {
       "item_type": "device",
@@ -51,7 +51,7 @@
       "price_usd": 369.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|Amazon US|16 GB / 1 TB": {
       "item_type": "device",
@@ -85,12 +85,12 @@
       "retailer": "MINISFORUM CA",
       "variant": "16 GB / 1 TB",
       "url": "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287493365",
-      "price": 819.37,
+      "price": 818.48,
       "currency": "CAD",
-      "price_usd": 567.51,
+      "price_usd": 566.81,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM CA|16 GB / 500 GB": {
       "item_type": "device",
@@ -98,12 +98,12 @@
       "retailer": "MINISFORUM CA",
       "variant": "16 GB / 500 GB",
       "url": "https://store.minisforum.com/en-ca/products/minisforum-um780l-slim-mini-pc?variant=48786287427829",
-      "price": 702.1,
+      "price": 701.34,
       "currency": "CAD",
-      "price_usd": 486.29,
+      "price_usd": 485.69,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM DE|16 GB / 1 TB": {
       "item_type": "device",
@@ -113,10 +113,10 @@
       "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867399534",
       "price": 659.0,
       "currency": "EUR",
-      "price_usd": 705.77,
+      "price_usd": 705.82,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM DE|16 GB / 500 GB": {
       "item_type": "device",
@@ -126,10 +126,10 @@
       "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867366766",
       "price": 589.0,
       "currency": "EUR",
-      "price_usd": 630.8,
+      "price_usd": 630.84,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM UK|16 GB / 500 GB": {
       "item_type": "device",
@@ -139,10 +139,10 @@
       "url": "https://www.minisforum.uk/products/um780l-slim-minipc?variant=51837557735702",
       "price": 439.0,
       "currency": "GBP",
-      "price_usd": 561.4,
+      "price_usd": 561.78,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM US|16 GB / 1 TB": {
       "item_type": "device",
@@ -155,7 +155,7 @@
       "price_usd": 559.0,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM US|16 GB / 500 GB": {
       "item_type": "device",
@@ -168,7 +168,7 @@
       "price_usd": 479.0,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:raspberry-pi-5|Adafruit|4 GB": {
       "item_type": "device",
@@ -181,7 +181,7 @@
       "price_usd": 130.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:raspberry-pi-5|BerryBase|4 GB": {
       "item_type": "device",
@@ -191,10 +191,10 @@
       "url": "https://www.berrybase.de/raspberry-pi-5-4gb-ram",
       "price": 127.9,
       "currency": "EUR",
-      "price_usd": 136.98,
+      "price_usd": 136.99,
       "availability": "limited",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:raspberry-pi-5|CanaKit|4 GB": {
       "item_type": "device",
@@ -207,7 +207,7 @@
       "price_usd": 110.0,
       "availability": "unknown",
       "source": "opengraph",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:raspberry-pi-5|Pimoroni|4 GB": {
       "item_type": "device",
@@ -217,10 +217,10 @@
       "url": "https://shop.pimoroni.com/products/raspberry-pi-5?variant=41044580204627",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 135.04,
+      "price_usd": 135.13,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:raspberry-pi-5|The Pi Hut|4 GB": {
       "item_type": "device",
@@ -230,10 +230,10 @@
       "url": "https://thepihut.com/products/raspberry-pi-5?variant=42531604922563",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 135.04,
+      "price_usd": 135.13,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:rock-5c|ALLNET China|2 GB": {
       "item_type": "device",
@@ -246,7 +246,7 @@
       "price_usd": 99.99,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:rock-5c|Arace Tech|2 GB": {
       "item_type": "device",
@@ -259,7 +259,7 @@
       "price_usd": 69.0,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:rock-5c|ameriDroid|2 GB": {
       "item_type": "device",
@@ -272,7 +272,7 @@
       "price_usd": 108.95,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:rock-5c|ameriDroid|4 GB": {
       "item_type": "device",
@@ -285,7 +285,7 @@
       "price_usd": 220.95,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:rock-5c|ameriDroid|8 GB": {
       "item_type": "device",
@@ -298,7 +298,7 @@
       "price_usd": 249.95,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     },
     "device:wo-we-h7|wo-we|8 GB / 256 GB": {
       "item_type": "device",
@@ -311,7 +311,7 @@
       "price_usd": 239.99,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-18T13:59:31Z"
+      "checked_at": "2026-12-19T13:21:37Z"
     }
   }
 }
