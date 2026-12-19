@@ -32,6 +32,8 @@ struct rights {
 struct block {
     struct block *next;
     size_t capacity, allocated, used, sent, map_offset;
+    uint64_t registry_generation;
+    uint32_t global_name;
     unsigned nfds;
     uint8_t *data;
     int fds[];
@@ -42,7 +44,7 @@ struct endpoint {
     bool eof, shutdown;
     struct rights rights;
     size_t buffered, allocated;
-    unsigned queued_fds;
+    unsigned queued_fds, queued_globals;
     uint8_t input[MAX_MESSAGE];
     struct block *first, *last;
 };
@@ -68,6 +70,7 @@ struct object {
     struct object *next;
     uint32_t id, surface, toplevel, pointer, version;
     uint64_t pointer_generation; /* do not address a released or recycled wl_pointer */
+    uint64_t registry_generation; /* isolate queued wl_registry.global blocks per registry */
     struct output *output;
     enum iface type;
     bool attached, fullscreen, destroyed;
@@ -77,7 +80,7 @@ struct connection {
     struct endpoint end[SIDES];
     struct object *objects[BUCKETS];
     unsigned count, num_pings, toplevels, teardown_pings;
-    uint64_t next_pointer, teardown_at;
+    uint64_t next_pointer, next_registry, teardown_at;
     uint32_t synthetic_ping;
     bool had_toplevel, teardown_armed;
     struct ping *pings;
@@ -224,16 +227,21 @@ static void free_block(struct block *b)
 
 /* FDs are a separate FIFO in Wayland. Attach them to the first forwarded
  * bytes available after receipt (potentially before their consuming message).
- * Start a fresh block for each new ancillary batch to preserve ordering. */
-static bool enqueue(struct endpoint *e, const uint8_t *data, size_t size,
-                    struct rights *rights, bool map)
+ * Start a fresh block for each new ancillary batch to preserve ordering.
+ * Tagged wl_registry.global events also get dedicated blocks (without FDs)
+ * so a matching global_remove can cancel them before any byte is sent. */
+static bool enqueue_tagged(struct endpoint *e, const uint8_t *data, size_t size,
+                           struct rights *rights, bool map,
+                           uint64_t registry_generation, uint32_t global_name)
 {
     unsigned n = rights ? rights->count : 0;
     struct block *b = e->last;
-    if (!b || n || b->capacity - b->used < size) {
-        /* A descriptor batch needs its own sendmsg boundary, even on a tiny
-         * message. Charge the whole allocation and size such blocks exactly. */
-        size_t capacity = n || size > BLOCK_SIZE ? size : BLOCK_SIZE;
+    if (!b || n || registry_generation || b->registry_generation ||
+        b->capacity - b->used < size) {
+        /* A descriptor batch or cancellable global needs its own boundary,
+         * even on a tiny message. Charge the whole allocation and size such
+         * dedicated blocks exactly. */
+        size_t capacity = n || registry_generation || size > BLOCK_SIZE ? size : BLOCK_SIZE;
         size_t allocated = sizeof(*b) + n * sizeof(int) + capacity;
         if (allocated > MAX_QUEUE - e->allocated || n > MAX_QUEUED_FDS - e->queued_fds) {
             fprintf(stderr, "wlproxy: connection exceeded its pending Wayland data limit\n");
@@ -241,7 +249,13 @@ static bool enqueue(struct endpoint *e, const uint8_t *data, size_t size,
         }
         b = malloc(allocated);
         if (!b) return false;
-        *b = (struct block){.capacity = capacity, .allocated = allocated, .nfds = n};
+        *b = (struct block){
+            .capacity = capacity,
+            .allocated = allocated,
+            .registry_generation = registry_generation,
+            .global_name = global_name,
+            .nfds = n,
+        };
         b->data = (uint8_t *)(b->fds + n);
         if (n) {
             memcpy(b->fds, rights->fd, n * sizeof(int));
@@ -252,11 +266,52 @@ static bool enqueue(struct endpoint *e, const uint8_t *data, size_t size,
         e->last = b;
         e->allocated += b->allocated;
         e->queued_fds += n;
+        if (registry_generation) e->queued_globals++;
     }
     memcpy(b->data + b->used, data, size);
     b->used += size;
     if (map && !b->map_offset) b->map_offset = b->used;
     return true;
+}
+
+static bool enqueue(struct endpoint *e, const uint8_t *data, size_t size,
+                    struct rights *rights, bool map)
+{
+    return enqueue_tagged(e, data, size, rights, map, 0, 0);
+}
+
+/* Suppress a wl_registry.global_remove when its matching announcement is still
+ * completely unsent in the client queue. Globals that already started flushing
+ * (or were sent before freeze) are left alone so the client still sees remove.
+ * Merge the following plain block back into the preceding one when it fits so
+ * interleaved events between cancelled announcements cannot fragment MAX_QUEUE. */
+static bool cancel_global(struct endpoint *e, uint64_t registry_generation, uint32_t name)
+{
+    if (!e->queued_globals) return false;
+    struct block *prev = NULL;
+    for (struct block *b = e->first; b; prev = b, b = b->next) {
+        if (b->sent || b->registry_generation != registry_generation || b->global_name != name)
+            continue;
+        struct block *next = b->next;
+        if (prev) prev->next = next;
+        else e->first = next;
+        if (!next) e->last = prev;
+        e->allocated -= b->allocated;
+        e->queued_globals--;
+        free_block(b);
+        if (prev && next && !prev->registry_generation && !next->registry_generation &&
+            !prev->nfds && !next->nfds && !next->sent && !next->map_offset &&
+            next->used <= prev->capacity - prev->used) {
+            memcpy(prev->data + prev->used, next->data, next->used);
+            prev->used += next->used;
+            prev->next = next->next;
+            if (!next->next) e->last = prev;
+            e->allocated -= next->allocated;
+            free_block(next);
+        }
+        return true;
+    }
+    return false;
 }
 
 /* One bounded send per poll iteration, so a busy connection cannot starve
@@ -291,6 +346,7 @@ static bool flush(struct endpoint *e)
     }
     if (b->sent == b->used) {
         e->allocated -= b->allocated;
+        if (b->registry_generation) e->queued_globals--;
         e->first = b->next;
         if (!e->first) e->last = NULL;
         free_block(b);
@@ -459,7 +515,10 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
         if (!((type == WM_BASE || type == RETIRED_WM_BASE) && op == 3))
             *client_activity = true;
         if (type == DISPLAY && op == 1) {
-            if (size != 12 || !create(c, word(p + 8), REGISTRY)) return false;
+            if (size != 12) return false;
+            struct object *reg = create(c, word(p + 8), REGISTRY);
+            if (!reg) return false;
+            reg->registry_generation = ++c->next_registry;
         } else if (type == REGISTRY && op == 0) {
             if (!registry_message(c, p, size, true)) return false;
         } else if (type == COMPOSITOR && op == 0) {
@@ -552,6 +611,12 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
         forget(c, word(p + 8));
     } else if (type == REGISTRY && op == 0) {
         if (!registry_message(c, p, size, false)) return false;
+        return enqueue_tagged(to, p, size, NULL, false,
+                              o->registry_generation, word(p + 8));
+    } else if (type == REGISTRY && op == 1) {
+        if (size != 12) return false;
+        if (cancel_global(to, o->registry_generation, word(p + 8)))
+            return true;
     } else if (type == OUTPUT && o->output && (op == 1 || op == 2 || op == 3)) {
         return output_event(o, op, p, size, to, rights);
     } else if (hide_scale && ((type == SURFACE && op == 2) || (type == FRACTIONAL && op == 0))) {

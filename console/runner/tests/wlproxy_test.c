@@ -550,6 +550,257 @@ static void teardown_ping_test(const char *proxy)
     stop_proxy();
 }
 
+static size_t build_global(uint32_t *m, size_t max_words, uint32_t reg,
+                           uint32_t name, const char *iface, uint32_t version)
+{
+    uint32_t len = (uint32_t)strlen(iface) + 1;
+    uint32_t padded = (len + 3u) / 4u;
+    size_t nwords = 5 + padded;
+    assert(nwords <= max_words);
+    memset(m, 0, nwords * sizeof(uint32_t));
+    m[0] = reg;
+    m[1] = HEADER(0, nwords);
+    m[2] = name;
+    m[3] = len;
+    memcpy(&m[4], iface, len);
+    m[4 + padded] = version;
+    return nwords * sizeof(uint32_t);
+}
+
+static void emit_global(int server, uint32_t reg, uint32_t name,
+                        const char *iface, uint32_t version)
+{
+    uint32_t m[64];
+    size_t size = build_global(m, 64, reg, name, iface, version);
+    write_all(server, m, size);
+}
+
+static void expect_global(int client, uint32_t reg, uint32_t name,
+                          const char *iface, uint32_t version)
+{
+    uint32_t m[64];
+    size_t size = build_global(m, 64, reg, name, iface, version);
+    expect(client, m, size);
+}
+
+static void emit_global_remove(int server, uint32_t reg, uint32_t name)
+{
+    EMIT(server, reg, HEADER(1, 3), name);
+}
+
+static void expect_global_remove(int client, uint32_t reg, uint32_t name)
+{
+    expect(client, (uint32_t[]){reg, HEADER(1, 3), name}, 12);
+}
+
+static void expect_fd_frame(int fd, const void *expected, size_t size, int pipe_read_fd)
+{
+    uint8_t actual[256];
+    assert(size <= sizeof(actual));
+    struct iovec iov = {actual, size};
+    union { struct cmsghdr align; char bytes[CMSG_SPACE(sizeof(int))]; } ancillary = {.bytes = {0}};
+    struct msghdr msg = {.msg_iov = &iov, .msg_iovlen = 1, .msg_control = &ancillary,
+                         .msg_controllen = sizeof(ancillary)};
+    assert(recvmsg(fd, &msg, MSG_WAITALL) == (ssize_t)size);
+    assert(!memcmp(actual, expected, size));
+    struct cmsghdr *hdr = CMSG_FIRSTHDR(&msg);
+    assert(hdr && hdr->cmsg_level == SOL_SOCKET && hdr->cmsg_type == SCM_RIGHTS);
+    assert(hdr->cmsg_len == CMSG_LEN(sizeof(int)) && !CMSG_NXTHDR(&msg, hdr));
+    int received;
+    memcpy(&received, CMSG_DATA(hdr), sizeof(received));
+    write_all(received, "ok", 2);
+    close(received);
+    expect(pipe_read_fd, "ok", 2);
+    char byte;
+    assert(read(pipe_read_fd, &byte, 1) == 0); /* proxy released its copy */
+}
+
+static void registry_coalesce_test(const char *proxy, int policy)
+{
+    start(proxy, policy);
+    int client, server, other, other_server, drop, drop_server;
+    pair(&client, &server);
+    pair(&other, &other_server);
+    pair(&drop, &drop_server);
+    registry(client, server);
+    registry(other, other_server);
+    registry(drop, drop_server);
+
+    uint32_t expected_out_ver = policy ? 4 : 99;
+    /* Announce pre-freeze output 17 on client and other before freezing. */
+    emit_global(server, 2, 17, "wl_output", 99);
+    expect_global(client, 2, 17, "wl_output", expected_out_ver);
+    emit_global(other_server, 2, 17, "wl_output", 99);
+    expect_global(other, 2, 17, "wl_output", expected_out_ver);
+
+    /* Exact reported sequence while frozen:
+     *   remove 17 -> announce 19 -> remove 19 -> announce 20
+     * Remove 17 must survive; 19 must be suppressed completely; 20 must survive
+     * with policy version clamping intact. */
+    freeze_sync(server, client, 200);
+    emit_global_remove(server, 2, 17);
+    emit_global(server, 2, 19, "wl_output", 99);
+    EMIT(server, 4, HEADER(0, 3), 201); /* ping while frozen still answered */
+    expect(server, (uint32_t[]){4, HEADER(3, 3), 201}, 12);
+    emit_global_remove(server, 2, 19);
+    emit_global(server, 2, 20, "wl_output", 99);
+    /* Queue a tagged global on drop connection and disconnect it while frozen
+     * to verify clean teardown without affecting live connections. */
+    emit_global(drop_server, 2, 55, "wl_output", 4);
+    close(drop);
+    close(drop_server);
+    quiet(client);
+    write_all(control_fd, "T", 1);
+    expect_global_remove(client, 2, 17);
+    expect_global(client, 2, 20, "wl_output", expected_out_ver);
+    quiet(client);
+
+    /* Binding surviving output 20 keeps --hide-scale rewriting intact. */
+    uint32_t bind[9];
+    size_t gsize = build_global(bind, 9, 2, 20, "wl_output", 4);
+    assert(gsize == 32);
+    bind[1] = HEADER(0, 9);
+    bind[8] = 31;
+    send_frame(client, server, bind);
+    EMIT(server, 31, HEADER(1, 6), 3, 3840, 2160, 60000);
+    EMIT(server, 31, HEADER(3, 3), 2);
+    EMIT(server, 31, HEADER(2, 2));
+    expect(client, (uint32_t[]){31, HEADER(1, 6), 3, policy ? 1920 : 3840,
+                                policy ? 1080 : 2160, 60000,
+                                31, HEADER(3, 3), policy ? 1 : 2,
+                                31, HEADER(2, 2)}, 44);
+
+    /* Cycle 2: output 20 is now known to the client, so removing it must be
+     * delivered. Also verify multi-monitor survivors, ordering when a new
+     * output is announced before an old one is removed, interleaved events,
+     * and non-wl_output dynamic globals. */
+    freeze_sync(server, client, 202);
+    EMIT(server, 7, HEADER(0, 3), 501);
+    emit_global(server, 2, 21, "wl_output", 4);
+    emit_global(server, 2, 22, "wl_output", 4);
+    emit_global_remove(server, 2, 20);
+    emit_global(server, 2, 23, "wl_output", 4);
+    emit_global_remove(server, 2, 22);
+    EMIT(server, 7, HEADER(0, 3), 502);
+    emit_global(server, 2, 24, "wl_seat", 7);
+    emit_global_remove(server, 2, 24);
+    emit_global(server, 2, 25, "wl_seat", 7);
+    quiet(client);
+    write_all(control_fd, "T", 1);
+    expect(client, (uint32_t[]){7, HEADER(0, 3), 501}, 12);
+    expect_global(client, 2, 21, "wl_output", 4);
+    expect_global_remove(client, 2, 20);
+    expect_global(client, 2, 23, "wl_output", 4);
+    expect(client, (uint32_t[]){7, HEADER(0, 3), 502}, 12);
+    expect_global(client, 2, 25, "wl_seat", 7);
+    quiet(client);
+
+    /* Cycle 3: multiple registries on one connection (reg1=2 saw 21 already;
+     * reg2=30 has not yet seen 21) plus a separate connection sharing numeric
+     * registry ID 2. */
+    TRANSMIT(client, server, 1, HEADER(1, 3), 30); /* wl_display.get_registry(30) */
+    freeze_sync(server, client, 203);
+    emit_global_remove(server, 2, 21);
+    emit_global(server, 2, 26, "wl_output", 4);
+    emit_global_remove(server, 2, 26);
+    emit_global(server, 2, 27, "wl_output", 4);
+    /* On reg2, 21 arrived only while frozen so both 21 and 26 cancel out. */
+    emit_global(server, 30, 21, "wl_output", 4);
+    emit_global_remove(server, 30, 21);
+    emit_global(server, 30, 26, "wl_output", 4);
+    emit_global_remove(server, 30, 26);
+    emit_global(server, 30, 27, "wl_output", 4);
+    /* On the other connection (same numeric registry ID 2), 26 survives while 28 cancels. */
+    emit_global(other_server, 2, 26, "wl_output", 4);
+    emit_global(other_server, 2, 28, "wl_output", 4);
+    emit_global_remove(other_server, 2, 28);
+    quiet(client);
+    quiet(other);
+    write_all(control_fd, "T", 1);
+    expect_global_remove(client, 2, 21);
+    expect_global(client, 2, 27, "wl_output", 4);
+    expect_global(client, 30, 27, "wl_output", 4);
+    quiet(client);
+    expect_global(other, 2, 26, "wl_output", 4);
+    quiet(other);
+
+    /* Cycle 4: SCM_RIGHTS FDs sent alongside cancelled globals stay attached
+     * to the following forwarded messages in exact FIFO order. */
+    freeze_sync(server, client, 204);
+    int pipe1[2], pipe2[2];
+    assert(pipe(pipe1) == 0 && pipe(pipe2) == 0);
+    uint32_t g40[64], g41[64];
+    size_t s40 = build_global(g40, 64, 2, 40, "wl_output", 4);
+    size_t s41 = build_global(g41, 64, 2, 41, "wl_output", 4);
+    const uint32_t fd_msg1[3] = {100, HEADER(7, 3), 0x11111111};
+    const uint32_t fd_msg2[3] = {100, HEADER(7, 3), 0x22222222};
+    uint8_t batch1[256], batch2[256];
+    memcpy(batch1, g40, s40);
+    memcpy(batch1 + s40, fd_msg1, sizeof(fd_msg1));
+    send_fd(server, batch1, s40 + sizeof(fd_msg1), pipe1[1]);
+    close(pipe1[1]);
+    emit_global_remove(server, 2, 40);
+
+    const uint32_t rem41[3] = {2, HEADER(1, 3), 41};
+    memcpy(batch2, g41, s41);
+    memcpy(batch2 + s41, rem41, sizeof(rem41));
+    memcpy(batch2 + s41 + sizeof(rem41), fd_msg2, sizeof(fd_msg2));
+    send_fd(server, batch2, s41 + sizeof(rem41) + sizeof(fd_msg2), pipe2[1]);
+    close(pipe2[1]);
+    quiet(client);
+    write_all(control_fd, "T", 1);
+    expect_fd_frame(client, fd_msg1, sizeof(fd_msg1), pipe1[0]);
+    expect_fd_frame(client, fd_msg2, sizeof(fd_msg2), pipe2[0]);
+    close(pipe1[0]);
+    close(pipe2[0]);
+    quiet(client);
+
+    /* Cycle 5: interleaved events between cancelled multi-registry globals
+     * merge back into preceding blocks instead of fragmenting MAX_QUEUE.
+     * 1000 cycles would require >8 MiB without merging (limit is 4 MiB). */
+    freeze_sync(server, client, 205);
+    for (uint32_t i = 0; i < 1000; i++) {
+        emit_global(server, 2, 1000 + i, "wl_output", 4);
+        emit_global(server, 30, 1000 + i, "wl_output", 4);
+        EMIT(server, 7, HEADER(0, 3), 2000 + i);
+        emit_global_remove(server, 2, 1000 + i);
+        emit_global_remove(server, 30, 1000 + i);
+    }
+    emit_global(server, 2, 3000, "wl_output", 4);
+    EMIT(server, 4, HEADER(0, 3), 206);
+    expect(server, (uint32_t[]){4, HEADER(3, 3), 206}, 12);
+    write_all(control_fd, "T", 1);
+    for (uint32_t i = 0; i < 1000; i++)
+        expect(client, (uint32_t[]){7, HEADER(0, 3), 2000 + i}, 12);
+    expect_global(client, 2, 3000, "wl_output", 4);
+    quiet(client);
+
+    /* Cycle 6: recycling a registry ID while an old-generation global is still
+     * queued must not let a new-generation global_remove cancel the old one. */
+    freeze_sync(server, client, 207);
+    emit_global(server, 30, 70, "wl_output", 4);
+    EMIT(server, 1, HEADER(1, 3), 30); /* delete_id(30) */
+    EMIT(server, 4, HEADER(0, 3), 208); /* barrier: proxy has processed delete_id(30) */
+    expect(server, (uint32_t[]){4, HEADER(3, 3), 208}, 12);
+    TRANSMIT(client, server, 1, HEADER(1, 3), 30); /* recycled registry ID 30 */
+    emit_global_remove(server, 30, 70);
+    emit_global(server, 30, 71, "wl_output", 4);
+    emit_global_remove(server, 30, 71);
+    emit_global(server, 30, 72, "wl_output", 4);
+    write_all(control_fd, "T", 1);
+    expect_global(client, 30, 70, "wl_output", 4);
+    expect(client, (uint32_t[]){1, HEADER(1, 3), 30}, 12);
+    expect_global_remove(client, 30, 70);
+    expect_global(client, 30, 72, "wl_output", 4);
+    quiet(client);
+
+    close(client);
+    close(server);
+    close(other);
+    close(other_server);
+    stop_proxy();
+}
+
 int main(int argc, char **argv)
 {
     const char *proxy = argc >= 2 ? argv[1] : "./couchmix-wlproxy";
@@ -592,6 +843,8 @@ int main(int argc, char **argv)
     retired_shell_test(proxy);
     frozen_queue_test(proxy);
     teardown_ping_test(proxy);
+    registry_coalesce_test(proxy, 0);
+    registry_coalesce_test(proxy, 1);
     assert(!rmdir(dir));
     puts("Wayland proxy tests passed");
 }
