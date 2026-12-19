@@ -115,6 +115,25 @@ class Sessions(SessionBase):
         self.assertEqual(self.ok("status")["state"], "running")
         self.stop()
 
+    def test_controller_loss_only_for_a_player_then_resume_handles_newcomers(self):
+        self.ok("add_profile", name="Leo")
+        self.start(players=[dict(slot=0, key="pad-A", profile="default")])
+        self.assertFalse(self.ok("pad_lost", slot=2, key="pad-C", why="removed")["paused"])
+        self.assertTrue(self.ok("pad_lost", slot=0, key="pad-A", why="removed")["paused"])
+        self.ok("pad_join_pending", key="pad-B")
+        status = self.ok("status")
+        self.assertEqual(status["pause_reason"], "pad_lost")
+        self.assertEqual(status["lost_pad"]["slot"], 0)
+        self.assertIsNone(status["pending_pad"])
+        self.ok("resume")
+        status = self.ok("status")
+        self.assertEqual((status["state"], status["pause_reason"]), ("paused", "player_join"))
+        self.assertNotIn("lost_pad", status)
+        self.assertEqual(status["pending_pad"]["key"], "pad-B")
+        self.ok("dismiss_pad_join", key="pad-B")
+        self.assertEqual(self.ok("status")["state"], "running")
+        self.stop()
+
     def test_guest_arrivals_before_and_after_spawn_keep_their_order(self):
         set_fake_mode(self.root, "slow_start")
         pads = self.sup.client()

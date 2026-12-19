@@ -1612,6 +1612,21 @@ class ServiceTest(unittest.TestCase):
         self.until(lambda: not self.svc.virtual)
         self.assertFalse(self.svc.pending_pads)
 
+    def test_home_leaves_reconnect_overlay_without_thawing(self):
+        self.start()
+        self.add_pad(10, "pad-a")
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.sup.send({"event": "state", "state": "paused", "pause_reason": "pad_lost"})
+        self.until(lambda: self.svc.state == "paused")
+        self.tap(10, "home")
+        self.until(lambda: self.sup.sent("home"))
+        self.assertFalse(self.sup.sent("resume"))
+        self.sup.set_state("paused")
+        self.until(lambda: not self.svc.pause_overlay)
+        self.tap(10, "home")
+        self.until(lambda: self.sup.sent("resume"))
+
     def test_pad_lost_says_the_games_slot(self):
         """A pad that comes during a game takes the next free slot, the
         game's, which the supervisor's slots (the library's) never had:

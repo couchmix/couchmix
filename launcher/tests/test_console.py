@@ -1652,7 +1652,7 @@ class Suspend(Base):
         c.on_sup({"event": "state", "state": "paused", "game": "e5"})
         self.assertEqual((c.row_index(), c.bar), (0, None))
 
-    def test_a_pad_lost_mid_game(self):
+    def test_legacy_pad_lost_notification_without_a_pause_reason(self):
         c = self.connect(state="running")
         c.on_sup({"event": "pad_lost", "slot": 1, "why": "silent"})
         c.on_sup({"event": "state", "state": "paused", "game": "a1"})
@@ -2231,10 +2231,7 @@ class Pairing(Base):
         self.assertNotIn("pair_start", self.bt.cmds())
 
 
-class NoPad(Base):
-    """No controller connected for NO_PAD_GRACE_S opens the pairing screen
-    by itself, and it stays until it's closed."""
-
+class PadFixture(Base):
     def start(self, pads=(), state="idle", bt=True):
         c = self.c
         c.on_sup_up()
@@ -2250,6 +2247,19 @@ class NoPad(Base):
     def pads(self, *keys):
         self.c.on_input({"event": "pads", "pads": [{"key": k, "slot": i, "name": f"Pad {k}"}
                                                    for i, k in enumerate(keys)]})
+
+    def rows_status(self):
+        return [r["status"] for r in self.c.pairing_view()["pads"]]
+
+    def lost(self, slot=0, why="removed"):
+        pad = dict(slot=slot, key=f"p{slot}", why=why)
+        self.c.on_sup(dict(event="state", state="paused", game="a1", pause_reason="pad_lost", lost_pad=pad))
+        self.c.on_sup(dict(event="pad_lost", **pad))
+
+
+class NoPad(PadFixture):
+    """No controller connected for NO_PAD_GRACE_S opens the pairing screen
+    by itself, and it stays until it's closed."""
 
     def test_saved_controller_can_wake_without_pairing_again(self):
         c = self.start()
@@ -2365,9 +2375,6 @@ class NoPad(Base):
         self.advance(10)
         self.assertEqual(c.screen, "home", "p0 is still connected")
 
-    def rows_status(self):
-        return [r["status"] for r in self.c.pairing_view()["pads"]]
-
     def test_closed_with_no_pad_it_stays_closed_until_one_comes_and_goes(self):
         c = self.start()
         self.advance(3.1)
@@ -2402,35 +2409,37 @@ class NoPad(Base):
     def test_over_a_game_whose_last_pad_dropped(self):
         c = self.start(pads=[{"key": "p0", "slot": 0, "name": "Pad"}], state="running")
         self.pads()
-        # couchmix-input told the supervisor, which paused the game.
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        c.on_sup({"event": "pad_lost", "key": "p0", "slot": 0, "why": "removed"})
-        self.assertEqual((c.look(), c.screen), ("content", "home"))
-        self.advance(3.1)
-        self.assertEqual((c.screen, c.look(), c.state), ("pairing", "content", "paused"))
+        self.lost()
+        self.assertEqual((c.screen, c.look(), c.state), ("pairing", "overlay", "paused"))
         self.assertEqual(self.bt.last("pair_start"), Pairing.START)
+        self.assertFalse(c.pairing_view()["ready"])
+        self.press("confirm")
         self.assertNotIn("resume", self.sup.cmds())
         self.pads("p0")  # it's back
         self.advance(5)
         self.assertEqual(c.screen, "pairing", "it stays until it's closed")
-        self.c.on_input({"event": "press", "action": "back", "slot": 0, "key": "p0", "repeat": False})
-        self.assertEqual((c.look(), c.screen), ("content", "home"), "home, the game suspended")
-        self.assertEqual(c.toasts_said[-2], "Player 1's controller disconnected. Reconnect it, then resume.")
+        self.assertFalse(c.toast_queue)
+        self.assertTrue(c.pairing_view()["ready"])
         self.assertEqual(self.bt.last("pair_cancel"), {"cmd": "pair_cancel"})
-        self.press("confirm")  # A on its tile: resume
-        self.assertEqual(self.sup.cmds()[-1], "resume")
+        self.press("confirm", "confirm")
+        self.assertEqual(self.sup.cmds().count("resume"), 1)
+        self.assertEqual(c.look(), "clear")
+        c.on_sup(dict(event="state", state="running", game="a1"))
+        self.assertIsNone(c.lost_pad)
+        self.assertEqual(c.pairing_view(), {})
+        c.on_sup(dict(event="state", state="paused", game="a1"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))
 
     def test_a_launcher_restarted_over_a_game_whose_pad_dropped(self):
         """The screen was up over the paused game when the launcher
-        restarted: the new one can't have seen the pad go, but the game's
-        slots say it had one, so the screen comes back, and scanning with
-        it. Either order of the first status and the first pads list."""
+        restarted. Restore the panel, even if the first pad list is late."""
         for pads_first in (True, False):
             self.setUp()
             c = self.c
             c.on_sup_up()
             c.on_bt_up()
             status = {"reply_to": "status", "ok": True, "state": "paused", "game": "a1",
+                      "pause_reason": "pad_lost", "lost_pad": dict(slot=0, key="p0", why="removed"),
                       "slots": {"0": {"key": "p0", "connected": False}}}
             if pads_first:
                 c.on_input({"event": "pads", "pads": []})
@@ -2439,11 +2448,17 @@ class NoPad(Base):
                 c.on_sup(status)
                 c.on_input({"event": "pads", "pads": []})
             c.on_sup({"reply_to": "library", "ok": True, "games": [dict(g) for g in GAMES]})
-            self.advance(3.1)
-            self.assertEqual((c.screen, c.look(), c.state), ("pairing", "content", "paused"))
+            self.assertEqual((c.screen, c.look(), c.state), ("pairing", "overlay", "paused"))
             self.assertEqual(self.bt.last("pair_start"), Pairing.START)
+            c.on_sup(status)
+            self.assertEqual(self.bt.cmds().count("pair_start"), 1)
             c.press("back", "keyboard")
+            self.assertEqual(self.sup.cmds()[-1], "home")
+            c.on_sup(dict(event="state", state="paused", game="a1"))
+            self.advance(5)
             self.assertEqual((c.look(), c.screen), ("content", "home"))
+            self.assertEqual(self.bt.cmds()[-1], "pair_cancel")
+            self.assertNotIn("resume", self.sup.cmds())
 
     def test_a_launcher_restarted_over_a_game_with_no_pad_ever(self):
         """The bench's: no slots, no screen."""
@@ -2468,9 +2483,10 @@ class NoPad(Base):
         c.on_sup({"event": "state", "state": "running", "game": "a1"})
         self.advance(3.1)
         self.assertEqual(self.sup.cmds()[-1], "home")
+        self.assertEqual(self.sup.last("home")["pause_reason"], "pad_lost")
         self.assertEqual(self.kinds("no_pad_pause")[-1]["state"], "running")
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        self.assertEqual(c.screen, "pairing")
+        c.on_sup(dict(event="state", state="paused", game="a1", pause_reason="pad_lost", lost_pad={}))
+        self.assertEqual((c.screen, c.look()), ("pairing", "overlay"))
 
     def test_not_over_a_game_that_never_had_one(self):
         """The bench plays with no pad at all: no pause, no screen over the
@@ -2518,31 +2534,75 @@ class NoPad(Base):
         self.assertTrue(c.power_menu)
 
 
-class LostPad(NoPad):
-    """A pad that goes quiet mid-game: the game is paused
-    at once, as before (couchmix-input tells the supervisor 0.5 s into the
-    silence), and the pairing screen comes over it about 5 s after the pad
-    went quiet, without waiting for the kernel to drop the link."""
+class LostPad(PadFixture):
+    """The panel opens with the pause. Only discovery waits out a stall."""
 
     PAD = {"key": "p0", "slot": 0, "name": "Pad"}
+
+    def test_the_pause_can_arrive_before_the_pad_list(self):
+        for why in ("removed", "silent"):
+            with self.subTest(why=why):
+                self.setUp()
+                c = self.start(pads=[self.PAD], state="running")
+                self.lost(why=why)
+                self.assertFalse(c.toasts_said)
+                self.assertFalse(c.pairing_view()["ready"])
+                self.assertEqual(c.pairing_view()["active"], why == "removed")
+                self.assertEqual(self.rows_status(), [] if why == "removed" else ["Not responding"])
+                self.pads("p0")
+                self.assertTrue(c.pairing_view()["ready"])
+
+    def test_a_faster_reconnect_is_already_on_the_latest_list(self):
+        c = self.start(pads=[self.PAD], state="running")
+        self.pads()
+        c.on_input(dict(event="pads", pads=[self.PAD], t=11))
+        c.on_sup(dict(event="state", state="paused", game="a1", pause_reason="pad_lost",
+                      lost_pad=dict(key="p0", slot=0, why="removed", t_seen=10)))
+        self.assertTrue(c.pairing_view()["ready"])
+        self.assertFalse(c.pairing_view()["active"])
+        self.assertFalse(c.toast_queue)
+
+    def test_wake_the_saved_controller_before_trying_a_new_pairing(self):
+        c = self.start(pads=[self.PAD], state="running")
+        c.on_bt(dict(reply_to="list", ok=True, pads=[dict(address="P0", paired=True)]))
+        self.lost()
+        self.assertIn("Press Home", c.pairing_view()["line"])
+        self.assertIn("For a new controller", c.pairing_view()["line"])
+
+    def test_restrictions_cover_the_frozen_game_immediately(self):
+        c = self.start(pads=[self.PAD], state="running")
+        self.lost()
+        c.on_sup(dict(event="parental", parental=dict(enabled=True, resume_locked=True), reason="sleep"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))
+        self.assertIsNone(c.lost_pad)
+        self.assertEqual(self.bt.cmds()[-1], "pair_cancel")
+
+    def test_game_ending_without_a_pad_restores_the_library_grace(self):
+        c = self.start(pads=[self.PAD], state="running")
+        self.lost()
+        self.advance(5)
+        c.on_sup(dict(event="state", state="idle"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))
+        self.advance(3.1)
+        self.assertEqual((c.look(), c.screen), ("content", "pairing"))
+        self.assertNotIn("overlay", c.pairing_view())
 
     def silent_mid_game(self):
         c = self.start(pads=[self.PAD], state="running")
         c.on_input({"event": "pads", "pads": [dict(self.PAD, silent=True)]})
-        # couchmix-input's pad_lost: the supervisor pauses it.
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        c.on_sup({"event": "pad_lost", "key": "p0", "slot": 0, "why": "silent"})
-        self.assertEqual((c.look(), c.screen), ("content", "home"))
+        self.lost(why="silent")
+        self.assertEqual((c.look(), c.screen), ("overlay", "pairing"))
+        self.assertFalse(c.pairing_view()["ready"])
+        self.assertEqual(self.rows_status(), ["Not responding"])
         return c
 
-    def test_the_screen_about_5_s_into_the_silence(self):
+    def test_discovery_about_5_s_into_the_silence(self):
         c = self.silent_mid_game()
         self.advance(4.4)
-        self.assertEqual(c.screen, "home", "still within the 8BitDo's own stalls' reach")
-        self.assertEqual(self.kinds("pair_open"), [])
+        self.assertIsNone(self.bt.last("pair_start"), "still within the 8BitDo's own stalls' reach")
         self.advance(0.2)
-        self.assertEqual((c.screen, c.state, c.look()), ("pairing", "paused", "content"))
-        self.assertEqual(self.kinds("pair_open")[-1]["why"], "no_controller")
+        self.assertEqual((c.screen, c.state, c.look()), ("pairing", "paused", "overlay"))
+        self.assertEqual(self.kinds("pair_open")[-1]["why"], "pad_lost")
         self.assertEqual(self.bt.last("pair_start"), Pairing.START)
         self.assertEqual(self.kinds("no_pad")[-1]["state"], "paused")
         # It shows as not responding on the screen, and when the kernel
@@ -2552,29 +2612,27 @@ class LostPad(NoPad):
         self.assertEqual(c.screen, "pairing")
         self.assertEqual(self.rows_status(), [])
 
-    def test_dropped_by_the_kernel_first_it_comes_as_soon(self):
-        """The link supervision timeout (5 s, couchmix-bt) drops it about
-        when its silence would have counted: no grace on top."""
+    def test_confirmed_removal_starts_discovery_immediately(self):
         c = self.silent_mid_game()
-        self.advance(4.3)
+        self.advance(1.5)
         self.pads()
-        self.advance(0.1)
-        self.assertEqual(c.screen, "home")
-        self.advance(0.2)
-        self.assertEqual(c.screen, "pairing", "4.5 s from couchmix-input's word, not 3 s more")
+        self.assertTrue(c.pairing_view()["active"])
+        self.advance(5)
+        self.assertEqual(self.bt.cmds().count("pair_start"), 1)
 
-    def test_a_stall_rides_under_it(self):
+    def test_a_stall_recovers_without_scanning_or_resuming(self):
         c = self.silent_mid_game()
         self.advance(3.5)
         c.on_input({"event": "pads", "pads": [self.PAD]})
         self.advance(10)
-        self.assertEqual(c.screen, "home")
-        self.assertEqual(self.kinds("pair_open"), [])
+        self.assertTrue(c.pairing_view()["ready"])
+        self.assertNotIn("resume", self.sup.cmds())
+        self.assertNotIn("pair_start", self.bt.cmds())
         c.on_input({"event": "pads", "pads": [dict(self.PAD, silent=True)]})
         self.advance(3.0)
-        self.assertEqual(c.screen, "home", "a new silence counts from its own start")
+        self.assertFalse(c.pairing_view()["active"], "a new silence counts from its own start")
         self.advance(1.6)
-        self.assertEqual(c.screen, "pairing")
+        self.assertTrue(c.pairing_view()["active"])
 
     def test_a_timer_that_fires_early_looks_again(self):
         c = self.silent_mid_game()
@@ -2583,16 +2641,46 @@ class LostPad(NoPad):
         self.timers.remove(due[0])
         self.clock.t += 4.3
         due[0][1]()
-        self.assertEqual(c.screen, "home")
+        self.assertFalse(c.pairing_view()["active"])
         self.advance(0.3)
-        self.assertEqual(c.screen, "pairing")
+        self.assertTrue(c.pairing_view()["active"])
 
-    def test_another_pad_still_talking_keeps_it_away(self):
-        c = self.start(pads=[self.PAD, {"key": "p1", "slot": 1, "name": "Pad"}], state="running")
-        c.on_input({"event": "pads", "pads": [dict(self.PAD, silent=True), {"key": "p1", "slot": 1, "name": "Pad"}]})
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        self.advance(30)
-        self.assertEqual(c.screen, "home")
+    def test_another_player_can_wait_for_the_missing_pad_or_resume(self):
+        c = self.start(pads=[self.PAD], state="running")
+        c.say("Ready to play.")
+        self.pads("p0", "p1")
+        self.pads("p0")
+        self.lost(1)
+        self.assertEqual(c.look(), "overlay")
+        self.assertEqual(c.toast_queue, ["Ready to play."])
+        self.assertIn("Player 2", c.pairing_view()["title"])
+        self.assertTrue(c.pairing_view()["active"])
+        self.assertTrue(c.pairing_view()["ready"])
+        self.press("confirm")
+        self.assertEqual(self.bt.cmds()[-1], "pair_cancel")
+        c.on_sup(dict(reply_to="resume", ok=False, error="could not thaw"))
+        self.assertEqual(c.look(), "overlay")
+        self.assertTrue(c.pairing_view()["active"])
+        self.pads("p0", "p1")
+        self.assertFalse(c.pairing_view()["active"])
+        self.press("home")
+        self.assertEqual(self.sup.cmds()[-1], "home")
+        c.on_sup(dict(event="state", state="paused", game="a1"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))
+
+    def test_usb_recovery_without_bluetooth_and_game_exit(self):
+        c = self.start(pads=[self.PAD], state="running", bt=False)
+        self.pads()
+        self.lost()
+        self.assertEqual(c.look(), "overlay")
+        self.assertIn("USB", c.pairing_view()["line"])
+        self.assertNotIn("pair_start", self.bt.cmds())
+        c.on_input(dict(event="pads", pads=[dict(self.PAD, layout="playstation")]))
+        self.assertTrue(c.pairing_view()["ready"])
+        self.assertEqual(c.pairing_view()["confirm"], "×")
+        c.on_sup(dict(event="state", state="idle"))
+        self.assertEqual((c.look(), c.screen), ("content", "home"))
+        self.assertIsNone(c.lost_pad)
 
     def test_in_the_library_a_silent_pad_still_counts(self):
         """There the kernel decides: the 8BitDo stalled up to 3.5 s sitting
@@ -2617,8 +2705,9 @@ class LostPad(NoPad):
         c.on_sup({"event": "state", "state": "running", "game": "a1"})
         self.advance(0.1)
         self.assertEqual(self.sup.cmds()[-1], "home")
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        self.assertEqual(c.screen, "pairing")
+        self.assertEqual(self.sup.last("home")["pause_reason"], "pad_lost")
+        c.on_sup(dict(event="state", state="paused", game="a1", pause_reason="pad_lost", lost_pad={}))
+        self.assertEqual((c.screen, c.look()), ("pairing", "overlay"))
 
 
 class Dialogs(Base):

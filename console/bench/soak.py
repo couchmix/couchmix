@@ -1712,6 +1712,9 @@ class Soak:
                 return {"ok": False, "reason": "the game didn't pause when its pad went"}
             self.state = "paused"
             out = {"latency_ms": ms(e["t_recv"] - t)}
+            if not self.wait_rec("launcher", "pair_open", t, until, why="pad_lost"):
+                return {**out, "ok": False, "reason": "the reconnect panel didn't open over the game"}
+            out["pairing_screen"] = True
             self.human(1.0, 3.0)
             t2 = now()
             self.hands.plug()
@@ -1720,9 +1723,8 @@ class Soak:
             if not back:
                 return {**out, "ok": False, "reason": "the pad didn't get its slot back"}
             out.update(slot=back.get("slot"), back_ms=ms(back["t"] - t2))
-            out["pairing_screen"] = self.close_pairing_screen(t, until)
             m = self.con.mark()
-            t3 = self.hands.tap("a")
+            t3 = self.hands.tap("a")  # Resume directly from the reconnect panel
             r = self.resumed(until, m, t3)
             out["resume_ms"] = r.get("latency_ms")
             if not r.get("ok", True):
@@ -1745,8 +1747,7 @@ class Soak:
     def close_pairing_screen(self, t, until):
         """The pad was gone long enough for the launcher's pairing screen to
         come up by itself (no controller for 3 s), which
-        stays until it's closed: B, as a player would. Over a paused game
-        that's home again, the game suspended. Whether it came up."""
+        stays until it's closed: B, as a player would. Whether it came up."""
         self.sleep(0.5)  # it can come up just as the pad comes back
         if not self.wait_rec("launcher", "pair_open", t, now(), why="no_controller"):
             return False

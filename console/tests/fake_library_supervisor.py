@@ -127,6 +127,7 @@ class Fake:
         self.cancels = {}  # id -> Event, for downloads in progress
         self.progress = {}  # id -> the last download event
         self.state = "idle"
+        self.pause_fields = {}
         self.running = None  # (game ID, deadline)
         self.loaded = False  # said "loaded" for the game launching
         self.launches = []  # game IDs, for tests
@@ -447,13 +448,14 @@ class Fake:
         self.changed()
 
     # ── the pretend game ──
-    def set_state(self, state):
+    def set_state(self, state, **pause_fields):
         if state != "launching":
             self.raise_hold = False
         self.add_playtime(state)
         self.state = state
+        self.pause_fields = pause_fields
         gid, _ = self.running or (None, 0)
-        self.broadcast({"event": "state", "state": state, "game": gid})
+        self.broadcast({"event": "state", "state": state, "game": gid, **pause_fields})
 
     def ticker(self):
         while not self.done.wait(0.1):
@@ -550,7 +552,7 @@ class Fake:
         if cmd == "status":
             r = self.running or (None, 0)
             return {"ok": True, "state": self.state, "game": r[0], "pid": None,
-                    "slots": self.slots, "profile": self.active}
+                    "slots": self.slots, "profile": self.active, **self.pause_fields}
         if cmd in ("profiles", "add_profile", "edit_profile", "set_profile", "delete_profile"):
             return self.profile_cmd(cmd, msg)
         if cmd == "set_pads":
@@ -678,9 +680,10 @@ class Fake:
             self.refocused.append(self.state)
             return {"ok": True, "focused": self.state == "running" and not self.raise_pending}
         if cmd == "home":
-            if self.state != "running":
+            if self.state != "running" and not self.pause_fields:
                 return {"ok": False, "error": f"no running game (state {self.state})"}
-            self.set_state("paused")
+            self.set_state("paused", **({"pause_reason": "pad_lost", "lost_pad": {}}
+                                        if msg.get("pause_reason") == "pad_lost" else {}))
             return {"ok": True}
         if cmd == "resume":
             if self.state != "paused":
@@ -691,11 +694,14 @@ class Fake:
             return {"ok": True}
         if cmd == "pad_lost":
             # couchmix-input's: a pad playing the game dropped, so it pauses.
-            slot = next((int(s) for s, v in self.slots.items() if v.get("key") == msg.get("key")), None)
+            slot = msg.get("slot")
+            if slot is None:
+                slot = next((int(s) for s, v in self.slots.items() if v.get("key") == msg.get("key")), None)
             if self.state != "running":
                 return {"ok": True, "paused": False}
-            self.set_state("paused")
-            self.broadcast({"event": "pad_lost", "key": msg.get("key"), "slot": slot, "why": msg.get("why")})
+            lost = {"key": msg.get("key"), "slot": slot, "why": msg.get("why")}
+            self.set_state("paused", pause_reason="pad_lost", lost_pad=lost)
+            self.broadcast({"event": "pad_lost", **lost})
             return {"ok": True, "paused": True}
         if cmd == "quit":
             if not self.running:

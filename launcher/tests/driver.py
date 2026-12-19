@@ -118,7 +118,8 @@ class Driver:
         msg = {"event": "press", "t": time.monotonic(), "action": action, "slot": 0, "key": "test-pad",
                "repeat": repeat, "via": "button"}
         if action == "home":
-            msg["sent"] = {"running": "home", "paused": "resume"}.get(self.la.state)
+            overlay = self.la.look() == "overlay" or self.la.session_state.get("waiting_for_pads")
+            msg["sent"] = {"running": "home", "paused": "home" if overlay else "resume"}.get(self.la.state)
             if msg["sent"]:
                 self.la.sup.send(cmd=msg["sent"])
         self.input(msg)

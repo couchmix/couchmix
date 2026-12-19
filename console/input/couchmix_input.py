@@ -18,8 +18,9 @@ initialized: no video, no audio), with the same hints a game's jail sets
     pad A (the right button) confirms and B (the bottom one) goes back;
   - logs each new pad's report count over its first 30 s, so a pad that
     connects and then sends nothing shows;
-  - sends Home to the supervisor itself (pause while a game runs, resume
-    while it's paused), so a UI that's hidden or stalled can't delay it;
+  - sends Home to the supervisor itself (pause while a game runs, leave a
+    game overlay for Home, resume from Home), so a UI that's hidden or
+    stalled can't delay it;
   - notices a streaming pad going silent and tells the supervisor;
   - streams one pad's buttons, sticks and triggers to a client that asks,
     for the launcher's controller test, and while it does, drives that
@@ -1204,7 +1205,7 @@ class Service:
         self.game_slots = {}  # slot -> {"key", "connected"}: the game's numbering, while a game runs
         self.virtual = {}  # slot -> virtualpad.VirtualPad, while a game runs
         self.gate_new_pads = False
-        self.join_overlay = False
+        self.pause_overlay = False
         self.pending_pads = {}
         self.pad_session = None
         self.ff = None  # virtualpad.ForceFeedback: the clones' uploads answered, from the first clone
@@ -1582,7 +1583,7 @@ class Service:
             s: v["key"] for s, v in self.game_slots.items()}
         self.slots.adopt({s: k for s, k in order.items() if k}, self.connected_keys())
         self.game_slots = {}
-        self.gate_new_pads = self.join_overlay = False
+        self.gate_new_pads = self.pause_overlay = False
         self.pending_pads.clear()
         self.pad_session = None
 
@@ -1895,13 +1896,13 @@ class Service:
                 self.retest_motors(time.monotonic())
 
     def home(self, key, slot, via):
-        """Home goes straight to the supervisor: pause the game in front, or
-        resume the paused one. A UI only hears about it. Not while the
+        """Home goes straight to the supervisor to pause the game in front,
+        leave a pause overlay, or resume from Home. Not while the
         screen is asleep (the press only wakes it) or a pad test is on
         (every press is shown, not acted on), but never kept from a game
         that's playing."""
         t = time.monotonic()
-        sent = {"running": "home", "paused": "home" if self.join_overlay else "resume"}.get(self.state)
+        sent = {"running": "home", "paused": "home" if self.pause_overlay else "resume"}.get(self.state)
         kept = None
         if sent and self.state != "running":
             kept = "asleep" if self.asleep else "pad_test" if self.testing else None
@@ -1955,7 +1956,8 @@ class Service:
     def handle_sup(self, msg):
         ev = msg.get("event")
         if ev == "state" or msg.get("reply_to") == "status":
-            self.join_overlay = msg.get("pause_reason") == "player_join" or bool(msg.get("waiting_for_pads"))
+            self.pause_overlay = (msg.get("pause_reason") in ("player_join", "pad_lost")
+                                  or bool(msg.get("waiting_for_pads")))
         if ev == "accept_pad":
             self.accept_pad(msg)
         elif msg.get("reply_to") == "status" and msg.get("ok"):

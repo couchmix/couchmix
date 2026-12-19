@@ -218,6 +218,7 @@ class ParentalControls:
         # Expiring a development session already asked its game to quit.
         # Freezing it now would stop the game's save handler from finishing.
         if game and not game.kill_reason and not self.can_resume(game):
+            game.lost_pad = None
             if game.session:
                 game.session.resume_requested = False
             if self.sup.state == "running":

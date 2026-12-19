@@ -3160,17 +3160,31 @@ class PadLost(Base):
         m = self.c.mark()
         self.assertTrue(self.c.call("launch", game=gid)["ok"])
         self.assertIsNotNone(self.c.wait_event("state", m, 20, state="running"), self.sup.output())
-        r = self.c.call("pad_lost", key="pad-b", why="silent", slot=1)
+        seen = time.monotonic()
+        r = self.c.call("pad_lost", key="pad-b", why="silent", slot=1, t=seen)
         self.assertEqual((r["ok"], r["paused"]), (True, True), r)
-        self.assertEqual(self.c.call("status")["state"], "paused")
+        first, = self.c.events("state", m, state="paused")
+        for view in (first, self.c.call("status")):
+            self.assertEqual((view["state"], view["pause_reason"]), ("paused", "pad_lost"))
+            self.assertEqual(view["lost_pad"], dict(key="pad-b", slot=1, why="silent", t_seen=seen))
         self.assertEqual([(e["key"], e["slot"], e["why"]) for e in self.c.events("pad_lost", m)],
                          [("pad-b", 1, "silent")])
         self.assertTrue(self.c.call("resume")["ok"])
+        self.assertNotIn("lost_pad", self.c.call("status"))
         # Without a slot, the library's slots say:
         # a pad in none of them isn't playing, and one in them is.
         self.assertEqual(self.c.call("pad_lost", key="pad-z", why="removed")["paused"], False)
         self.assertEqual(self.c.call("status")["state"], "running")
         self.assertEqual(self.c.call("pad_lost", key="pad-a", why="removed")["paused"], True)
+        self.assertEqual(self.c.call("status")["lost_pad"]["slot"], 0)
+        self.assertTrue(self.c.call("home")["ok"])
+        status = self.c.call("status")
+        self.assertEqual(status["state"], "paused")
+        self.assertIsNone(status.get("pause_reason"))
+        self.assertNotIn("lost_pad", status)
+        self.assertTrue(self.c.call("resume")["ok"])
+        self.assertTrue(self.c.call("home", pause_reason="pad_lost")["ok"])
+        self.assertEqual(self.c.call("status")["pause_reason"], "pad_lost")
         self.c.call("quit")
         self.assertEqual(self.ended(m)["reason"], "quit")
 

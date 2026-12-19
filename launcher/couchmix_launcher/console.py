@@ -19,17 +19,16 @@ the game's tile first and focused; A on it, or Home again, resumes, and
 its Options menu has Close game. look() says what the window shows:
 "content" (the screens), "launching" (a game that's slow to start: its
 name and a moving bar) or "clear" (nothing, while a game starts or is in
-front). A mid-game player picker uses "overlay" over the frozen game.
+front). Mid-game pairing and the player picker use "overlay" over the
+frozen game.
 
 Pads pair on the pairing screen and nowhere else, as on a
 Switch: while it's up couchmix-bt pairs every pad put in pairing mode, and
 each shows up with its player number. It stays until the player closes it
 (B, or Done). It opens by itself when no controller has been connected for
-NO_PAD_GRACE_S: at start, when the last pad sleeps or is forgotten, and
-over a game whose last pad dropped (the supervisor has paused it; closing
-the screen goes back to home, with the game suspended). Mid-game a pad
-silent for about 5 s counts as gone, without waiting for the kernel to drop
-it.
+NO_PAD_GRACE_S at start or when the last pad sleeps or is forgotten.
+Losing a player's controller during play pauses the game straight into
+pairing. A resumes, B or Home leaves the game paused on Home.
 
 Settings > Controllers > Change player order is a screen of its own
 (order): A on each pad in turn numbers them, and couchmix-input takes the
@@ -105,9 +104,9 @@ LAUNCH_SLOW_S = 5.0
 # doesn't flash it up.
 NO_PAD_GRACE_S = 3.0
 # Mid-game, a pad silent this long after couchmix-input says so (0.5 s into
-# the silence) counts as gone: the pairing screen comes about 5 s after the
-# pad went quiet, without waiting for the kernel to drop the link. The
-# 8BitDo's own stalls, up to 3.5 s, ride under it.
+# the silence) counts as gone. The game and HUD react at once, but discovery
+# waits for about 5 s of silence. The 8BitDo's own stalls, up to 3.5 s,
+# ride under it.
 SILENT_GONE_S = 4.5
 PAIR_RSSI_MIN = -85  # the pairing screen's cutoff: a pad across the street, not across the room
 PAIR_RETRY_S = 5.0  # a session couchmix-bt refused or ended is asked for again this often
@@ -555,6 +554,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.pads = []
         self.pads_seen = False  # the first list after a (re)connect isn't news
         self.window_focused = None
+        self.pads_at = None  # time of couchmix-input's latest pad list
         self.last_pad = None  # the key of the pad pressed last
         self.press_key = None  # the pad whose press is being handled, None for the keyboard
         # No controller connected: when the pairing screen is due (None
@@ -569,6 +569,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.silent_since = {}  # key -> when couchmix-input first said the pad is silent
         self.game_pad_lost = False  # the last pad dropped while a game was in front or paused
         self.pad_pause_sent = False
+        self.lost_pad = None  # the supervisor's pad_lost pause, including on launcher restart
         # couchmix-bt.
         self.bt_pads = []
         self.init_bt_audio()
@@ -638,6 +639,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # Toasts: one on screen at a time, the rest wait their turn.
         self.toast = None
         self.toast_queue = []
+        self.pad_toasts = set()  # connection notices superseded by the live reconnect panel
         self.toasts_said = []  # the latest toasts (TOASTS_KEPT), for tests
         self.quiet = set()  # toasts drawn quietly: news, but nothing to act on
         # couchmix-system: Settings, the power menu.
@@ -784,7 +786,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.state == "launching":
             return starting
         if self.state == "paused":
-            if self.session_grid and self.session_grid.mode == "overlay":
+            if (self.lost_pad is not None and not self.resume_pending
+                    or self.session_grid and self.session_grid.mode == "overlay"):
                 return "overlay"
             # Home, with the game suspended (and while a switch closes it,
             # until the launch).
@@ -1101,6 +1104,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if ev == "release":
             return False
         if ev == "pads":
+            self.pads_at = number(msg.get("t"))
             self.pads_changed(msg.get("pads"))
         elif ev == "pad_state":
             return self.on_pad_state(msg)
@@ -1176,6 +1180,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def on_input_down(self):
         self.pads = []
+        self.pads_at = None
         self.refresh_players()
         self.pads_seen = False
         self.no_pad_at = None  # not known: no pad is gone
@@ -1190,17 +1195,30 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         reports stalled for up to 3.5 s at a time while it sat connected
         with nothing scanning, and the screen came up over it; one that's
         really gone the kernel drops within its link supervision timeout,
-        which couchmix-bt sets to 5 s, and the screen follows. Mid-game the game is paused at once
-        (couchmix-input tells the supervisor), and the screen comes over it
-        without waiting for the kernel. A silent pad shows as not
-        responding."""
+        which couchmix-bt sets to 5 s. Mid-game the reconnect panel comes
+        up with the pause and says the pad isn't responding. Only discovery
+        waits for that timeout or a confirmed removal."""
         if self.state not in ("launching", "running", "paused"):
             return self.pads
         now = self.clock()
         return [p for p in self.pads
                 if not (p.get("silent") and now - self.silent_since.get(p["key"], now) >= SILENT_GONE_S)]
 
-    def pads_changed(self, pads):
+    def apply_pad_loss(self, lost):
+        """The pause and the pad list arrive on different sockets. Don't
+        offer Resume for a stale pad, or discard a faster reconnect."""
+        when = number(lost.get("t_seen"))
+        if when is not None and self.pads_at is not None and self.pads_at >= when:
+            return
+        key = string(lost.get("key"))
+        if not any(p["key"] == key and not p.get("silent") for p in self.pads):
+            return
+        if lost.get("why") == "silent":
+            self.pads_changed([dict(p, silent=True) if p["key"] == key else p for p in self.pads], notify=False)
+        else:
+            self.pads_changed([p for p in self.pads if p["key"] != key], notify=False)
+
+    def pads_changed(self, pads, *, notify=True):
         """Toasts for pads coming and going (the first list after a
         (re)connect isn't news), the pairing screen when the last one goes,
         and a power confirm whose pad went."""
@@ -1221,6 +1239,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.log("power_ask_dropped", action=self.power_ask, key=self.power_ask_key)
             self.power_ask = self.power_ask_key = None
         self.note_no_pad()
+        if self.lost_pad is not None:
+            self.sync_pairing()
         self.maybe_install_pairing()
         if self.screen == "order":
             self.order_changed()
@@ -1233,12 +1253,20 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             # A sleeping pad comes back with a press that doesn't reach us as
             # one: it wakes the screen too.
             self.woken_by("pad_connected", None, False)
+        if not notify or self.lost_pad is not None:
+            return
         for key, p in now.items():
             if key not in before:
-                self.say(f"{self.pad_name(p)} connected.")
+                self.pad_notice(p, "connected")
         for key, p in before.items():
             if key not in now:
-                self.say(f"{self.pad_name(p)} disconnected.")
+                self.pad_notice(p, "disconnected")
+
+    def pad_notice(self, pad, change):
+        text = f"{self.pad_name(pad)} {change}."
+        self.say(text)
+        self.pad_toasts.add(text)
+        self.pad_toasts.intersection_update([self.toast, *self.toast_queue])
 
     @staticmethod
     def pad_name(p):
@@ -1437,10 +1465,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.cancel_itch()
         # Clear at once: the game is in front again before the next frame.
         self.resume_pending = True
-        self.sync_audio_scan()
+        self.sync_pairing()
         if not self.sup.send(cmd="resume", t=self.clock()):
             self.resume_pending = False
-            self.sync_audio_scan()
+            self.sync_pairing()
             self.say(NOT_ANSWERING)
 
     def close_suspended(self, source):
@@ -1454,9 +1482,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.say(NOT_ANSWERING)
 
     def suspended(self):
-        """Home pressed mid-game (or the game paused for a lost pad, or the
-        launcher started under a paused game): home, the game's tile first
-        and focused."""
+        """Prepare Home with the paused game's tile focused, including
+        when the player will see a game overlay first."""
         self.to_home()
         self.row_key = self.paused_key()
         self.row_idx = 0
@@ -2471,14 +2498,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.choose_profile(self.profiles[i]["id"], "whos")
 
     # ── pairing ──
-    def open_pairing(self, why):
-        """Up until the player closes it, whatever opened it: "menu"
-        (Settings' Pair a controller) or "no_controller" (nothing
-        connected, after the grace). Closed, it goes back to Settings'
-        Controllers, or else home (with the game suspended, if one is)."""
+    def open_pairing(self, why, *, lost_pad=None):
+        """Share discovery and pairing progress between the launcher page
+        and a controller lost during play. Only the latter offers Resume."""
         if self.state in GAME_FRONT or self.powering or not self.state_known:
             return False
-        if self.screen == "pairing" and self.at_screens():
+        if self.screen == "pairing" and self.at_screens() and lost_pad is None:
             return True
         if self.screen == "install" and why != "install" and self.at_screens():
             return True
@@ -2516,6 +2541,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.page = self.page_rec = None
         self.pair_pads = {}
         self.pair_error = None
+        self.lost_pad = lost_pad
+        if lost_pad is not None:
+            # A queued "connected" or "disconnected" from behind the game
+            # may already be stale. Keep unrelated notifications.
+            self.toast_queue = [t for t in self.toast_queue if t not in self.pad_toasts]
+            if self.toast in self.pad_toasts:
+                self.toast = None
+            self.pad_toasts.clear()
         self.no_pad_armed = False
         self.set_screen("pairing")
         self.sync_pairing()
@@ -2529,6 +2562,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         new = [a for a, p in self.pair_pads.items() if p["state"] != "failed"]
         self.log("pair_close", why=why, state=self.state, paired=len(new), pads=len(self.connected()))
         back = self.pair_return
+        if self.lost_pad is not None:
+            self.lost_pad = None
+            self.no_pad_armed = False  # Back must not reopen pairing on Home
         self.pair_pads = {}
         self.pair_error = None
         if back == "install" and why not in ("game", "home") and self.installer.get("available") and not self.try_usb:
@@ -2552,9 +2588,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.bt.send(cmd="list")
 
     def press_pairing(self, action):
-        """B closes it, and so does A (Done, the screen's one button);
-        nothing else does: it stays however many pads pair. As the first
-        step of the setup, A is Next and B does nothing."""
+        """During play A resumes and B goes to Home. On the launcher
+        page A is Done and B closes it. In setup A is Next and B does
+        nothing on the first step."""
+        if self.lost_pad is not None:
+            if action == "confirm" and self.can_resume_play():
+                self.resume("pairing")
+            elif action == "back" and not self.sup.send(cmd="home"):
+                self.say(NOT_ANSWERING)
+            return
         if self.setup_first_step():
             if action == "confirm":
                 self.close_pairing("done")
@@ -2565,9 +2607,27 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def setup_first_step(self):
         return bool(self.setup) and self.setup["step"] == "pairing" and self.screen == "pairing"
 
+    def can_resume_play(self):
+        """Use actual input devices, not a successful Bluetooth bond. A
+        pending controller gets the normal player picker before thawing."""
+        pending = self.session_state.get("pending", ())
+        return not self.resume_locked and any(
+            not p.get("silent") and (slot_of(p.get("slot")) is not None or p["key"] in pending)
+            for p in self.pads)
+
+    def lost_pad_present(self, *, allow_silent=False):
+        """The game's slots are stable across a reconnect. Keep the radio
+        quiet through a brief input stall and once that player is back."""
+        slot = slot_of(self.lost_pad.get("slot"))
+        return any((slot is None or p.get("slot") == slot) and slot_of(p.get("slot")) is not None
+                   and (allow_silent or not p.get("silent"))
+                   for p in self.connected())
+
     def pair_wanted(self):
         """A session runs while the pairing screen is up, and only then:
         scanning disturbs a connected pad."""
+        if self.lost_pad is not None and (self.resume_pending or self.lost_pad_present(allow_silent=True)):
+            return False
         return (self.screen in ("pairing", "install") and self.at_screens() and bool(self.bt.up) and not self.powering)
 
     def sync_pairing(self):
@@ -3008,6 +3068,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if any(x > 0 for x in left):
             self.timer(min(x for x in left if x > 0) + 0.06, self.silence_due)
         self.note_no_pad()
+        if self.lost_pad is not None:
+            self.sync_pairing()
         self.check_no_pad()
 
     def no_pad_due(self):
@@ -3034,7 +3096,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         supervisor pauses a game whose pad dropped, and if it didn't (the
         pad went while the game started), we ask."""
         if (not self.no_pad_armed or self.no_pad_at is None or self.connected() or not self.pads_seen
-                or self.clock() < self.no_pad_at or not self.bt.up
+                or self.clock() < self.no_pad_at or (not self.bt.up and self.state != "running")
                 or not self.state_known or self.powering):
             return
         if self.screen in ("pairing", "install") and self.at_screens():
@@ -3043,7 +3105,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.state == "running" and self.game_pad_lost and not self.pad_pause_sent:
             self.pad_pause_sent = True
             self.log("no_pad_pause", state=self.state)
-            self.sup.send(cmd="home", t=self.clock())
+            self.sup.send(cmd="home", t=self.clock(), pause_reason="pad_lost")
             return
         if self.state == "paused" and not self.game_pad_lost or self.state != "paused" and self.state != "idle":
             return
@@ -3061,6 +3123,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def on_sup_down(self):
         self.session_state = {}
+        if self.lost_pad is not None:
+            self.resume_pending = False
+            self.sync_pairing()
         if self.session_grid:
             self.to_home()
         self.report_policy_known = False
@@ -3099,6 +3164,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if not isinstance(state, str):
             return
         old = self.state
+        reconnect = state == "paused" and msg.get("pause_reason") == "pad_lost" and not self.resume_locked
+        lost = msg.get("lost_pad") if isinstance(msg.get("lost_pad"), dict) else {}
+        if reconnect and old == "running":
+            self.apply_pad_loss(lost)
         if self.restricted and state == "idle" and old != "idle":
             # A play-once tile is visible only while that run exists.
             self.games = [g for g in self.games if g.get("approved") or g.get("shared_dev")]
@@ -3178,9 +3247,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.launch_waiting = False
         elif event:
             self.launch_waiting = False  # it started and ended, or never started
+        if self.lost_pad is not None and not reconnect:
+            self.close_pairing("home")
+            if state == "idle":
+                self.no_pad_at = None  # start the library's grace again if no pad came back
         if state == "paused" and old != "paused" and msg.get("pause_reason") != "player_join":
             self.suspended()
         self.session_changed(msg)
+        if reconnect and self.lost_pad is None:
+            self.open_pairing("pad_lost", lost_pad=lost)
         if event:
             self.log("state", state=state)
         self.power_wait(old)
@@ -3222,10 +3297,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         elif ev == "state":
             self.set_state(msg, True)
         elif ev == "pad_lost":
-            # The supervisor suspends the game; the toast waits for home.
             slot = msg.get("slot")
-            who = f"Player {slot + 1}'s controller" if slot_of(slot) is not None else "A controller"
-            self.say(f"{who} disconnected. Reconnect it, then resume.")
+            if self.lost_pad is None:  # older supervisors didn't include the cause in state
+                who = f"Player {slot + 1}'s controller" if slot_of(slot) is not None else "A controller"
+                self.say(f"{who} disconnected. Reconnect it, then resume.")
             self.log("pad_lost_seen", slot=slot, why=msg.get("why"))
         elif ev in ("terminated", "rejected"):
             self.on_ended(msg)
@@ -3283,7 +3358,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.log("command_refused", cmd=rt, error=msg.get("error"))
             if rt == "resume":
                 self.resume_pending = False
-                self.sync_audio_scan()
+                self.sync_pairing()
+                if self.lost_pad is not None:
+                    self.say("Couldn’t resume the game. Try again.")
         elif rt == "quit" and not msg.get("ok") and self.switch and self.state == "idle":
             self.switched()  # it had already gone
         elif rt == "quit" and not msg.get("ok") and (self.closing or self.state == "idle"):
@@ -3845,9 +3922,29 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             if not rows and self.pair_return == "home" and any(p.get("paired") for p in self.bt_pads):
                 line = RECONNECT_LINE
             status, tone = "Looking for controllers", "busy"
-        return {"title": PAIR_TITLE, "line": line, "pads": rows[:PAIR_ROWS], "status": status, "tone": tone,
+        view = {"title": PAIR_TITLE, "line": line, "pads": rows[:PAIR_ROWS], "status": status, "tone": tone,
                 "active": self.pair_session is not None,
                 "done": "Next" if self.setup_first_step() or self.pair_return == "install" else "Done"}
+        if self.lost_pad is not None:
+            player = self.player(slot_of(self.lost_pad.get("slot")))
+            view.update(overlay=True, done="Resume", ready=self.can_resume_play(),
+                        confirm=self.glyph("A"), back=self.glyph("B"))
+            if self.lost_pad_present():
+                view.update(title=f"{player} is back" if player else "Controller connected",
+                            line="Resume when you’re ready.", status="", tone="ok")
+            else:
+                view["title"] = f"Reconnect {player}’s controller" if player else "Reconnect a controller"
+                if not self.bt.up or self.bt_adapter_present is False:
+                    view["line"] = "Plug in a controller with a USB data cable or use its USB receiver."
+                elif self.lost_pad_present(allow_silent=True):
+                    view.update(line="Press a button on your controller or turn it back on.", status="")
+                elif any(p.get("paired") and p["address"].lower() == (string(self.lost_pad.get("key")) or "").lower()
+                         for p in self.bt_pads):
+                    view["line"] = RECONNECT_LINE
+                else:
+                    view["line"] = ("Turn it back on or plug it in with a USB cable. "
+                                    "To pair a new controller, hold its pairing button.")
+        return view
 
     def dialog_view(self):
         """The dialog on screen: its question, a line on what it means,

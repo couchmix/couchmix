@@ -515,6 +515,7 @@ class Game:
         self.closed = False  # asked to close its window for a quit (close_window), not SIGTERMed
         self.paused = False
         self.paused_at = None
+        self.lost_pad = None  # keep the reconnect panel through status and paused-to-paused updates
         self.sigstop_fallback = False
         self.cgroup_frozen = False
         self.rumble_muted = False
@@ -569,7 +570,10 @@ class Game:
         return self.session.participants if self.session else self.profile
 
     def session_fields(self):
-        return {**self.session.state(), "internet": self.internet} if self.session else {}
+        fields = {**self.session.state(), "internet": self.internet} if self.session else {}
+        if self.lost_pad is not None:
+            fields.update(pause_reason="pad_lost", lost_pad=self.lost_pad)
+        return fields
 
     def launch_metadata(self):
         fields = {"launch_id": self.launch_id}
@@ -1832,10 +1836,17 @@ class Supervisor:
             )
             self.events.write("pad_lost", key=key, slot=slot, why=clean_why, t_seen=clean_t)
             if (slot is None or self.state != "running"
-                    or self.game and self.game.session and self.game.session.assigned.get(str(slot)) != key):
+                    or self.game and self.game.session and (
+                        not key or self.game.session.assigned.get(str(slot)) != key)):
                 return {"ok": True, "paused": False}
-            r = self.home(clean_t)
-            self.broadcast({"event": "pad_lost", "key": key, "slot": slot, "why": clean_why})
+            # Include the cause in the very first paused frame. Waiting for
+            # the separate event would let the launcher paint Home first.
+            lost = {"key": key, "slot": slot, "why": clean_why}
+            if clean_t is not None:
+                lost["t_seen"] = clean_t  # same clock as couchmix-input's pad lists
+            r = self.home(clean_t, lost_pad=lost)
+            if r.get("ok"):
+                self.broadcast({"event": "pad_lost", **lost})
             return {"ok": True, "paused": r.get("ok", False)}
 
     @staticmethod
@@ -2690,11 +2701,15 @@ class Supervisor:
                 return
         self.broadcast_state()
 
-    def home(self, t_press=None):
+    def home(self, t_press=None, *, lost_pad=None):
         with self.lock:
             game = self.game
-            if game and game.session and game.session.resume_requested and self.state == "paused":
-                game.session.resume_requested = False
+            if (game and self.state == "paused" and lost_pad is None
+                    and (game.lost_pad is not None or game.session and game.session.resume_requested)):
+                # Home from a game overlay leaves the game frozen.
+                game.lost_pad = None
+                if game.session:
+                    game.session.resume_requested = False
                 self.broadcast_state()
                 return {"ok": True}
             if not game or self.state != "running":
@@ -2705,6 +2720,7 @@ class Supervisor:
                 return {"ok": False, "error": f"the game is closing ({game.kill_reason})"}
             t0 = time.monotonic()
             game.paused = True
+            game.lost_pad = lost_pad
             played = self.behind(game)
             # Wake RoomGlass before asking the compositor to focus it. The
             # lock orders an immediate Resume or Close after the fade and freeze.
@@ -2746,6 +2762,7 @@ class Supervisor:
                 if not joined["ok"]:
                     return joined
                 if game.session.pending or game.session.accepting:
+                    game.lost_pad = None
                     game.session.resume_requested = True
                     self.broadcast_state()
                     return {"ok": True}
@@ -2755,6 +2772,7 @@ class Supervisor:
                 return {"ok": False, "error": "could not thaw the game's scope"}
             game.paused = False
             game.paused_at = None
+            game.lost_pad = None
             if game.rumble_muted:
                 self.mute_rumble(False)
                 game.rumble_muted = False
@@ -3140,7 +3158,9 @@ class Supervisor:
         if cmd in LIBRARY_COMMANDS:
             return self.library.command(cmd, msg, conn)
         if cmd == "home":
-            return self.home(msg.get("t"))
+            # The launcher can notice the last pad went during startup,
+            # before input was able to report a loss in a running game.
+            return self.home(msg.get("t"), lost_pad={} if msg.get("pause_reason") == "pad_lost" else None)
         if cmd == "resume":
             return self.resume(msg.get("t"))
         if cmd == "quit":

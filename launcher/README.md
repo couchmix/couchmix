@@ -493,15 +493,25 @@ button, on Xbox and PlayStation pads the bottom one (couchmix-input maps
 them). The on-screen instructions use the labels of the pad pressed last,
 including × and ○ for PlayStation.
 
-Pads pair on the pairing screen (Settings > Controllers > Pair a controller), which
-pairs every pad put in pairing mode while it's up and lists each with its
-player number. It opens by itself when no controller has been connected for
-3 s, over a game whose last pad dropped too, and stays until B or Done. In
-the library a pad that's gone silent still counts as connected: the kernel
-drops one that's really gone, within the 5 s link supervision timeout
-couchmix-bt gives each gamepad. Mid-game one silent for about 5 s counts as
-gone: the game is paused at once, and the pairing screen comes over it
-without waiting for the kernel. The console's physical power
+If a player's controller disconnects during play, Couchmix pauses the game
+and shows a pairing panel over its last frame. Wake the controller to
+reclaim its player number, plug one in by USB, or put a new controller in
+pairing mode. The panel lists controllers as they connect. Press **A** on
+a working controller to resume. Another player can do this too. Games
+with a player picker still ask new players to join before play continues.
+Press **B** or **Home** to return to Home and leave the game paused.
+
+In the library, Settings > Controllers > Pair a controller opens the
+pairing screen. It also opens by itself after 3 s without a controller.
+It pairs every pad put in pairing mode and stays up until B or Done.
+
+A controller that stops sending input during play also brings up the
+pause panel. Bluetooth discovery waits until the controller disconnects
+or has been silent for about 5 s, so a brief stall can recover without
+scanning. In the library a silent controller counts as connected until
+the kernel drops it. couchmix-bt sets a 5 s link supervision timeout.
+
+The console's physical power
 button (`pwr_button` on Pi 5, `rk805 pwrkey` on ROCK 5C) opens the power menu
 (Restart, Shut down, Cancel), including while a game is in front. Restart and Shut down's
 confirm, there and in Settings, opens on Cancel: A presses the focused

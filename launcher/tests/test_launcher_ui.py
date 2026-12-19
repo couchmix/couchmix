@@ -1035,31 +1035,81 @@ Canvas {
         self.assertTrue(self.pump(lambda: bt.session is not None))
 
     def test_over_a_game_whose_last_pad_dropped(self):
-        """The game suspended (couchmix-input told the supervisor), then the
-        pairing screen over home, the game paused under it; B goes back to
-        home, and A on the game's tile carries on."""
+        """Go straight from play to pairing and back, without a Home frame."""
         la, bt = self.pairing_ready()
         self.fake.args.play_seconds = 60
         self.fake_call({"cmd": "launch", "game": la.games[0]["id"]})
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
+        looks = []
+        self.backend.lookChanged.connect(lambda: looks.append(self.backend.look_))
         self.input({"event": "pads", "pads": []})
-        self.fake_call({"cmd": "pad_lost", "key": "test-pad", "why": "removed"})
-        self.assertTrue(self.pump(lambda: la.state == "paused" and self.backend.look_ == "content"))
-        self.assertEqual(la.screen, "home")
-        self.assertTrue(self.pump(lambda: "disconnected" in self.backend.views["toast"]))
-        self.assertTrue(self.pump(lambda: la.screen == "pairing" and self.backend.look_ == "content", timeout=5))
+        self.fake_call({"cmd": "pad_lost", "key": "test-pad", "slot": 0, "why": "removed"})
+        self.assertTrue(self.pump(lambda: la.screen == "pairing" and self.backend.look_ == "overlay"))
         self.assertEqual((la.state, self.fake.state), ("paused", "paused"))
         self.assertFalse(self.backend.frozen_)
-        self.assertTrue(self.pump(lambda: bt.session is not None))
+        self.assertTrue(self.pump(lambda: bt.session and la.pair_session["id"]))
+        self.assertTrue(self.item("pairScrim").isVisible())
+        self.assertTrue(self.item("pairPanel").isVisible())
+        self.assertFalse(self.item("topBar").isVisible())
+        self.assertFalse(self.item("pageBackground").isVisible())
+        self.assertFalse(self.backend.views["toast"])
+        self.assertIn("Player 1", self.item("pairTitle").property("text"))
+        self.assertFalse(self.item("pairDone").isEnabled())
+        self.look("light")
         self.shot("pairing-over-a-paused-game")
-        self.input({"event": "pads", "pads": [dict(self.PAD)]})  # the pad's back
-        self.tap("b")
-        self.assertTrue(self.pump(lambda: la.screen == "home" and self.backend.look_ == "content"))
+        self.look("dark")
+        self.shot("pairing-over-a-paused-game-dark")
+        self.tap("a")
+        self.assertEqual(self.fake.state, "paused")
+        self.input({"event": "pads", "pads": [dict(self.PAD)]})
         self.assertTrue(self.pump(lambda: bt.session is None))
-        self.assertEqual(self.shelf_index(), 0)
-        self.tap("a")  # Resume
+        self.assertTrue(self.item("pairDone").isEnabled())
+        self.assertEqual(self.fake.state, "paused")
+        self.assertEqual(self.rows(), [("Xbox 360 Controller · Player 1", "")])
+        self.shot("pairing-ready-to-resume")
+        self.tap("a")
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
+        self.assertEqual(looks, ["overlay", "clear"])
         self.assertEqual(self.logged("hidden_frame"), [])
+        self.fake_call({"cmd": "home"})
+        self.assertTrue(self.pump(lambda: la.screen == "home" and self.backend.look_ == "content"))
+        self.assertEqual(self.shelf_index(), 0)
+        self.assertFalse(self.item("pairPanel").isVisible())
+        self.fake_call({"cmd": "quit"})
+
+    def test_pair_again_without_leaving_the_paused_game(self):
+        """Run the Bluetooth manager with a fake radio. A bond by itself
+        must not enable Resume before the pad reaches couchmix-input."""
+        bt_sock = self.start_bt_manager()
+        self.start_fake(play_seconds=60)
+        la = self.launcher(bt_socket=bt_sock)
+        self.view.resize(1280, 720)
+        self.assertTrue(self.pump(lambda: la.has_library and la.bt.up, timeout=10))
+        address = "E4:17:D8:00:06:01"
+        pad = dict(self.PAD, key=address.lower(), name="Pro Controller", layout="nintendo")
+        self.input(dict(event="pads", pads=[pad]))
+        self.fake_call(dict(cmd="launch", game=la.games[0]["id"]))
+        self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
+        self.fake_call(dict(cmd="pad_lost", key=pad["key"], slot=0, why="removed"))
+        self.assertTrue(self.pump(lambda: la.pair_session and la.pair_session["id"]))
+        self.input(dict(event="pads", pads=[]))
+        bt_call(bt_sock, cmd="fake", op="advertise", address=address, name=pad["name"], after=0.1)
+        self.assertTrue(self.pump(lambda: self.rows() == [(pad["name"], "Connecting...")], timeout=15))
+        self.assertEqual((la.look(), self.fake.state), ("overlay", "paused"))
+        self.assertFalse(self.item("pairDone").isEnabled())
+        self.draw()
+        for item, (left, top, right, bottom) in self.drawn(self.item("pairPage")):
+            self.assertTrue(0 <= left <= right <= 1280 and 0 <= top <= bottom <= 720, item.objectName())
+        self.shot("pairing-over-game-connecting-720p")
+        self.input(dict(event="pads", pads=[pad]))
+        self.assertTrue(self.pump(lambda: not bt_call(bt_sock, cmd="status").get("session")))
+        self.assertEqual(self.rows(), [("Pro Controller · Player 1", "")])
+        self.assertTrue(self.item("pairDone").isEnabled())
+        self.assertFalse(self.item("pairLooking").isVisible())
+        self.input(dict(event="press", action="back", key=pad["key"], slot=0))
+        self.assertTrue(self.pump(lambda: la.look() == "content" and la.screen == "home"))
+        self.assertEqual(self.fake.state, "paused")
+        self.assertEqual(self.shelf_index(), 0)
         self.fake_call({"cmd": "quit"})
 
     def test_the_power_button_opens_the_power_menu(self):

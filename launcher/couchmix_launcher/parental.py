@@ -265,6 +265,8 @@ class Parental:
         self.retry_until = self.clock() + (policy.get("retry_after") or 0)
         if self.resume_locked:
             self.resume_pending = False
+            if self.lost_pad is not None:
+                self.close_pairing("home")  # cover the game as soon as its permission changes
         if self.restricted and (not old or reason):
             self.clear_private()
         elif reason == "disable" and not (self.pin and self.pin["op"] == "disable"):
@@ -307,6 +309,7 @@ class Parental:
         self.renew.clear()
         self.toast = None
         self.toast_queue.clear()
+        self.pad_toasts.clear()
         self.toasts_said.clear()
         self.quiet.clear()
         self.clear_discovery()
@@ -328,7 +331,8 @@ class Parental:
             # cancelled launch returns to idle. Erase it before that happens.
             self.confirm = self.opts = self.picker = None
             self.page = self.page_rec = None
-            if self.screen == "game" or (not self.setup and self.screen not in ("install", "pairing", "whos")):
+            if (self.screen == "game" or self.lost_pad is not None
+                    or not self.setup and self.screen not in ("install", "pairing", "whos")):
                 self.to_home()
         if self.sup.up:
             self.refresh_library()

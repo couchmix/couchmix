@@ -109,6 +109,28 @@ class Players(Base):
         self.tap("new", "confirm")
         self.assertEqual(self.sup.last("assign_player"), dict(cmd="assign_player", key="new", profile="jo"))
 
+    def test_reconnect_hands_a_new_controller_to_the_player_picker(self):
+        c = self.ready()
+        c.on_sup(dict(event="state", state="running", game=GAME["id"]))
+        state = dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=2,
+                     mounted_profiles=["sam", "jo"], session_players=[dict(slot=0, key="p0", profile="sam")])
+        lost = dict(state, pause_reason="pad_lost", lost_pad=dict(key="p0", slot=0, why="removed"))
+        c.on_sup(lost)
+        c.on_input(dict(event="pads", pads=[dict(key="new", slot=None)]))
+        self.assertFalse(c.pairing_view()["ready"], "an unassigned spare can't play")
+        c.on_sup(dict(lost, pending_pads=[dict(key="new")]))
+        self.assertTrue(c.pairing_view()["ready"])
+        self.tap("new", "confirm")
+        self.assertTrue(c.resume_pending)
+        c.on_sup(dict(state, pause_reason="player_join", pending_pads=[dict(key="new")]))
+        self.assertEqual((c.look(), c.screen, c.resume_pending), ("overlay", "session_players", False))
+        self.assertIsNone(c.lost_pad)
+        self.assertIsNone(c.pair_session)
+        self.assertEqual(c.session_grid.slots, {"new": 1})
+        self.tap("new", "confirm")
+        self.advance(1)
+        self.assertEqual(self.sup.last("assign_player"), dict(cmd="assign_player", key="new", profile="jo"))
+
     def test_pairing_or_cancelled_pad_ack_cannot_leave_an_invisible_overlay(self):
         c = self.ready()
         state = dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=2,

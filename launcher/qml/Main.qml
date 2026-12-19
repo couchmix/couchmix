@@ -2,7 +2,8 @@
 // to show and handles every press; these files only draw it and animate
 // between states. look is "content" (the screens: home, with a game
 // suspended or not, All games, Game info, ...), "launching" (a game that's
-// slow to start), "overlay" (joining a paused game), or "clear" (game in front).
+// slow to start), "overlay" (joining or reconnecting over the paused game),
+// or "clear" (game in front).
 // frozen is true while a game is in front: every animation stops, and
 // Behaviors jump straight to their end.
 import QtQuick
@@ -74,7 +75,6 @@ Item {
         ProfileMenu { anchors.fill: parent; active: root.profilePage }
         BrowseShelves { anchors.fill: parent; active: root.browsePage }
         GamePage { anchors.fill: parent; active: root.screen === "game" }
-        Pairing { anchors.fill: parent; active: root.screen === "pairing" }
         AudioPairing { anchors.fill: parent; active: root.screen === "audiopair" }
         Order { anchors.fill: parent; active: root.screen === "order" }
         PadTest { anchors.fill: parent; active: root.screen === "padtest" }
@@ -90,6 +90,12 @@ Item {
         DevMode { anchors.fill: parent; active: root.screen === "devmode" }
     }
 
+    // Pairing can be a launcher page or a panel over the game's last frame.
+    Pairing {
+        anchors.fill: parent
+        active: root.screens && root.screen === "pairing"
+        enabled: !root.modalOpen
+    }
     SessionPlayers { anchors.fill: parent }
 
     Launching {

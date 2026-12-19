@@ -2,7 +2,8 @@
 // pairs every pad put in pairing mode, and each shows here with its player number, along with the pads
 // already connected (ticked). The last line says it's looking, its
 // spinner turning while a session runs, or what's wrong. It stays until
-// B, or Done (its one button, so it always has the focus).
+// B, or Done. During play the same controls sit over the frozen game,
+// with explicit Resume and Home actions.
 //
 // Centred, 960 px wide: the title, what to do, the pads and the line that's
 // looking (104 px rows, 80 px from three on, and 68 px for five), then Done.
@@ -13,12 +14,34 @@ Fader {
 
     readonly property real u: root.u
     readonly property var info: backend.pairing
+    readonly property bool overlay: info.overlay === true
     readonly property var pads: info.pads || []
     readonly property bool roomy: pads.length <= 2
     readonly property bool tight: pads.length >= 5
-    readonly property real rowH: (roomy ? 104 : tight ? 68 : 80) * u
+    readonly property real rowH: (overlay ? (roomy ? 88 : 68) : roomy ? 104 : tight ? 68 : 80) * u
     readonly property bool bad: info.tone === "bad"
-    readonly property bool turning: info.active === true && !bad && pair.active && root.live
+    readonly property bool live: active && !root.frozen && !root.asleep
+    readonly property bool turning: info.active === true && !bad && live
+    // The game is already stopped. Fade the panel in once Qt is drawing
+    // again, and clear immediately on Resume, even during the fade.
+    readonly property bool panelLive: overlay && live
+    property real reveal: 1
+    onPanelLiveChanged: {
+        if (panelLive)
+            enter.restart()
+        else
+            enter.complete()
+    }
+    NumberAnimation {
+        id: enter
+        target: pair
+        property: "reveal"
+        from: 0
+        to: 1
+        duration: Theme.fade
+        easing.type: Easing.OutCubic
+        onRunningChanged: backend.anim("screen", running)
+    }
     // The spinner's ring and the arc that turns on it.
     readonly property string track: "M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16z"
     readonly property string arcPath: "M12 4a8 8 0 0 1 8 8"
@@ -28,13 +51,58 @@ Fader {
         return tone === "bad" ? Theme.coral : tone === "ok" ? Theme.text : Theme.muted
     }
 
+    ModalBackdrop {
+        objectName: "pairScrim"
+        visible: pair.overlay
+        opacity: pair.reveal
+    }
+    ModalPanel {
+        objectName: "pairPanel"
+        anchors.fill: page
+        visible: pair.overlay
+        opacity: pair.reveal
+    }
     TaskPane {
+        id: page
         objectName: "pairPage"
+        centered: pair.overlay
+        opacity: pair.reveal
 
-        // The title, 64 px on a line 1.1 high.
+        Item {
+            visible: pair.overlay
+            width: parent.width
+            height: 68 * pair.u
+            Image {
+                width: 176 * pair.u
+                height: width * 60 / 292
+                source: Theme.light ? "../assets/brand/couchmix-emerald.png" : "../assets/brand/couchmix-lilac.png"
+                Accessible.name: "Couchmix"
+            }
+            Row {
+                anchors.right: parent.right
+                spacing: 6 * pair.u
+                Icon {
+                    width: 36 * pair.u
+                    height: width
+                    path: Theme.icons.pause
+                    color: Theme.muted
+                    stroke: 3
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Game paused"
+                    color: Theme.muted
+                    font.family: Theme.sans
+                    font.weight: Theme.semibold
+                    font.pixelSize: 26 * pair.u
+                }
+            }
+        }
+
         Item {
             width: parent.width
-            height: 70.4 * pair.u
+            height: (pair.overlay ? 58 : 70.4) * pair.u
             Text {
                 objectName: "pairTitle"
                 anchors.centerIn: parent
@@ -43,12 +111,12 @@ Fader {
                 color: Theme.text
                 font.family: Theme.sans
                 font.weight: Theme.bold
-                font.pixelSize: 64 * pair.u
+                font.pixelSize: (pair.overlay ? 52 : 64) * pair.u
                 font.letterSpacing: -0.64 * pair.u
             }
         }
 
-        Item { width: 1; height: (pair.tight ? 16 : 24) * pair.u }
+        Item { width: 1; height: (pair.overlay || pair.tight ? 16 : 24) * pair.u }
 
         // What to do: 32 px, lines 1.4 high, no wider than 820 px, its
         // lines balanced as CSS's text-wrap: balance does.
@@ -87,7 +155,7 @@ Fader {
             }
         }
 
-        Item { width: 1; height: (pair.roomy ? 56 : pair.tight ? 24 : 40) * pair.u }
+        Item { width: 1; height: (pair.overlay ? 32 : pair.roomy ? 56 : pair.tight ? 24 : 40) * pair.u }
 
         // The pads, then the line that's looking: on one raised panel,
         // rounded, 2 px of ground between them.
@@ -199,6 +267,7 @@ Fader {
                 // takes two lines.
                 Item {
                     objectName: "pairLooking"
+                    visible: (pair.info.status || "") !== ""
                     width: parent.width
                     height: Math.max(pair.rowH, looking.height + 32 * pair.u)
 
@@ -267,23 +336,52 @@ Fader {
             }
         }
 
-        Item { width: 1; height: (pair.roomy ? 64 : pair.tight ? 20 : 48) * pair.u }
+        Item { width: 1; height: (pair.overlay ? 40 : pair.roomy ? 64 : pair.tight ? 20 : 48) * pair.u }
 
-        Ringed {
-            objectName: "pairDone"
+        Row {
             anchors.horizontalCenter: parent.horizontalCenter
-            width: 300 * pair.u
-            height: 84 * pair.u
-            focused: !root.modalOpen
-            fill: focused ? Theme.accent : Theme.raised
-            Text {
-                anchors.centerIn: parent
-                textFormat: Text.PlainText
-                text: pair.info.done || "Done"
-                color: parent.labelColor
-                font.family: Theme.sans
-                font.weight: Theme.bold
-                font.pixelSize: 32 * pair.u
+            spacing: 60 * pair.u
+            Row {
+                visible: pair.overlay
+                anchors.verticalCenter: parent.verticalCenter
+                spacing: 14 * pair.u
+                Glyph { label: pair.info.back || "" }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    textFormat: Text.PlainText
+                    text: "Go to Home"
+                    color: Theme.text
+                    font.family: Theme.sans
+                    font.weight: Theme.semibold
+                    font.pixelSize: 30 * pair.u
+                }
+            }
+            Ringed {
+                id: done
+                objectName: "pairDone"
+                width: 300 * pair.u
+                height: 84 * pair.u
+                enabled: !pair.overlay || pair.info.ready === true
+                focused: enabled && !root.modalOpen
+                fill: focused ? Theme.accent : Theme.raised
+                Row {
+                    anchors.centerIn: parent
+                    spacing: 14 * pair.u
+                    Glyph {
+                        visible: pair.overlay
+                        label: pair.info.confirm || ""
+                        opacity: done.enabled ? 1 : 0.5
+                    }
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        textFormat: Text.PlainText
+                        text: pair.info.done || "Done"
+                        color: done.enabled ? done.labelColor : Theme.muted
+                        font.family: Theme.sans
+                        font.weight: Theme.bold
+                        font.pixelSize: 32 * pair.u
+                    }
+                }
             }
         }
     }
