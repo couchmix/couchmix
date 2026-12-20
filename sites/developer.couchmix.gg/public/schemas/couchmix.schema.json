@@ -28,6 +28,16 @@
       "description": "At most 4,096 UTF-8 bytes.",
       "maxLength": 4096
     },
+    "tierSpec": {
+      "type": "object",
+      "description": "Minimum and/or recommended performance tier (integer ladder).",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "min": { "type": "integer", "minimum": 1, "maximum": 10 },
+        "best": { "type": "integer", "minimum": 1, "maximum": 10 }
+      }
+    },
     "game": {
       "type": "object",
       "description": "Choose one launch target. Native games use exec. Web games use entry.",
@@ -130,8 +140,10 @@
         "native_scale": { "type": "boolean", "default": false },
         "hardware": {
           "type": "object",
+          "not": { "required": ["tier"] },
           "properties": {
-            "tier": { "enum": ["light", "standard", "high"] },
+            "gpu_tier": { "$ref": "#/$defs/tierSpec", "description": "Minimum and/or recommended GPU tier." },
+            "cpu_tier": { "$ref": "#/$defs/tierSpec", "description": "Minimum and/or recommended CPU tier." },
             "memory_mb": { "type": "integer", "minimum": 1, "maximum": 1048576, "description": "Required memory in MiB." },
             "graphics": {
               "type": "object",

@@ -146,6 +146,7 @@ class Layout(unittest.TestCase):
                  "web-runtime/main.cjs", "web-runtime/probe/index.html", "runner/web_runtime_pins.py",
                  "input/test_input.py", "bench/soak.py", "carts/probe/couchmix.json", "runner/tests/test.py",
                  "runner/couchmix-shim.so", "runner/couchmix-wlproxy", "runner/couchmix-audio-fader",
+                 "runner/couchmix-hw-bench",
                  "runner/libVkLayer_couchmix_vram.so", "runner/VkLayer_couchmix_vram.json", "nested/__pycache__/compiled.pyc",
                  "tests/test_ui.py", "sim/Dockerfile", "pi/check_display.py", "results/log")
         script = read("image", "mmdebstrap.sh")

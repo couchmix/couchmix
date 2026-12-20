@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 
@@ -28,12 +29,15 @@ def can_firmware_setup(sys_root="/sys"):
     return len(data) >= 12 and bool(int.from_bytes(data[4:12], "little") & EFI_OS_INDICATIONS_BOOT_TO_FW_UI)
 
 
-def runner_probe(console_dir, run=subprocess.run):
+def runner_probe(console_dir, run=subprocess.run, *, home=None):
     try:
         if not console_dir or not (Path(console_dir) / "runner/hardware.py").is_file():
             return None
         directory = Path(console_dir).resolve(strict=True)
-        result = run([sys.executable, "-P", "-m", "runner.hardware"],
+        cmd = [sys.executable, "-P", "-m", "runner.hardware"]
+        if home:
+            cmd.extend(["--home", str(home)])
+        result = run(cmd,
                      env={**os.environ, "PYTHONPATH": str(directory)},
                      capture_output=True, text=True, errors="replace", timeout=8)
         if result.returncode or not result.stdout:
@@ -42,6 +46,45 @@ def runner_probe(console_dir, run=subprocess.run):
         return probe if isinstance(probe, dict) and isinstance(probe.get("graphics"), dict) else None
     except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
         return None
+
+
+def runner_bench(console_dir, run=subprocess.run, *, home=None, accept_degraded=False):
+    try:
+        if not console_dir or not (Path(console_dir) / "runner/hardware.py").is_file():
+            return {"ok": False, "error": "runner hardware module unavailable"}
+        directory = Path(console_dir).resolve(strict=True)
+        cmd = [sys.executable, "-P", "-m", "runner.hardware", "--bench"]
+        if home:
+            cmd.extend(["--home", str(home)])
+        if accept_degraded:
+            cmd.append("--accept-degraded")
+        env = {**os.environ, "PYTHONPATH": str(directory)}
+        if run is subprocess.run:
+            proc = subprocess.Popen(
+                cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, errors="replace", start_new_session=True,
+            )
+            try:
+                stdout, stderr = proc.communicate(timeout=45)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                try:
+                    proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+                return {"ok": False, "error": "benchmark timed out after 45s"}
+            result = subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+        else:
+            result = run(cmd, env=env, capture_output=True, text=True, errors="replace", timeout=45)
+        if not result.stdout:
+            return {"ok": False, "error": (result.stderr or f"exit status {result.returncode}").strip()}
+        data = json.loads(result.stdout)
+        return data if isinstance(data, dict) else {"ok": False, "error": "invalid benchmark output"}
+    except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "error": str(exc)}
 
 
 def read(path):

@@ -131,11 +131,14 @@ def _run_runner_c(fail_fast: bool, sanitize: bool) -> bool:
         if not ok_ubsan and fail_fast:
             return False
 
-        # Exercise both the protocol proxy and Vulkan dispatch under ASan and UBSan.
+        # Exercise the protocol proxy, Vulkan dispatch, and hardware benchmark under ASan and UBSan.
         asan_dir = tmp_path / "asan"
         shutil.copytree(runner_src, asan_dir)
         asan_cflags = f"{SANITIZE_BASE_CFLAGS} -fsanitize=address,undefined -fno-sanitize-recover=all"
-        ok_asan = _run_cmd(["make", "-B", "-C", str(asan_dir), "test-proxy", "test-vram", f"CFLAGS={asan_cflags}"], cwd=ROOT)
+        ok_asan = _run_cmd(
+            ["make", "-B", "-C", str(asan_dir), "test-proxy", "test-vram", "test-hw-bench", f"CFLAGS={asan_cflags}"],
+            cwd=ROOT,
+        )
         all_ok = all_ok and ok_asan
     return all_ok
 

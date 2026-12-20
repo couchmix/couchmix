@@ -2,7 +2,7 @@
 CFLAGS ?= -O2 -g
 CFLAGS += -Wall -Wextra -Wno-unused-parameter -fPIC
 
-all: couchmix-shim.so couchmix-wlproxy couchmix-audio-fader libVkLayer_couchmix_vram.so
+all: couchmix-shim.so couchmix-wlproxy couchmix-audio-fader couchmix-hw-bench libVkLayer_couchmix_vram.so
 
 couchmix-audio-fader: audio_fader.c
 	$(CC) $(CFLAGS) -I/usr/include/pipewire-0.3 -I/usr/include/spa-0.2 -o $@ $< -lpipewire-0.3
@@ -25,12 +25,18 @@ tests/wlproxy_test: tests/wlproxy_test.c
 test-proxy: couchmix-wlproxy tests/wlproxy_test
 	tests/wlproxy_test ./couchmix-wlproxy
 
+couchmix-hw-bench: hw_bench.c
+	$(CC) $(CFLAGS) -o $@ $< -ldl -lm -lpthread
+
+test-hw-bench: couchmix-hw-bench
+	./couchmix-hw-bench --cpu-only --quick >/dev/null
+
 # Resolve libc calls before installing a fatal signal handler. Lazy symbol
 # resolution during a crash could need the interrupted loader's locks.
 couchmix-shim.so: shim.c
 	$(CC) $(CFLAGS) -fvisibility=hidden -shared -Wl,-z,now -o $@ shim.c
 
-test: test-vram test-proxy couchmix-shim.so
+test: test-vram test-proxy test-hw-bench couchmix-shim.so
 
 # The walls fixture (tests/test_runner.py, Walls): needs libsdl2-dev.
 tests/walls/bin/walls: tests/walls.c
@@ -60,7 +66,7 @@ tests/density/bin/density: tests/density.c
 density: tests/density/bin/density
 
 clean:
-	rm -rf libVkLayer_couchmix_vram.so tests/vram_layer_test couchmix-wlproxy tests/wlproxy_test couchmix-shim.so couchmix-audio-fader \
+	rm -rf libVkLayer_couchmix_vram.so tests/vram_layer_test couchmix-wlproxy tests/wlproxy_test couchmix-hw-bench couchmix-shim.so couchmix-audio-fader \
 	  tests/walls tests/toplevel tests/density
 
-.PHONY: test-vram all test test-proxy walls toplevel density clean
+.PHONY: test-vram all test test-proxy test-hw-bench walls toplevel density clean

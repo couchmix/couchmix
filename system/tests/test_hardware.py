@@ -197,3 +197,46 @@ class Graphics(unittest.TestCase):
         checks = {row["check"]: row for row in rep["checks"]}
         self.assertEqual(checks["Vulkan queue submit"]["level"], "FAIL")
         self.assertIn("VK_ERROR_DEVICE_LOST", checks["Vulkan queue submit"]["detail"])
+
+    def test_hw_check_rebench_reports_tiers_and_degraded_warning(self):
+        probe_after = {
+            "graphics": {"gles": "3.1"},
+            "software_gpu": False,
+            "gpu_tier": 3,
+            "cpu_tier": 2,
+            "bench_needed": False,
+            "details": {"gl_renderer": "Mali-G720 MC10"},
+        }
+        clean_bench = {"ok": True, "saved": True, "gpu_tier": 3, "cpu_tier": 2, "degraded": False}
+        with unittest.mock.patch.object(hardware, "runner_bench", return_value=clean_bench) as rb, \
+             unittest.mock.patch.object(hardware, "runner_probe", return_value=probe_after):
+            rep = hw_check.collect(sys_root=self.root, dev_root=self.root, run=lambda args: (True, "[]"),
+                                   rebench=True, supervisor_bench=lambda **_: None)
+        rb.assert_called_once()
+        checks = {row["check"]: row for row in rep["checks"]}
+        self.assertEqual(checks["Performance benchmark"]["level"], "PASS")
+        self.assertIn("GPU tier 3, CPU tier 2", checks["Performance benchmark"]["detail"])
+        self.assertEqual(checks["Performance tiers"]["level"], "PASS")
+
+        # When supervisor is reachable and busy (game running), --rebench fails cleanly without running runner_bench.
+        busy = {"ok": False, "error": "Close the running game before testing performance."}
+        with unittest.mock.patch.object(hardware, "runner_bench") as rb_busy, \
+             unittest.mock.patch.object(hardware, "runner_probe", return_value=probe_after):
+            rep_busy = hw_check.collect(sys_root=self.root, dev_root=self.root, run=lambda args: (True, "[]"),
+                                        rebench=True, supervisor_bench=lambda **_: busy)
+        rb_busy.assert_not_called()
+        checks_busy = {row["check"]: row for row in rep_busy["checks"]}
+        self.assertEqual(checks_busy["Performance benchmark"]["level"], "FAIL")
+        self.assertIn("Close the running game", checks_busy["Performance benchmark"]["detail"])
+
+        degraded_bench = {
+            "ok": True, "saved": False, "gpu_tier": 2, "cpu_tier": 1, "degraded": True,
+            "throttle_reasons": ["under-voltage"], "unstable_reasons": [],
+        }
+        with unittest.mock.patch.object(hardware, "runner_bench", return_value=degraded_bench), \
+             unittest.mock.patch.object(hardware, "runner_probe", return_value=probe_after):
+            rep2 = hw_check.collect(sys_root=self.root, dev_root=self.root, run=lambda args: (True, "[]"),
+                                    rebench=True, supervisor_bench=lambda **_: None)
+        checks2 = {row["check"]: row for row in rep2["checks"]}
+        self.assertEqual(checks2["Performance benchmark degraded"]["level"], "WARN")
+        self.assertIn("under-voltage", checks2["Performance benchmark degraded"]["detail"])

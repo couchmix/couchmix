@@ -4,6 +4,8 @@ brand = "Raspberry Pi"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Emulators"
+gpu_tier = 1
+cpu_tier = 1
 
 [raspberry-pi-5.specs]
 processor = "4c Cortex-A76 @ 2.4 GHz"
@@ -47,6 +49,8 @@ brand = "Radxa"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Light 3D"
+gpu_tier = 2
+cpu_tier = 1
 
 [rock-5c.specs]
 processor = "RK3588S2 · 4× Cortex-A76 + 4× Cortex-A55"
@@ -86,6 +90,8 @@ brand = "Orange Pi"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "2D & Light 3D"
+gpu_tier = 2
+cpu_tier = 1
 
 [orange-pi-5b.specs]
 processor = "RK3588S · 4× Cortex-A76 + 4× Cortex-A55"
@@ -119,6 +125,8 @@ brand = "Orange Pi"
 type = "Single-board computer"
 arch = "ARM64"
 tier = "Modern 3D"
+gpu_tier = 3
+cpu_tier = 2
 
 [orange-pi-6.specs]
 processor = "12c A720/A520 @ 2.6 GHz"
@@ -176,6 +184,8 @@ brand = "wo-we"
 type = "Mini PC"
 arch = "x86_64"
 tier = "2D & Light 3D"
+gpu_tier = 2
+cpu_tier = 1
 guide_slug = "x86-64"
 
 [wo-we-h7.specs]
@@ -208,6 +218,8 @@ brand = "AYN"
 type = "Handheld"
 arch = "ARM64"
 tier = "Modern 3D"
+gpu_tier = 3
+cpu_tier = 2
 
 [ayn-odin-2-portal.specs]
 processor = "Snapdragon 8 Gen 2 · 8 cores up to 3.2 GHz"
@@ -302,7 +314,9 @@ name = "MINISFORUM UM780L Slim"
 brand = "MINISFORUM"
 type = "Mini PC"
 arch = "x86_64"
-tier = "Modern 3D"
+tier = "Heavy 3D"
+gpu_tier = 4
+cpu_tier = 3
 guide_slug = "x86-64"
 
 [minisforum-um780l-slim.specs]
@@ -369,7 +383,9 @@ group = "console"
 name = "AYN Odin 3"
 type = "Handheld"
 arch = "ARM64"
-tier = "Modern 3D"
+tier = "Heavy 3D"
+gpu_tier = 4
+cpu_tier = 3
 
 [ayn-odin-3.specs]
 processor = "8c Oryon @ 4.32 GHz"

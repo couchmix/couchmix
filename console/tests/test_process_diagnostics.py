@@ -408,7 +408,7 @@ class KillDeadlineTests(unittest.TestCase):
         self.sup.library = types.SimpleNamespace(store=types.SimpleNamespace(active="default"))
         self.sup.updates = mock.Mock(status=lambda: {"eligible": False})
         self.sup.failures = {}
-        self.sup.hardware_profile = {"tier": "standard", "graphics": {"gles": "3.1"}}
+        self.sup.hardware_profile = {"gpu_tier": 2, "cpu_tier": 1, "graphics": {"gles": "3.1"}}
         with mock.patch.object(self.module, "process_stat", return_value=stat()):
             self.sup.find_game(self.game)
         event = self.sup.events.write.call_args.kwargs

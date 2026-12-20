@@ -1,16 +1,71 @@
-"""Hardware profile and game requirements. Run this module in a subprocess to probe drivers."""
+"""Hardware profile, benchmark caching, and game compatibility evaluation.
+
+Run this module in a subprocess to probe graphics drivers (`--memory-max-mb`),
+or pass `--bench` to run `couchmix-hw-bench` and persist the calibrated tiers.
+"""
 
 import argparse
+import hashlib
 import json
 import os
+from pathlib import Path
 import re
+import signal
+import subprocess
+import tempfile
+import time
 
 from runner.device_profile import load_profile
-from runner.manifest import HARDWARE_TIERS
+
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 GRAPHICS_APIS = {"gles": "OpenGL ES", "gl": "OpenGL", "vulkan": "Vulkan"}
 MEMORY_RESERVE = 512 << 20
 MEMORY_MAX_FALLBACK = 3584 << 20
+
+BENCH_VERSION = 1
+BENCH_INNER_TIMEOUT_S = 35
+BENCH_OUTER_TIMEOUT_S = 45
+# Recorded Mesa stack used to calibrate the thresholds below. Bump BENCH_VERSION
+# and re-anchor if a major driver/compiler update shifts board placements.
+BENCH_CALIBRATION_MESA = "26.1.6-1~bpo13+1"
+# Provisional until Raspberry Pi 5 calibration and a real 3D game check complete.
+BENCH_THRESHOLDS_PROVISIONAL = True
+
+# Geometric-midpoint thresholds from Phase 0 pinned calibration (512x512 GLES 3,
+# 100 ms batching, SMT-aware pinned CPU 1T/4T):
+#   GPU 1: Raspberry Pi 5 (pending; provisional 1->2 midpoint = 400.0 Mpix/s)
+#   GPU 2: Orange Pi 5B / RK3588 (682.5 Mpix/s)    -> 2->3 midpoint = 1082.0
+#   GPU 3: Orange Pi 6 / Sky1    (1716.8 Mpix/s)   -> 3->4 midpoint = 3778.0
+#   GPU 4: UM780L / Radeon 780M  (8312.2 Mpix/s)
+#   CPU 1: Orange Pi 5B (1835.6 1T / 7333.5 4T)    -> 1->2 = 2445.0 / 9682.0
+#   CPU 2: Orange Pi 6  (3257.5 1T / 12782.0 4T)   -> 2->3 = 4059.0 / 15959.0
+#   CPU 3: UM780L 7840HS (5056.5 1T / 19924.8 4T)
+GPU_THRESHOLDS = (400.0, 1082.0, 3778.0)
+CPU_1T_THRESHOLDS = (2445.0, 4059.0)
+CPU_4T_THRESHOLDS = (9682.0, 15959.0)
+
+BENCH_PLACES = (
+    os.path.join(HERE, "couchmix-hw-bench"),
+    "/opt/couchmix/lib/couchmix-hw-bench",
+    os.path.expanduser("~/couchmix/lib/couchmix-hw-bench"),
+    "/usr/local/lib/couchmix/couchmix-hw-bench",
+)
+
+PLATFORM_GPU_DRIVERS = frozenset((
+    "panthor", "panfrost", "v3d", "msm", "msm_dpu", "etnaviv",
+    "lima", "freedreno", "adreno", "powervr", "asahi", "virtio_gpu",
+))
+NON_GPU_DRM_DRIVERS = frozenset((
+    "rknpu", "rockchip-drm", "vc4", "sun4i-drm", "meson", "imx-drm",
+    "exynos", "tegra", "simpledrm", "efifb",
+))
+VC_THROTTLE_BITS = {
+    0: "under-voltage",
+    1: "frequency capped",
+    2: "throttled",
+    3: "soft temperature limit",
+}
 
 
 def memtotal_bytes(meminfo="/proc/meminfo"):
@@ -49,19 +104,436 @@ def _api_names(versions, separator):
                           for api, version in versions.items())
 
 
+def classify_gpu(mpix_s):
+    """Map GPU benchmark throughput (best Mpix/s) onto the integer GPU ladder."""
+    return 1 + sum(1 for threshold in GPU_THRESHOLDS if mpix_s >= threshold)
+
+
+def classify_cpu(score_1t, score_4t):
+    """Map CPU 1T + 4T benchmark scores onto the integer CPU ladder.
+
+    Single-thread throughput acts as a floor (`min(tier_1t, tier_4t)`) so an
+    all-efficiency-core chip with high 4T cannot outrank its single-thread speed.
+    """
+    tier_1t = 1 + sum(1 for threshold in CPU_1T_THRESHOLDS if score_1t >= threshold)
+    tier_4t = 1 + sum(1 for threshold in CPU_4T_THRESHOLDS if score_4t >= threshold)
+    return min(tier_1t, tier_4t)
+
+
+def classify_bench(bench_data):
+    """Classify a parsed `couchmix-hw-bench` JSON dict into (gpu_tier, cpu_tier)."""
+    gpu_score = float(bench_data["gpu"]["best_mpix_s"])
+    cpu_1t = float(bench_data["cpu_1t"]["best_chunks_s"])
+    cpu_4t = float(bench_data["cpu_4t"]["best_chunks_s"])
+    return classify_gpu(gpu_score), classify_cpu(cpu_1t, cpu_4t)
+
+
+def _read_text(path):
+    try:
+        return Path(path).read_text(encoding="utf-8", errors="replace").strip()
+    except OSError:
+        return ""
+
+
+def _read_compat(path):
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return ""
+    parts = [p.decode("utf-8", errors="replace").strip() for p in raw.split(b"\x00")]
+    return ",".join(p for p in parts if p)
+
+
+def _driver_name(device_dir):
+    try:
+        return (Path(device_dir) / "driver").readlink().name
+    except OSError:
+        return ""
+
+
+def cpu_identity(cpuinfo="/proc/cpuinfo"):
+    """Hardware-only CPU identity: model name (if present) + ARM implementer:part set."""
+    model = ""
+    parts = set()
+    try:
+        text = Path(cpuinfo).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return {"model": "", "parts": []}
+    cur_impl = None
+    for line in text.splitlines():
+        if not line.strip():
+            cur_impl = None
+            continue
+        key, sep, val = line.partition(":")
+        if not sep:
+            continue
+        k = key.strip().lower()
+        v = " ".join(val.split())
+        if k == "model name" and v and not model:
+            model = v
+        elif k == "cpu implementer" and v:
+            cur_impl = v.lower()
+        elif k == "cpu part" and v:
+            part = v.lower()
+            parts.add(f"{cur_impl}:{part}" if cur_impl else part)
+    return {"model": model, "parts": sorted(parts)}
+
+
+def gpu_hardware_ids(sys_root="/sys", dev_root="/dev", device=None):
+    """Hardware-only GPU identifiers from sysfs (never GL_RENDERER or Mesa version).
+
+    PCI GPUs use (vendor, device) IDs. Platform/SoC GPUs use device.json
+    (board, family), DRM driver name, and sysfs modalias/compatible, filtering
+    out display/NPU render nodes like rockchip-drm and RKNPU.
+    """
+    sys_path = Path(sys_root)
+    dev_path = Path(dev_root) if dev_root is not None else None
+    board = (device or {}).get("board") or ""
+    family = (device or {}).get("family") or ""
+    seen = set()
+    gpus = []
+    drm_dir = sys_path / "class/drm"
+    try:
+        nodes = sorted(drm_dir.glob("renderD*"))
+    except OSError:
+        nodes = []
+
+    for node in nodes:
+        if not re.fullmatch(r"renderD\d+", node.name):
+            continue
+        if dev_path is not None and not (dev_path / "dri" / node.name).exists():
+            continue
+        try:
+            dev_dir = (node / "device").resolve(strict=True)
+        except (OSError, RuntimeError):
+            continue
+
+        # Check if this render node belongs to a PCI display/3D device.
+        pci_entry = None
+        for cand in (dev_dir, *dev_dir.parents):
+            vendor = _read_text(cand / "vendor").lower()
+            dev_id = _read_text(cand / "device").lower()
+            cls = _read_text(cand / "class").lower()
+            if vendor and dev_id and cls.startswith("0x03"):
+                pci_entry = {"subsys": "pci", "vendor": vendor, "device": dev_id}
+                break
+        if pci_entry is not None:
+            key = ("pci", pci_entry["vendor"], pci_entry["device"])
+            if key not in seen:
+                seen.add(key)
+                gpus.append(pci_entry)
+            continue
+
+        driver = _driver_name(dev_dir)
+        if driver.lower() in NON_GPU_DRM_DRIVERS:
+            continue
+        modalias = _read_text(dev_dir / "modalias") or _read_compat(dev_dir / "of_node/compatible")
+        entry = {
+            "subsys": "platform",
+            "board": board,
+            "family": family,
+            "driver": driver,
+            "modalias": modalias,
+        }
+        key = ("platform", board, family, driver, modalias)
+        if key not in seen:
+            seen.add(key)
+            gpus.append(entry)
+
+    # Prefer known 3D platform drivers if mixed with an unrecognized non-PCI node.
+    if len(gpus) > 1 and any(g.get("subsys") == "platform" and g.get("driver", "").lower() in PLATFORM_GPU_DRIVERS
+                             for g in gpus):
+        gpus = [g for g in gpus if g.get("subsys") == "pci"
+                or g.get("driver", "").lower() in PLATFORM_GPU_DRIVERS]
+
+    if not gpus and (board or family):
+        gpus.append({"subsys": "platform", "board": board, "family": family})
+
+    gpus.sort(key=lambda g: json.dumps(g, sort_keys=True))
+    return gpus
+
+
+def fingerprint_inputs(*, arch, memory_total_mb, software_gpu, online_cpus=None,
+                       cpuinfo="/proc/cpuinfo", sys_root="/sys", dev_root="/dev", device=None):
+    """Canonical hardware-only inputs that determine whether a cached bench is valid."""
+    mem_bucket = ((memory_total_mb + 32) // 64) * 64 if memory_total_mb is not None else None
+    return {
+        "bench_version": BENCH_VERSION,
+        "arch": arch,
+        "cpu": cpu_identity(cpuinfo),
+        "online_cpus": int(online_cpus if online_cpus is not None else (os.cpu_count() or 1)),
+        "memory_total_mb_64": mem_bucket,
+        "gpus": gpu_hardware_ids(sys_root=sys_root, dev_root=dev_root, device=device),
+        "software_gpu": bool(software_gpu),
+    }
+
+
+def compute_fingerprint(inputs):
+    raw = json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:24]
+
+
+def bench_cache_path(home=None):
+    base = Path(home) if home else Path(os.path.expanduser("~/couchmix"))
+    return base / "meta" / "hardware-bench.json"
+
+
+def load_bench_cache(path, expected_fingerprint):
+    """Return validated cached bench dict if fingerprint & version match, else None."""
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("bench_version") != BENCH_VERSION:
+        return None
+    if data.get("fingerprint") != expected_fingerprint:
+        return None
+    gpu_tier, cpu_tier = data.get("gpu_tier"), data.get("cpu_tier")
+    if type(gpu_tier) is not int or gpu_tier < 1 or type(cpu_tier) is not int or cpu_tier < 1:
+        return None
+    return data
+
+
+def save_bench_cache(path, payload):
+    """Persist benchmark cache atomically (temp file + fsync + replace)."""
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    serialized = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".hardware-bench-", suffix=".tmp", dir=str(dest.parent))
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(serialized)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, dest)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def read_throttle_snapshot(*, sys_root="/sys", run=subprocess.run):
+    """Read current thermal/undervoltage throttle indicators (Pi vcgencmd + Linux sysfs)."""
+    vc_now, vc_since = [], []
+    try:
+        proc = run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=2.0)
+        if proc.returncode == 0:
+            match = re.search(r"throttled=(0x[0-9a-fA-F]+)", proc.stdout or "")
+            if match:
+                bits = int(match.group(1), 16)
+                vc_now = [label for bit, label in VC_THROTTLE_BITS.items() if (bits >> bit) & 1]
+                vc_since = [label for bit, label in VC_THROTTLE_BITS.items() if (bits >> (bit + 16)) & 1]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+
+    thermal_count = 0
+    cpu_dir = Path(sys_root) / "devices/system/cpu"
+    try:
+        for counter in cpu_dir.glob("cpu*/thermal_throttle/*_throttle_count"):
+            val = _read_text(counter)
+            if val.isdigit():
+                thermal_count += int(val)
+    except OSError:
+        pass
+
+    return {"vc_now": vc_now, "vc_since_boot": vc_since, "thermal_count": thermal_count}
+
+
+def check_throttle_delta(before, after):
+    """Compare before/after throttle snapshots and list any throttle reasons observed."""
+    reasons = []
+    for reason in (*(before.get("vc_now") or ()), *(after.get("vc_now") or ())):
+        if reason not in reasons:
+            reasons.append(reason)
+    before_since = set(before.get("vc_since_boot") or ())
+    for reason in after.get("vc_since_boot") or ():
+        if reason not in before_since and reason not in reasons:
+            reasons.append(reason)
+    if (after.get("thermal_count") or 0) > (before.get("thermal_count") or 0):
+        if "thermal throttling" not in reasons:
+            reasons.append("thermal throttling")
+    return {"throttled": bool(reasons), "reasons": reasons}
+
+
+def find_bench_binary(places=BENCH_PLACES):
+    for candidate in places:
+        if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def run_in_process_group(cmd, *, timeout, cwd=None, env=None):
+    """Run a command in its own process group and SIGKILL the whole group on timeout."""
+    proc = subprocess.Popen(
+        cmd,
+        cwd=cwd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        errors="replace",
+        start_new_session=True,
+    )
+    try:
+        stdout, stderr = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except OSError:
+            proc.kill()
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
+
+
+def fallback_bench_record(fingerprint, *, arch=None, gpu_tier=1, cpu_tier=1, reason="skipped"):
+    """Persistable fallback cache record when benchmarking is unavailable or skipped."""
+    return {
+        "bench_version": BENCH_VERSION,
+        "calibration_mesa": BENCH_CALIBRATION_MESA,
+        "provisional_thresholds": BENCH_THRESHOLDS_PROVISIONAL,
+        "fingerprint": fingerprint,
+        "gpu_tier": int(gpu_tier),
+        "cpu_tier": int(cpu_tier),
+        "stable": False,
+        "unstable_reasons": [str(reason)] if reason else [],
+        "throttled": False,
+        "throttle_reasons": [],
+        "degraded": True,
+        "fallback": True,
+        **({"arch": arch} if arch else {}),
+        "measured_at": int(time.time()),
+    }
+
+
+def benchmark(*, allow_software=False, home=None, cache_path=None, bench_bin=None,
+              accept_degraded=False, save=True, quick=False, extra_args=(),
+              sys_root="/sys", dev_root="/dev", cpuinfo="/proc/cpuinfo",
+              meminfo="/proc/meminfo", device=None, run=subprocess.run,
+              throttle_reader=None):
+    """Run `couchmix-hw-bench`, classify tiers, check throttling, and optionally cache."""
+    binary = bench_bin or find_bench_binary()
+    if not binary:
+        return {"ok": False, "error": "couchmix-hw-bench binary not found"}
+
+    dev_profile = device if device is not None else load_profile()
+    arch = dev_profile["arch"]
+    total = memtotal_bytes(meminfo)
+    total_mb = total >> 20 if total is not None else None
+
+    read_throttle = throttle_reader or (lambda: read_throttle_snapshot(sys_root=sys_root, run=run))
+    before = read_throttle()
+
+    cmd = [binary, "--strict"]
+    if allow_software:
+        cmd.append("--allow-software")
+    if quick:
+        cmd.append("--quick")
+    cmd.extend(extra_args)
+
+    try:
+        if run is subprocess.run:
+            proc = run_in_process_group(cmd, timeout=BENCH_INNER_TIMEOUT_S)
+        else:
+            proc = run(cmd, capture_output=True, text=True, errors="replace", timeout=BENCH_INNER_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"ok": False, "error": f"benchmark execution failed: {exc}"}
+
+    after = read_throttle()
+    throttle = check_throttle_delta(before, after)
+
+    # Exit 0 = stable, exit 3 = ran cleanly but stability gate tripped.
+    if proc.returncode not in (0, 3):
+        detail = (proc.stderr or proc.stdout or "").strip() or f"exit status {proc.returncode}"
+        return {"ok": False, "error": detail}
+
+    try:
+        data = json.loads(proc.stdout)
+        gpu_tier, cpu_tier = classify_bench(data)
+    except (ValueError, KeyError, TypeError) as exc:
+        return {"ok": False, "error": f"invalid benchmark output: {exc}"}
+
+    software_gpu = bool((data.get("gpu") or {}).get("software"))
+    fp_inputs = fingerprint_inputs(
+        arch=arch,
+        memory_total_mb=total_mb,
+        software_gpu=software_gpu,
+        online_cpus=data.get("online_cpus"),
+        cpuinfo=cpuinfo,
+        sys_root=sys_root,
+        dev_root=dev_root,
+        device=dev_profile,
+    )
+    fp = compute_fingerprint(fp_inputs)
+
+    stable = bool(data.get("stable"))
+    unstable_reasons = [str(r) for r in (data.get("unstable_reasons") or []) if r]
+    degraded = (not stable) or throttle["throttled"]
+
+    record = {
+        "bench_version": BENCH_VERSION,
+        "calibration_mesa": BENCH_CALIBRATION_MESA,
+        "provisional_thresholds": BENCH_THRESHOLDS_PROVISIONAL,
+        "fingerprint": fp,
+        "fingerprint_inputs": fp_inputs,
+        "gpu_tier": gpu_tier,
+        "cpu_tier": cpu_tier,
+        "stable": stable,
+        "unstable_reasons": unstable_reasons,
+        "throttled": throttle["throttled"],
+        "throttle_reasons": throttle["reasons"],
+        "degraded": degraded,
+        "drm_render_node": (data.get("gpu") or {}).get("drm_render_node"),
+        "bench": data,
+        "measured_at": int(time.time()),
+    }
+
+    dest = Path(cache_path) if cache_path is not None else bench_cache_path(home)
+    saved = False
+    save_error = None
+    if save and (not degraded or accept_degraded):
+        try:
+            save_bench_cache(dest, record)
+            saved = True
+        except OSError as exc:
+            save_error = f"could not save benchmark cache: {exc}"
+
+    out = {"ok": True, "saved": saved, "cache_path": str(dest), **record}
+    if save_error:
+        out["save_error"] = save_error
+    return out
+
+
 def evaluate(requirements, profile):
-    """Evaluate a parsed game declaration. Unknown graphics after probe failure abstain."""
-    result = {"status": "ok", "reason": None, "detail": None, "warnings": []}
+    """Evaluate a parsed game hardware declaration against the console profile.
+
+    Returns one of five statuses:
+      - "incompatible": hard memory/graphics requirement failed (refuse install/launch)
+      - "below_min":    soft gpu_tier.min or cpu_tier.min not met (warn, allow play)
+      - "below_best":   meets min, below gpu_tier.best or cpu_tier.best (scaling note)
+      - "compatible":   meets all declared requirements
+      - "unknown":      requirements omitted or empty {} (hard checks still passed)
+    Unknown graphics after probe failure (profile["graphics"] is None) abstain.
+    """
+    base = {"status": "compatible", "reason": None, "detail": None, "warnings": []}
     if profile is None:
-        return result
+        return base
     req = requirements or {}
     memory = profile.get("memory_max_mb")
     total = profile.get("memory_total_mb")
     if total is not None and total < 512:
-        return {**result, "status": "refuse", "reason": "hardware_memory",
+        return {**base, "status": "incompatible", "reason": "hardware_memory",
                 "detail": f"Games need at least 512 MiB of system memory. This console has {total} MiB."}
     if memory == 0:
-        return {**result, "status": "refuse", "reason": "hardware_memory",
+        return {**base, "status": "incompatible", "reason": "hardware_memory",
                 "detail": "This console has no memory available for games."}
 
     needed = req.get("graphics")
@@ -72,56 +544,65 @@ def evaluate(requirements, profile):
                    for api, version in needed.items()):
             available = (f"This console supports {_api_names(graphics, ', ')}." if graphics
                          else "This console has no supported graphics API.")
-            return {**result, "status": "refuse", "reason": "hardware_graphics",
+            return {**base, "status": "incompatible", "reason": "hardware_graphics",
                     "detail": f"Needs {_api_names(needed, ' or ')}. {available}"}
     required_memory = req.get("memory_mb")
     if required_memory is not None and memory is not None and required_memory > memory:
-        return {**result, "status": "refuse", "reason": "hardware_memory",
+        return {**base, "status": "incompatible", "reason": "hardware_memory",
                 "detail": f"Needs {required_memory:,} MiB of memory. This console has {memory:,} MiB for games."}
 
-    tier = profile.get("tier", "standard")
-    target = req.get("tier")
-    if (target in HARDWARE_TIERS and tier in HARDWARE_TIERS
-            and HARDWARE_TIERS.index(target) > HARDWARE_TIERS.index(tier)):
-        result["warnings"].append("Made for faster consoles — may run slowly on this one.")
-    if requirements is None and tier == "light":
-        result["warnings"].append("Hardware requirements not specified — may run slowly on this console.")
-    if result["warnings"]:
-        result["status"] = "warn"
-    return result
+    if not req:
+        return {**base, "status": "unknown", "detail": "Hardware requirements not specified."}
+
+    console_gpu = profile.get("gpu_tier")
+    console_cpu = profile.get("cpu_tier")
+    gpu_req = req.get("gpu_tier") or {}
+    cpu_req = req.get("cpu_tier") or {}
+
+    gpu_below_min = (
+        type(console_gpu) is int and type(gpu_req.get("min")) is int
+        and console_gpu < gpu_req["min"]
+    )
+    cpu_below_min = (
+        type(console_cpu) is int and type(cpu_req.get("min")) is int
+        and console_cpu < cpu_req["min"]
+    )
+    if gpu_below_min or cpu_below_min:
+        if gpu_below_min and cpu_below_min:
+            msg = "Needs a faster graphics chip and processor — may run slowly on this console."
+        elif gpu_below_min:
+            msg = "Needs a faster graphics chip — may run slowly on this console."
+        else:
+            msg = "Needs a faster processor — may run slowly on this console."
+        return {**base, "status": "below_min", "warnings": [msg]}
+
+    gpu_below_best = (
+        type(console_gpu) is int and type(gpu_req.get("best")) is int
+        and console_gpu < gpu_req["best"]
+    )
+    cpu_below_best = (
+        type(console_cpu) is int and type(cpu_req.get("best")) is int
+        and console_cpu < cpu_req["best"]
+    )
+    if gpu_below_best or cpu_below_best:
+        if gpu_below_best and cpu_below_best:
+            msg = "Runs with reduced settings on this console; best with a faster graphics chip and processor."
+        elif gpu_below_best:
+            msg = "Runs with reduced settings on this console; best with a faster graphics chip."
+        else:
+            msg = "Runs with reduced settings on this console; best with a faster processor."
+        return {**base, "status": "below_best", "warnings": [msg]}
+
+    return base
 
 
-def cpu_parts(cpuinfo="/proc/cpuinfo"):
-    try:
-        with open(cpuinfo) as stream:
-            return {int(part, 16) for part in re.findall(r"^CPU part\s*:\s*(0x[0-9a-fA-F]+)",
-                                                         stream.read(), re.MULTILINE)}
-    except OSError:
-        return set()
-
-
-def performance_tier(graphics, memory_max_mb, parts, cores, hardware_vk, arch="arm64"):
-    if (version_key(graphics.get("gles", "0.0")) < version_key("3.0") or memory_max_mb < 1024
-            or (parts and parts <= {0xd03, 0xd04, 0xd05})):  # A53, A35, A55
-        return "light"
-    # A76, A77, A78, X1, X2, X3, A720, X4. New or unidentified CPUs default to standard.
-    big_cpu = cores >= 6 and bool(parts & {0xd0b, 0xd0d, 0xd41, 0xd44, 0xd48, 0xd4e, 0xd81, 0xd82})
-    fast_gpu = any(name in hardware_vk.lower() for name in
-                   ("mali-g610", "mali-g720", "immortalis-g720", "adreno", "rdna", "radeon", "intel", "nvidia"))
-    if arch == "amd64":
-        big_cpu = False
-        fast_gpu = cores >= 4 and any(name in hardware_vk.lower() for name in
-                                      ("radeon", "radv", "vega", "rdna", "intel", "anv", "iris", "xe"))
-    if (hardware_vk and version_key(graphics.get("vulkan", "0.0")) >= version_key("1.2")
-            and memory_max_mb >= 2048 and (big_cpu or fast_gpu)):
-        return "high"
-    return "standard"
-
-
-def probe(allow_software=False, memory_max_mb=None):
+def probe(allow_software=False, memory_max_mb=None, *, home=None, cache_path=None,
+          sys_root="/sys", dev_root="/dev", cpuinfo="/proc/cpuinfo",
+          meminfo="/proc/meminfo", device=None):
     from runner import graphics_probe
 
-    total = memtotal_bytes()
+    total = memtotal_bytes(meminfo)
+    total_mb = total >> 20 if total is not None else None
     if memory_max_mb is None:
         memory_max_mb = auto_memory_max(total) >> 20
     errors = {}
@@ -130,20 +611,64 @@ def probe(allow_software=False, memory_max_mb=None):
     gl = devices.get("gles") or devices.get("gl")
     vk = devices.get("vulkan")
     hardware_vk = vk.name if vk and not vk.software else ""
-    arch = load_profile()["arch"]
-    parts = cpu_parts() if arch == "arm64" else set()
-    details = {"gl_renderer": gl.name if gl else None, "max_texture_size": gl.max_texture if gl else None,
-               "vulkan_device": vk.name if vk else None}
+    dev_profile = device if device is not None else load_profile()
+    arch = dev_profile["arch"]
+    software_gpu = any(item.software for item in devices.values())
+
+    fp_inputs = fingerprint_inputs(
+        arch=arch,
+        memory_total_mb=total_mb,
+        software_gpu=software_gpu,
+        cpuinfo=cpuinfo,
+        sys_root=sys_root,
+        dev_root=dev_root,
+        device=dev_profile,
+    )
+    fp = compute_fingerprint(fp_inputs)
+
+    bench_needed = False
+    bench_throttled = False
+    bench_degraded = False
+    bench_fallback = False
+    gles_ok = version_key(graphics.get("gles", "0.0")) >= version_key("3.0")
+    if software_gpu or not gles_ok:
+        gpu_tier = 1
+        cpu_tier = 1
+    else:
+        dest = Path(cache_path) if cache_path is not None else bench_cache_path(home)
+        cached = load_bench_cache(dest, fp)
+        if cached is not None:
+            gpu_tier = cached["gpu_tier"]
+            cpu_tier = cached["cpu_tier"]
+            bench_throttled = bool(cached.get("throttled"))
+            bench_degraded = bool(cached.get("degraded"))
+            bench_fallback = bool(cached.get("fallback"))
+        else:
+            gpu_tier = None
+            cpu_tier = None
+            bench_needed = True
+
+    details = {
+        "gl_renderer": gl.name if gl else None,
+        "max_texture_size": gl.max_texture if gl else None,
+        "vulkan_device": vk.name if vk else None,
+    }
     if "vulkan" in errors:
         details["vulkan_error"] = errors["vulkan"]
     return {
         "arch": arch,
-        "memory_total_mb": total >> 20 if total is not None else None,
+        "memory_total_mb": total_mb,
         "memory_max_mb": memory_max_mb,
         "graphics": graphics,
         "preferred_graphics": "vulkan" if hardware_vk and "v3d" not in hardware_vk.lower() else "gles",
-        "tier": performance_tier(graphics, memory_max_mb, parts, os.cpu_count() or 1, hardware_vk, arch),
-        "software_gpu": any(device.software for device in devices.values()),
+        "gpu_tier": gpu_tier,
+        "cpu_tier": cpu_tier,
+        "bench_needed": bench_needed,
+        "bench_throttled": bench_throttled,
+        "bench_degraded": bench_degraded,
+        "bench_fallback": bench_fallback,
+        "bench_fingerprint": fp,
+        "software_gpu": software_gpu,
         "details": details,
     }
 
@@ -154,8 +679,23 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--allow-software", action="store_true")
     parser.add_argument("--memory-max-mb", type=int)
+    parser.add_argument("--home", help="Couchmix data directory containing meta/hardware-bench.json")
+    parser.add_argument("--bench", action="store_true", help="run couchmix-hw-bench and update cached tiers")
+    parser.add_argument("--accept-degraded", action="store_true",
+                        help="save cache even if stability or throttle guard tripped")
+    parser.add_argument("--quick", action="store_true", help="pass --quick to couchmix-hw-bench")
     args = parser.parse_args()
+    allow_sw = args.allow_software or software_gpu_allowed()
     # Match the game jail's MSM VM_BIND workaround so the short-lived probe
     # tests the same Vulkan submit path jailed games use.
     jail.install_msm_novmbind_seccomp()
-    print(json.dumps(probe(args.allow_software or software_gpu_allowed(), args.memory_max_mb)))
+    if args.bench:
+        result = benchmark(
+            allow_software=allow_sw,
+            home=args.home,
+            accept_degraded=args.accept_degraded,
+            quick=args.quick,
+        )
+        print(json.dumps(result))
+        raise SystemExit(0 if result.get("ok") else 1)
+    print(json.dumps(probe(allow_sw, args.memory_max_mb, home=args.home)))

@@ -255,7 +255,7 @@ def sentence(s):
 
 def hardware_warnings(rec):
     compat = rec.get("hardware_compat") or {}
-    return compat.get("warnings", []) if compat.get("status") == "warn" else []
+    return compat.get("warnings", []) if compat.get("status") in ("warn", "below_min", "below_best") else []
 
 
 def notes(rec, *, include_hardware=True):

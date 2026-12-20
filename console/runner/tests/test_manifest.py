@@ -276,10 +276,11 @@ class DirectoryGame(unittest.TestCase):
         self.file("demo/Intro page.html", b"")
         self.file("cover.jpg", b"")
         self.configure(entry="demo/Intro page.html", title="Test", players=3, internet=True,
-                       hardware={"tier": "light"}, native_scale=True)
+                       hardware={"gpu_tier": {"min": 1}}, native_scale=True)
         game = manifest.load_tree(self.root)
         self.assertEqual(game.host_exec(), ["/runtime/couchmix-web", "/app/demo/Intro page.html"])
-        self.assertEqual((game.name, game.cover, game.players, game.hardware), ("Test", "cover.jpg", 3, {"tier": "light"}))
+        self.assertEqual((game.name, game.cover, game.players, game.hardware),
+                         ("Test", "cover.jpg", 3, {"gpu_tier": {"min": 1}}))
         self.assertTrue(game.internet and game.native_scale)
         self.configure(entry="demo/missing.html")
         with self.assertRaisesRegex(manifest.Refused, "missing"):
@@ -330,7 +331,8 @@ class DirectoryGame(unittest.TestCase):
 
     def test_explicit_program_anywhere_and_launch_options(self):
         self.file("scripts/go", b"#!/usr/bin/env python3\n", 0o755)
-        hardware = {"graphics": {"gles": "3.1"}, "memory_mb": 512, "tier": "light"}
+        hardware = {"graphics": {"gles": "3.1"}, "memory_mb": 512,
+                    "gpu_tier": {"min": 1, "best": 3}, "cpu_tier": {"min": 2}}
         argv = ["scripts/go", "--level", "two words"]
         self.configure(title="A Game", description="Local multiplayer", players=4, exec=argv,
                        env={"MODE": "ranked"}, hardware=hardware, internet=True, native_scale=True,
@@ -490,7 +492,10 @@ class DirectoryGame(unittest.TestCase):
             manifest.load_tree(self.root, arch="arm64")
         for obj in ({"internet": 1}, {"internet": None}, {"title": 7}, {"description": False},
                     {"players": 0}, {"players": True}, {"players": 9}, {"hardware": {"graphics": []}},
-                    {"hardware": {"tier": "fast"}}, {"hardware": {"graphics": {"gl": 4}}}):
+                    {"hardware": {"tier": "standard"}}, {"hardware": {"gpu_tier": {}}},
+                    {"hardware": {"gpu_tier": {"min": 0}}}, {"hardware": {"gpu_tier": {"min": 3, "best": 2}}},
+                    {"hardware": {"cpu_tier": {"min": True}}}, {"hardware": {"gpu_tier": {"extra": 1}}},
+                    {"hardware": {"graphics": {"gl": 4}}}):
             self.configure(exec=["play"], **obj)
             with self.subTest(obj=obj), self.assertRaises(manifest.Refused):
                 manifest.load_tree(self.root, arch="arm64")

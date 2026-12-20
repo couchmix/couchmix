@@ -39,7 +39,13 @@ or Vulkan 1.2.
           "gles": "3.1",
           "vulkan": "1.2"
         },
-        "tier": "standard"
+        "gpu_tier": {
+          "min": 1,
+          "best": 3
+        },
+        "cpu_tier": {
+          "min": 2
+        }
       }
     }
   }
@@ -55,9 +61,13 @@ Each field is optional.
   to meet just one of the listed minimum versions. Use `gl` for desktop
   OpenGL, `gles` for OpenGL ES or `vulkan` for Vulkan. Write each version
   as a quoted string such as `"3.1"`. Omit the field if you have no minimum.
-- **`tier`** describes the performance level you recommend. In increasing
-  order, the values are `light`, `standard` and `high`. A lower tier
-  triggers a warning but still allows play if the other requirements pass.
+- **`gpu_tier`** describes the graphics tier needed (`min`) and recommended
+  (`best`), as whole numbers from 1 upward (`best >= min` when both are set).
+  Tiers are soft guidance and never block launch.
+- **`cpu_tier`** uses the same `{ "min", "best" }` shape for processor-heavy
+  games (emulators, simulations, heavy JS). Most games can omit `cpu_tier`.
+  GPU and CPU tier numbers are independent ladders and not comparable across
+  axes.
 
 Only list renderers the game can actually select. For example, if your
 engine always starts in Vulkan, listing GLES as a fallback could let it
@@ -73,14 +83,15 @@ Native games can read these environment variables at startup.
 
 | Variable | Value |
 | --- | --- |
-| `COUCHMIX_HARDWARE_TIER` | Detected `light`, `standard` or `high` tier |
+| `COUCHMIX_GPU_TIER` | Detected GPU tier integer (`1` upward) |
+| `COUCHMIX_CPU_TIER` | Detected CPU tier integer (`1` upward) |
 | `COUCHMIX_PREFERRED_GRAPHICS` | Preferred renderer, `gles` or `vulkan` |
 | `COUCHMIX_MEMORY_MAX` | Total game memory limit in bytes |
 | `COUCHMIX_VRAM_BUDGET` | Vulkan heap budget in bytes, when enabled |
 
-Use the tier to choose initial settings, then check that the renderer
-supports the features you use. For example, start with smaller textures
-and fewer shadows on `light` devices.
+Use `COUCHMIX_GPU_TIER` and `COUCHMIX_CPU_TIER` to choose initial settings,
+then check that the renderer supports the features you use. For example, start
+with smaller textures and fewer shadows on GPU tier 1 devices.
 
 The console normally keeps 512 MiB of system memory for itself. GPU buffers
 count toward the game’s limit. The default Vulkan budget is half the game

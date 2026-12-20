@@ -2,9 +2,12 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
+import socket
 import subprocess
+import time
 
 from . import hardware, info, sound
 from .device import load_profile
@@ -96,11 +99,99 @@ def audio_sink_check(sys_root, check, run, policy="display_first"):
         check(label, False, str(e))
 
 
+def supervisor_socket_path():
+    rt = os.getenv("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    return os.getenv("COUCHMIX_SOCKET", os.path.join(rt, "couchmix.sock"))
+
+
+def supervisor_rebench(*, sock_path=None, accept_degraded=False, timeout=50.0):
+    """Run the benchmark through the live supervisor when reachable so launches
+    are blocked and the supervisor updates its profile immediately.
+    Returns None if the supervisor socket is not reachable."""
+    path = sock_path or supervisor_socket_path()
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.settimeout(5.0)
+        conn.connect(path)
+    except OSError:
+        return None
+    buf = b""
+    deadline = time.monotonic() + timeout
+    try:
+        req = {"cmd": "run_hardware_bench"}
+        if accept_degraded:
+            req["accept_degraded"] = True
+        conn.sendall((json.dumps(req) + "\n").encode("utf-8"))
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return {"ok": False, "error": "timed out waiting for supervisor benchmark"}
+            conn.settimeout(min(left, 5.0))
+            try:
+                chunk = conn.recv(4096)
+            except socket.timeout:
+                continue
+            if not chunk:
+                return {"ok": False, "error": "supervisor closed connection during benchmark"}
+            buf += chunk
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                if not line.strip():
+                    continue
+                try:
+                    msg = json.loads(line.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if msg.get("reply_to") == "run_hardware_bench" and not msg.get("ok"):
+                    return {"ok": False, "error": msg.get("detail") or msg.get("error") or "supervisor refused benchmark"}
+                if msg.get("event") == "hardware_bench":
+                    state = msg.get("state")
+                    if state == "done":
+                        return {
+                            "ok": True,
+                            "saved": not bool(msg.get("save_error")),
+                            "save_error": msg.get("save_error"),
+                            "gpu_tier": msg.get("gpu_tier"),
+                            "cpu_tier": msg.get("cpu_tier"),
+                            "throttled": bool(msg.get("throttled")),
+                            "throttle_reasons": list(msg.get("throttle_reasons") or []),
+                            "unstable_reasons": list(msg.get("unstable_reasons") or []),
+                            "degraded": bool(msg.get("throttled") or msg.get("unstable_reasons")),
+                        }
+                    if state == "warning":
+                        return {
+                            "ok": True,
+                            "saved": False,
+                            "gpu_tier": msg.get("gpu_tier"),
+                            "cpu_tier": msg.get("cpu_tier"),
+                            "throttled": bool(msg.get("throttled")),
+                            "throttle_reasons": list(msg.get("throttle_reasons") or []),
+                            "unstable_reasons": list(msg.get("unstable_reasons") or []),
+                            "degraded": True,
+                        }
+                    if state == "error":
+                        return {"ok": False, "error": msg.get("detail") or "benchmark failed"}
+    except OSError as exc:
+        return {"ok": False, "error": str(exc)}
+    finally:
+        conn.close()
+
+
 def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
-            home=None, run=command):
+            home=None, run=command, rebench=False, accept_degraded=False,
+            supervisor_bench=supervisor_rebench):
     home = home or Path.home()
     image_console = Path("/opt/couchmix/console")
-    probe = hardware.runner_probe(console_dir or (image_console if image_console.is_dir() else home / "couchmix-console"))
+    resolved_console = console_dir or (image_console if image_console.is_dir() else home / "couchmix-console")
+    couchmix_home = home / "couchmix"
+    bench = None
+    if rebench:
+        bench = supervisor_bench(accept_degraded=accept_degraded) if supervisor_bench else None
+        if bench is None:
+            bench = hardware.runner_bench(resolved_console, home=couchmix_home, accept_degraded=accept_degraded)
+    probe = hardware.runner_probe(resolved_console, home=couchmix_home)
     profile = load_profile()
     hw = hardware.classify(profile, sys_root=sys_root, dev_root=dev_root)
     checks = []
@@ -117,6 +208,20 @@ def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
 
     for warning in hw["warnings"]:
         add("FAIL", warning["summary"], warning["action"])
+    if bench is not None:
+        if not bench.get("ok"):
+            add("FAIL", "Performance benchmark", bench.get("error") or "benchmark failed")
+        elif bench.get("save_error"):
+            add("WARN", "Performance benchmark cache write failed",
+                f"GPU tier {bench['gpu_tier']}, CPU tier {bench['cpu_tier']} ({bench['save_error']})")
+        elif bench.get("degraded"):
+            reasons = list(bench.get("throttle_reasons") or []) + list(bench.get("unstable_reasons") or [])
+            saved_note = "saved" if bench.get("saved") else "not saved (pass --accept-degraded to save)"
+            add("WARN", "Performance benchmark degraded",
+                f"GPU tier {bench['gpu_tier']}, CPU tier {bench['cpu_tier']} ({'; '.join(reasons)}; {saved_note})")
+        else:
+            add("PASS", "Performance benchmark",
+                f"GPU tier {bench['gpu_tier']}, CPU tier {bench['cpu_tier']}")
     if probe is None:
         add("WARN", "Runner graphics probe unavailable")
     else:
@@ -127,6 +232,13 @@ def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
             check("Vulkan queue submit", False, details["vulkan_error"])
         elif "vulkan" in probe["graphics"]:
             check("Vulkan queue submit", True, details.get("vulkan_device") or "")
+        if probe.get("bench_needed"):
+            add("INFO", "Performance tiers", "Not cached yet (run couchmix-hw-check --rebench)")
+        elif probe.get("gpu_tier") is not None and probe.get("cpu_tier") is not None:
+            note = f"GPU tier {probe['gpu_tier']}, CPU tier {probe['cpu_tier']}"
+            if probe.get("bench_throttled"):
+                note += " (measured while throttled)"
+            add("PASS", "Performance tiers", note)
     firmware_checks(run, add)
     network_checks(sys_root, check, add)
     if any((sys_root / "class/bluetooth").glob("hci[0-9]*")):
@@ -138,14 +250,21 @@ def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
     check_command("Input service", "systemctl", "--user", "is-active", "couchmix-input")
     check_command("PipeWire outputs", "wpctl", "status")
     audio_sink_check(sys_root, check, run, policy=profile["audio"]["policy"])
-    return {"model": info.model_name(), "hardware": hw, "probe": probe, "checks": checks}
+    report = {"model": info.model_name(), "hardware": hw, "probe": probe, "checks": checks}
+    if bench is not None:
+        report["bench"] = bench
+    return report
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="couchmix-hw-check", description=__doc__)
     parser.add_argument("--json", action="store_true", help="emit one JSON report")
+    parser.add_argument("--rebench", action="store_true",
+                        help="re-run couchmix-hw-bench and refresh cached performance tiers")
+    parser.add_argument("--accept-degraded", action="store_true",
+                        help="save benchmark cache even if throttled or unstable (with --rebench)")
     args = parser.parse_args(argv)
-    report = collect()
+    report = collect(rebench=args.rebench, accept_degraded=args.accept_degraded)
     if args.json:
         print(json.dumps(report, indent=2))
     else:

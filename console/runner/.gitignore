@@ -1,6 +1,7 @@
 couchmix-shim.so
 couchmix-audio-fader
 couchmix-wlproxy
+couchmix-hw-bench
 tests/wlproxy_test
 tests/walls/
 tests/toplevel/

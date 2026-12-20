@@ -140,7 +140,7 @@ class SupervisorTests(unittest.TestCase):
             with mock.patch.object(sup_mod.subprocess, "run", side_effect=failure):
                 self.assertIsNone(sup.probe_hardware())
                 compat = sup_mod.hardware.evaluate({"graphics": {"gles": "3.0"}}, sup.hardware_profile)
-                self.assertEqual(compat["status"], "ok")
+                self.assertEqual(compat["status"], "compatible")
         recovered = dict(sup.hardware_profile, graphics={"gles": "3.1"})
         with mock.patch.object(sup.probe_stop, "wait", return_value=False), \
              mock.patch.object(sup, "probe_hardware", return_value=recovered), \
@@ -204,14 +204,22 @@ class SupervisorTests(unittest.TestCase):
             return sup, captured_jail_kwargs["extra_env"]
 
         # 1. Default --vram-budget auto with --memory-max 1024M -> 512 MiB, and oom_score_adj=300 on all 3 PIDs
-        _, extra_env = run_spawn(["--hardware-profile", '{"graphics":{"gles":"3.1"},"tier":"high"}'])
+        _, extra_env = run_spawn(["--hardware-profile", '{"graphics":{"gles":"3.1"},"gpu_tier":4,"cpu_tier":3}'])
         self.assertEqual(extra_env["COUCHMIX_MEMORY_MAX"], str(1024 << 20))
-        self.assertEqual(extra_env["COUCHMIX_HARDWARE_TIER"], "high")
+        self.assertEqual(extra_env["COUCHMIX_GPU_TIER"], "4")
+        self.assertEqual(extra_env["COUCHMIX_CPU_TIER"], "3")
+        self.assertNotIn("COUCHMIX_HARDWARE_TIER", extra_env)
         self.assertEqual(extra_env["COUCHMIX_PREFERRED_GRAPHICS"], "gles")
         self.assertEqual(extra_env["COUCHMIX_VRAM_BUDGET"], str(512 << 20))
         for pid in (7100, 7101, 7102):
             with open(os.path.join(self.proc_root, str(pid), "oom_score_adj")) as f:
                 self.assertEqual(f.read(), "300\n")
+
+        # 1b. Uncalibrated profile (None tiers) still exports tier 1 fallback env vars.
+        _, uncal_env = run_spawn(["--hardware-profile",
+                                  '{"graphics":{"gles":"3.1"},"gpu_tier":null,"cpu_tier":null,"bench_needed":true}'])
+        self.assertEqual(uncal_env["COUCHMIX_GPU_TIER"], "1")
+        self.assertEqual(uncal_env["COUCHMIX_CPU_TIER"], "1")
 
         # 2. --game-env COUCHMIX_VRAM_BUDGET=... overrides --vram-budget auto
         _, extra_env_override = run_spawn(["--game-env", "COUCHMIX_VRAM_BUDGET=134217728"])
@@ -299,6 +307,100 @@ class SupervisorTests(unittest.TestCase):
         sup.watchdog_tick(now=10.0)
         self.assertEqual(sup.killed, ("oom", f"{scope_mib + driver_mib} MiB with {driver_mib} MiB of GPU "
                                             "driver memory outside the scope, over MemoryMax=1024 MiB"))
+
+    def test_hardware_override_rejects_legacy_tier_and_accepts_gpu_cpu_tiers(self):
+        with self.assertRaises(sup_mod.argparse.ArgumentTypeError):
+            sup_mod.hardware_override('{"graphics":{"gles":"3.1"},"tier":"high"}')
+        parsed = sup_mod.hardware_override('{"graphics":{"gles":"3.1"},"gpu_tier":3,"cpu_tier":2,"bench_needed":false}')
+        self.assertEqual((parsed["gpu_tier"], parsed["cpu_tier"], parsed["bench_needed"]), (3, 2, False))
+
+    def test_run_hardware_bench_clean_and_degraded_accept_flow(self):
+        sup = self.make_supervisor(["--hardware-profile",
+                                    '{"graphics":{"gles":"3.1"},"gpu_tier":null,"cpu_tier":null,"bench_needed":true}'])
+        broadcasts = []
+        sup.broadcast = lambda msg: broadcasts.append(msg)
+
+        # 1. Clean run updates profile and broadcasts hardware_changed + done.
+        clean_res = {
+            "ok": True, "saved": True, "gpu_tier": 3, "cpu_tier": 2,
+            "throttled": False, "degraded": False, "fingerprint": "abc123",
+            "throttle_reasons": [], "unstable_reasons": [],
+        }
+        with mock.patch.object(sup, "run_hardware_bench_process", return_value=clean_res):
+            sup.bench_running = True
+            sup._run_hardware_bench_worker()
+        self.assertFalse(sup.bench_running)
+        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (3, 2))
+        self.assertFalse(sup.hardware_profile["bench_needed"])
+        events = [m["event"] for m in broadcasts]
+        self.assertEqual(events, ["hardware_changed", "hardware_bench"])
+        self.assertEqual(broadcasts[-1]["state"], "done")
+
+        # 2. Degraded/throttled run emits warning and holds pending until accept_hardware_bench.
+        broadcasts.clear()
+        warn_res = {
+            "ok": True, "saved": False, "bench_version": 1, "fingerprint": "abc123",
+            "gpu_tier": 2, "cpu_tier": 1, "stable": True, "unstable_reasons": [],
+            "throttled": True, "throttle_reasons": ["under-voltage"], "degraded": True,
+        }
+        with mock.patch.object(sup, "run_hardware_bench_process", return_value=warn_res):
+            sup.bench_running = True
+            sup._run_hardware_bench_worker()
+        self.assertEqual(broadcasts[-1]["event"], "hardware_bench")
+        self.assertEqual(broadcasts[-1]["state"], "warning")
+        # Previous tiers unchanged until user explicitly accepts.
+        self.assertEqual(sup.hardware_profile["gpu_tier"], 3)
+
+        broadcasts.clear()
+        accepted = sup.handle(None, {"cmd": "accept_hardware_bench"})
+        self.assertTrue(accepted["ok"])
+        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (2, 1))
+        self.assertTrue(sup.hardware_profile["bench_throttled"])
+        self.assertTrue(os.path.isfile(sup_mod.hardware.bench_cache_path(sup.args.home)))
+        self.assertEqual([m["event"] for m in broadcasts], ["hardware_changed", "hardware_bench"])
+
+        # 3. Refused while a game is running, and launch() refused while bench is running.
+        sup.game = object()
+        busy = sup.handle(None, {"cmd": "run_hardware_bench"})
+        self.assertFalse(busy["ok"])
+        self.assertEqual(busy["error"], "busy")
+        sup.game = None
+
+        sup.bench_running = True
+        blocked = sup.launch("dev:demo")
+        self.assertFalse(blocked["ok"])
+        self.assertEqual(blocked["error"], "busy")
+        sup.bench_running = False
+
+        # 4. Cache write failure still applies measured tiers and reports save_error.
+        broadcasts.clear()
+        save_err_res = {
+            "ok": True, "saved": False, "save_error": "disk full",
+            "gpu_tier": 4, "cpu_tier": 3, "throttled": False, "degraded": False,
+            "fingerprint": "abc123", "throttle_reasons": [], "unstable_reasons": [],
+        }
+        with mock.patch.object(sup, "run_hardware_bench_process", return_value=save_err_res):
+            sup.bench_running = True
+            sup._run_hardware_bench_worker()
+        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (4, 3))
+        self.assertEqual(broadcasts[-1]["state"], "done")
+        self.assertEqual(broadcasts[-1]["save_error"], "disk full")
+
+        # 5. Skip fallback persists fallback cache record so future boots don't nag.
+        cache_file = sup_mod.hardware.bench_cache_path(sup.args.home)
+        if os.path.exists(cache_file):
+            os.remove(cache_file)
+        sup.hardware_profile["gpu_tier"] = None
+        sup.hardware_profile["cpu_tier"] = None
+        sup.hardware_profile["bench_needed"] = True
+        sup.hardware_profile["bench_fingerprint"] = "fp-fallback-1"
+        skipped = sup.handle(None, {"cmd": "accept_hardware_bench", "fallback": True})
+        self.assertTrue(skipped["ok"] and skipped["saved"])
+        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (1, 1))
+        self.assertTrue(sup.hardware_profile["bench_fallback"])
+        loaded = sup_mod.hardware.load_bench_cache(cache_file, "fp-fallback-1")
+        self.assertIsNotNone(loaded)
+        self.assertTrue(loaded["fallback"])
 
 
 if __name__ == "__main__":

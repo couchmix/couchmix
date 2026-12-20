@@ -22,7 +22,9 @@ MAX_GAMES = 64
 SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 MANIFEST_MAX = 64 * 1024
 COVERS = ("cover.png", "cover.jpg", "cover.jpeg")
-HARDWARE_TIERS = ("light", "standard", "high")
+MIN_HARDWARE_TIER = 1
+MAX_HARDWARE_TIER = 10
+HARDWARE_TIER_FIELDS = ("gpu_tier", "cpu_tier")
 
 # Public constants used by v1 developer/diagnostic fixtures.
 EM_AARCH64 = architecture.PROFILES["arm64"].machine
@@ -180,9 +182,27 @@ def parse_hardware(value):
             raise Refused("manifest_damaged", '"hardware.memory_mb" must be an integer from 1 to 1048576 MiB')
         out["memory_mb"] = memory
     if "tier" in value:
-        if value["tier"] not in HARDWARE_TIERS:
-            raise Refused("manifest_damaged", '"hardware.tier" must be "light", "standard", or "high"')
-        out["tier"] = value["tier"]
+        raise Refused("manifest_damaged",
+                      '"hardware.tier" is no longer supported; use "hardware.gpu_tier" and/or "hardware.cpu_tier"')
+    for field in HARDWARE_TIER_FIELDS:
+        if field in value:
+            spec = value[field]
+            if not isinstance(spec, dict) or not spec:
+                raise Refused("manifest_damaged", f'"hardware.{field}" must be a non-empty object with "min" and/or "best"')
+            extra = set(spec) - {"min", "best"}
+            if extra:
+                raise Refused("manifest_damaged", f'"hardware.{field}" only accepts "min" and "best"')
+            parsed = {}
+            for bound in ("min", "best"):
+                if bound in spec:
+                    num = spec[bound]
+                    if type(num) is not int or not MIN_HARDWARE_TIER <= num <= MAX_HARDWARE_TIER:
+                        raise Refused("manifest_damaged",
+                                      f'"hardware.{field}.{bound}" must be an integer from {MIN_HARDWARE_TIER} to {MAX_HARDWARE_TIER}')
+                    parsed[bound] = num
+            if "min" in parsed and "best" in parsed and parsed["best"] < parsed["min"]:
+                raise Refused("manifest_damaged", f'"hardware.{field}.best" must be greater than or equal to "min"')
+            out[field] = parsed
     return out
 
 

@@ -217,8 +217,14 @@ def hardware_override(spec):
                 profile = json.load(f)
         if not isinstance(profile, dict):
             raise ValueError("expected a profile object")
-        if profile.get("tier", "standard") not in ("light", "standard", "high"):
-            raise ValueError("invalid tier")
+        if "tier" in profile:
+            raise ValueError('"tier" is no longer supported; use "gpu_tier" and "cpu_tier"')
+        for key in ("gpu_tier", "cpu_tier"):
+            if key in profile and profile[key] is not None:
+                if type(profile[key]) is not int or not 1 <= profile[key] <= 10:
+                    raise ValueError(f"{key} must be an integer from 1 to 10")
+        if "bench_needed" in profile and type(profile["bench_needed"]) is not bool:
+            raise ValueError("bench_needed must be a boolean")
         if profile.get("preferred_graphics", "gles") not in ("gles", "vulkan"):
             raise ValueError("invalid preferred_graphics")
         graphics = profile.get("graphics")
@@ -719,7 +725,9 @@ class Supervisor:
         self.allow_software_gpu = args.allow_software_gpu or hardware.software_gpu_allowed()
         self.device = device_profile.load_profile()
         self.hardware_profile = {
-            "arch": self.device["arch"], "graphics": None, "tier": "standard",
+            "arch": self.device["arch"], "graphics": None,
+            "gpu_tier": None, "cpu_tier": None,
+            "bench_needed": False, "bench_throttled": False, "bench_degraded": False,
             "memory_total_mb": total >> 20 if total is not None else None,
             "memory_max_mb": self.mem_max >> 20, "preferred_graphics": "gles",
             "software_gpu": False, "details": {},
@@ -727,6 +735,11 @@ class Supervisor:
         if args.hardware_profile is not None:
             # A simulated console can constrain the real game scope.
             self.hardware_profile.update(args.hardware_profile)
+            if not self.hardware_profile.get("bench_needed"):
+                if "gpu_tier" not in args.hardware_profile:
+                    self.hardware_profile["gpu_tier"] = 1
+                if "cpu_tier" not in args.hardware_profile:
+                    self.hardware_profile["cpu_tier"] = 1
             if "memory_max_mb" in args.hardware_profile:
                 self.mem_max = min(self.mem_max, args.hardware_profile["memory_max_mb"] << 20)
             elif "memory_total_mb" in args.hardware_profile:
@@ -735,6 +748,8 @@ class Supervisor:
             if total is not None and total < hardware.MEMORY_RESERVE:
                 self.mem_max = 0
             self.hardware_profile["memory_max_mb"] = self.mem_max >> 20
+        self.bench_running = False
+        self.bench_pending = None
         self.probe_stop = threading.Event()
         self.vram_budget = resolve_vram_budget(getattr(args, "vram_budget", "auto"), self.mem_max)
         if self.thread_sampler.identity.get("gpu_render_error"):
@@ -752,7 +767,9 @@ class Supervisor:
             self.events.boot_fields = {**self.events.boot_fields, "trial_attempt": attempt}
 
     def probe_hardware(self):
-        cmd = [sys.executable, "-m", "runner.hardware", "--memory-max-mb", str(self.mem_max >> 20)]
+        cmd = [sys.executable, "-m", "runner.hardware",
+               "--memory-max-mb", str(self.mem_max >> 20),
+               "--home", self.args.home]
         if self.allow_software_gpu:
             cmd.append("--allow-software")
         try:
@@ -769,6 +786,103 @@ class Supervisor:
                 detail += "\n" + stderr[-1024:].decode("utf-8", "replace").strip()
             self.events.write("hardware_probe_failed", detail=detail)
             return None
+
+    def run_hardware_bench_process(self, *, accept_degraded=False, quick=False):
+        cmd = [sys.executable, "-m", "runner.hardware", "--bench", "--home", self.args.home]
+        if self.allow_software_gpu:
+            cmd.append("--allow-software")
+        if accept_degraded:
+            cmd.append("--accept-degraded")
+        if quick:
+            cmd.append("--quick")
+        try:
+            result = hardware.run_in_process_group(
+                cmd,
+                cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                timeout=hardware.BENCH_OUTER_TIMEOUT_S,
+            )
+        except (OSError, subprocess.SubprocessError) as e:
+            return {"ok": False, "error": f"Performance test failed: {e}"}
+        if not result.stdout:
+            detail = (result.stderr or f"exit status {result.returncode}").strip()
+            return {"ok": False, "error": detail or "Performance test failed."}
+        try:
+            data = json.loads(result.stdout)
+            return data if isinstance(data, dict) else {"ok": False, "error": "Invalid benchmark output."}
+        except ValueError as e:
+            return {"ok": False, "error": f"Invalid benchmark output: {e}"}
+
+    def _apply_bench_result(self, res):
+        profile = dict(self.hardware_profile)
+        profile["gpu_tier"] = res["gpu_tier"]
+        profile["cpu_tier"] = res["cpu_tier"]
+        profile["bench_needed"] = False
+        profile["bench_throttled"] = bool(res.get("throttled"))
+        profile["bench_degraded"] = bool(res.get("degraded"))
+        profile["bench_fallback"] = bool(res.get("fallback"))
+        if res.get("fingerprint"):
+            profile["bench_fingerprint"] = res["fingerprint"]
+        self.hardware_profile = profile
+        return profile
+
+    def _run_hardware_bench_worker(self, *, accept_degraded=False, quick=False):
+        res = self.run_hardware_bench_process(accept_degraded=accept_degraded, quick=quick)
+        with self.lock:
+            self.bench_running = False
+            if self.stopping:
+                return
+            if not res.get("ok"):
+                detail = str(res.get("error") or "Performance test failed.")
+                self.events.write("hardware_bench_failed", detail=detail)
+                self.broadcast({"event": "hardware_bench", "state": "error", "detail": detail})
+                return
+            if res.get("saved") or res.get("save_error"):
+                self.bench_pending = None
+                profile = self._apply_bench_result(res)
+                if res.get("save_error"):
+                    self.events.write("hardware_bench_save_failed", detail=res["save_error"],
+                                      gpu_tier=profile["gpu_tier"], cpu_tier=profile["cpu_tier"])
+                else:
+                    self.events.write("hardware_bench_done", gpu_tier=profile["gpu_tier"],
+                                      cpu_tier=profile["cpu_tier"], throttled=profile["bench_throttled"],
+                                      degraded=profile["bench_degraded"])
+                self.broadcast({"event": "hardware_changed", "hardware": profile})
+                event = {
+                    "event": "hardware_bench",
+                    "state": "done",
+                    "hardware": profile,
+                    "gpu_tier": profile["gpu_tier"],
+                    "cpu_tier": profile["cpu_tier"],
+                    "throttled": bool(res.get("throttled")),
+                    "throttle_reasons": list(res.get("throttle_reasons") or []),
+                    "unstable_reasons": list(res.get("unstable_reasons") or []),
+                }
+                if res.get("save_error"):
+                    event["save_error"] = res["save_error"]
+                self.broadcast(event)
+                return
+            self.bench_pending = res
+            t_reasons = list(res.get("throttle_reasons") or [])
+            u_reasons = list(res.get("unstable_reasons") or [])
+            if t_reasons:
+                detail = f"Console was throttled during the test ({', '.join(t_reasons)}). Check power supply or cooling."
+            elif u_reasons:
+                detail = "Performance measurements varied too much while the console was busy."
+            else:
+                detail = "Performance measurements were degraded."
+            self.events.write("hardware_bench_warning", gpu_tier=res.get("gpu_tier"),
+                              cpu_tier=res.get("cpu_tier"), throttle_reasons=t_reasons,
+                              unstable_reasons=u_reasons)
+            self.broadcast({
+                "event": "hardware_bench",
+                "state": "warning",
+                "gpu_tier": res.get("gpu_tier"),
+                "cpu_tier": res.get("cpu_tier"),
+                "throttled": bool(res.get("throttled")),
+                "throttle_reasons": t_reasons,
+                "unstable_reasons": u_reasons,
+                "detail": detail,
+            })
 
     def retry_hardware_probe(self):
         while not self.probe_stop.wait(30):
@@ -1004,6 +1118,9 @@ class Supervisor:
         with self.lock:
             if self.game:
                 return {"ok": False, "error": "a game is already running"}
+            if getattr(self, "bench_running", False):
+                return {"ok": False, "error": "busy",
+                        "detail": "Wait for the console performance check to finish."}
             try:
                 game = ":".join(parts(game))
             except ValueError as exc:
@@ -1173,7 +1290,7 @@ class Supervisor:
                     or game.session and game.session.limit != min(game.man.players, 4)):
                 raise cartmanifest.Refused("manifest_damaged", "The game changed during launch. Try again.")
             compatibility = hardware.evaluate(game.man.hardware, self.hardware_profile)
-            if compatibility["status"] == "refuse":
+            if compatibility["status"] == "incompatible":
                 raise cartmanifest.Refused(compatibility["reason"], compatibility["detail"])
             if game.preempted_prepare is not None:
                 game.preempted_prepare.done.wait(timeout=8.0)
@@ -1341,7 +1458,8 @@ class Supervisor:
             extra_env["COUCHMIX_CRASH_TRACE"] = "1"
         if getattr(self, "vram_budget", 0) > 0:
             extra_env.setdefault("COUCHMIX_VRAM_BUDGET", str(self.vram_budget))
-        extra_env.setdefault("COUCHMIX_HARDWARE_TIER", self.hardware_profile["tier"])
+        extra_env.setdefault("COUCHMIX_GPU_TIER", str(self.hardware_profile.get("gpu_tier") or 1))
+        extra_env.setdefault("COUCHMIX_CPU_TIER", str(self.hardware_profile.get("cpu_tier") or 1))
         extra_env.setdefault("COUCHMIX_PREFERRED_GRAPHICS", self.hardware_profile["preferred_graphics"])
         extra_env.setdefault("COUCHMIX_MEMORY_MAX", str(self.mem_max))
         shared_cache = (g.shared_cache_path
@@ -3369,6 +3487,7 @@ class Supervisor:
                 "failures": policy.failures_for_player() if policy else dict(self.failures),
                 "parental": policy.state() if policy else None,
                 "hardware": self.hardware_profile,
+                "hardware_bench": {"running": getattr(self, "bench_running", False)},
                 "cart": g.cart if g else None,
                 "game": "restricted" if hidden else g.game_id if g else None,
                 "pid": g.pid if g else None,
@@ -3413,6 +3532,79 @@ class Supervisor:
             self.failures.pop(key, None)
             self.save_failures(key)
             return {"ok": True}
+        if cmd == "run_hardware_bench":
+            if self.game:
+                return {"ok": False, "error": "busy", "detail": "Close the running game before testing performance."}
+            if self.bench_running:
+                return {"ok": False, "error": "busy", "detail": "Performance test is already running."}
+            self.bench_running = True
+            self.bench_pending = None
+            accept_degraded = bool(msg.get("accept_degraded"))
+            quick = bool(msg.get("quick"))
+            self.broadcast({"event": "hardware_bench", "state": "running"})
+            threading.Thread(
+                target=self._run_hardware_bench_worker,
+                kwargs={"accept_degraded": accept_degraded, "quick": quick},
+                daemon=True,
+            ).start()
+            return {"ok": True, "running": True}
+        if cmd == "accept_hardware_bench":
+            if self.bench_running:
+                return {"ok": False, "error": "busy", "detail": "Performance test is still running."}
+            pending = self.bench_pending
+            if pending is not None:
+                cache_keys = ("bench_version", "calibration_mesa", "provisional_thresholds",
+                              "fingerprint", "fingerprint_inputs", "gpu_tier", "cpu_tier",
+                              "stable", "unstable_reasons", "throttled", "throttle_reasons",
+                              "degraded", "drm_render_node", "bench", "measured_at")
+                record = {k: pending[k] for k in cache_keys if k in pending}
+                try:
+                    hardware.save_bench_cache(hardware.bench_cache_path(self.args.home), record)
+                except OSError as exc:
+                    return {"ok": False, "error": "disk_error", "detail": str(exc)}
+                self.bench_pending = None
+                profile = self._apply_bench_result(pending)
+                self.events.write("hardware_bench_accepted", gpu_tier=profile["gpu_tier"],
+                                  cpu_tier=profile["cpu_tier"], throttled=profile["bench_throttled"])
+                self.broadcast({"event": "hardware_changed", "hardware": profile})
+                self.broadcast({"event": "hardware_bench", "state": "done", "hardware": profile,
+                                "gpu_tier": profile["gpu_tier"], "cpu_tier": profile["cpu_tier"],
+                                "throttled": bool(pending.get("throttled")),
+                                "throttle_reasons": list(pending.get("throttle_reasons") or []),
+                                "unstable_reasons": list(pending.get("unstable_reasons") or [])})
+                return {"ok": True, "hardware": profile}
+            if msg.get("fallback"):
+                gpu_tier = self.hardware_profile.get("gpu_tier") or 1
+                cpu_tier = self.hardware_profile.get("cpu_tier") or 1
+                fp = self.hardware_profile.get("bench_fingerprint")
+                if not fp:
+                    fp = hardware.compute_fingerprint(hardware.fingerprint_inputs(
+                        arch=self.hardware_profile.get("arch", self.device["arch"]),
+                        memory_total_mb=self.hardware_profile.get("memory_total_mb"),
+                        software_gpu=bool(self.hardware_profile.get("software_gpu")),
+                        device=self.device,
+                    ))
+                record = hardware.fallback_bench_record(
+                    fp, arch=self.hardware_profile.get("arch"),
+                    gpu_tier=gpu_tier, cpu_tier=cpu_tier,
+                )
+                saved = False
+                save_error = None
+                try:
+                    hardware.save_bench_cache(hardware.bench_cache_path(self.args.home), record)
+                    saved = True
+                except OSError as exc:
+                    save_error = str(exc)
+                    self.events.write("hardware_bench_save_failed", detail=save_error,
+                                      gpu_tier=gpu_tier, cpu_tier=cpu_tier)
+                profile = self._apply_bench_result(record)
+                self.events.write("hardware_bench_skipped", saved=saved)
+                self.broadcast({"event": "hardware_changed", "hardware": profile})
+                out = {"ok": True, "hardware": profile, "saved": saved}
+                if save_error:
+                    out["save_error"] = save_error
+                return out
+            return {"ok": False, "error": "nothing_pending", "detail": "No pending performance test result."}
         if cmd in ("sync", "sync_log"):
             self.events.after(lambda: self.reply(conn, {"ok": True, "reply_to": cmd}))
             return None

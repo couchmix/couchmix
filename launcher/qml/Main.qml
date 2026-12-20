@@ -66,7 +66,7 @@ Item {
             heading: root.screen === "search" ? "Search" : root.browsePage ? "Home" : root.profilePage ? "Profile" : root.screen === "settings" ? "Settings"
                      : root.screen === "all" ? "Library" : ""
             focused: root.modalOpen ? "" : root.tabFocus
-            buttons: root.screen !== "whos" && root.screen !== "session_players"
+            buttons: root.screen !== "whos" && root.screen !== "session_players" && root.screen !== "hwbench"
             toastVisible: (toast.visible && !toast.atBottom) || (connected.visible && !connected.atBottom)
         }
 
@@ -88,6 +88,8 @@ Item {
         SetupTv { anchors.fill: parent; active: root.screen === "setuptv" }
         // Developer mode, from Settings > About.
         DevMode { anchors.fill: parent; active: root.screen === "devmode" }
+        // Hardware performance check (first-boot, pre-Home re-check, Settings > About).
+        HardwareBench { anchors.fill: parent; active: root.screen === "hwbench" }
     }
 
     // Pairing can be a launcher page or a panel over the game's last frame.

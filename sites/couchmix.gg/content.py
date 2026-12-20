@@ -200,6 +200,9 @@ def render_feeds(site_url, devices, shop, offers, tested, updated_at):
     for device in devices:
         slug = device["slug"]
         item = {key: device[key] for key in ("slug", "name", "full_name", "type", "arch", "tier", "specs")}
+        for key in ("gpu_tier", "cpu_tier"):
+            if key in device:
+                item[key] = device[key]
         if "comparison" in device:
             item["specs"] = dict(item["specs"], price=device["comparison"]["price"])
         if "guide_slug" in device:

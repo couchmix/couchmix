@@ -12,34 +12,66 @@ from runner import graphics_probe as gpu, hardware, jail, manifest
 
 
 class Evaluation(unittest.TestCase):
-    profile = {"graphics": {"gles": "3.10", "gl": "4.5"}, "memory_max_mb": 1024, "tier": "standard"}
+    profile = {
+        "graphics": {"gles": "3.10", "gl": "4.5"},
+        "memory_max_mb": 1024,
+        "gpu_tier": 2,
+        "cpu_tier": 2,
+    }
 
     def test_numeric_versions_and_alternatives(self):
         for requirement in ({"gles": "3.2", "vulkan": "1.3"}, {"gl": "04.05"}, {"webgpu": "1.0", "gl": "3.1"}):
             result = hardware.evaluate({"graphics": requirement}, self.profile)
-            self.assertEqual(result, {"status": "ok", "reason": None, "detail": None, "warnings": []})
+            self.assertEqual(result, {"status": "compatible", "reason": None, "detail": None, "warnings": []})
         for requirement in ({"gles": "3.11", "vulkan": "1.2"}, {"webgpu": "1.0"}, {"gles": "5" * 5000 + ".0"}):
-            self.assertEqual(hardware.evaluate({"graphics": requirement}, self.profile)["reason"], "hardware_graphics")
+            res = hardware.evaluate({"graphics": requirement}, self.profile)
+            self.assertEqual((res["status"], res["reason"]), ("incompatible", "hardware_graphics"))
 
     def test_unknown_after_probe_error_differs_from_known_gpu_absence(self):
         req = {"graphics": {"gles": "2.0"}}
         self.assertEqual(hardware.evaluate(req, {**self.profile, "graphics": {}})["reason"], "hardware_graphics")
-        self.assertEqual(hardware.evaluate(req, {**self.profile, "graphics": None})["status"], "ok")
+        self.assertEqual(hardware.evaluate(req, {**self.profile, "graphics": None})["status"], "compatible")
         result = hardware.evaluate({**req, "memory_mb": 1025}, {**self.profile, "graphics": None})
-        self.assertEqual(result["reason"], "hardware_memory")
+        self.assertEqual((result["status"], result["reason"]), ("incompatible", "hardware_memory"))
         self.assertIn("1,024 MiB", result["detail"])
 
-    def test_memory_and_tier(self):
-        self.assertEqual(hardware.evaluate({"memory_mb": 1024}, self.profile)["status"], "ok")
+    def test_memory_unknown_and_tier_states(self):
+        self.assertEqual(hardware.evaluate({"memory_mb": 1024}, self.profile)["status"], "compatible")
         for minimum in ({"memory_total_mb": 511}, {"memory_max_mb": 0}):
-            self.assertEqual(hardware.evaluate(None, {**self.profile, **minimum})["reason"], "hardware_memory")
-        for requirement, console_tier, expected in ((None, "light", "warn"), ({}, "light", "ok"),
-                                                    (None, "standard", "ok"), (None, "high", "ok"),
-                                                    ({"tier": "high"}, "standard", "warn"),
-                                                    ({"tier": "standard"}, "standard", "ok")):
-            result = hardware.evaluate(requirement, {**self.profile, "tier": console_tier})
-            self.assertEqual(result["status"], expected)
-            self.assertEqual(bool(result["warnings"]), expected == "warn")
+            res = hardware.evaluate(None, {**self.profile, **minimum})
+            self.assertEqual((res["status"], res["reason"]), ("incompatible", "hardware_memory"))
+
+        # Unknown only when hardware is omitted or empty {}.
+        for empty in (None, {}):
+            res = hardware.evaluate(empty, self.profile)
+            self.assertEqual(res["status"], "unknown")
+            self.assertEqual(res["warnings"], [])
+
+        # GPU-only below_min, CPU-only below_min, both below_min.
+        gpu_low = hardware.evaluate({"gpu_tier": {"min": 3}}, self.profile)
+        self.assertEqual(gpu_low["status"], "below_min")
+        self.assertIn("graphics chip", gpu_low["warnings"][0])
+
+        cpu_low = hardware.evaluate({"cpu_tier": {"min": 3}}, self.profile)
+        self.assertEqual(cpu_low["status"], "below_min")
+        self.assertIn("processor", cpu_low["warnings"][0])
+
+        both_low = hardware.evaluate({"gpu_tier": {"min": 3}, "cpu_tier": {"min": 3}}, self.profile)
+        self.assertEqual(both_low["status"], "below_min")
+        self.assertIn("graphics chip and processor", both_low["warnings"][0])
+
+        # below_best (meets min, below best) vs compatible.
+        scaled = hardware.evaluate({"gpu_tier": {"min": 1, "best": 3}}, self.profile)
+        self.assertEqual(scaled["status"], "below_best")
+        self.assertIn("reduced settings", scaled["warnings"][0])
+
+        ok = hardware.evaluate({"gpu_tier": {"min": 1, "best": 2}, "cpu_tier": {"min": 2}}, self.profile)
+        self.assertEqual(ok["status"], "compatible")
+        self.assertEqual(ok["warnings"], [])
+
+        # Uncalibrated console (None tiers) abstains from tier warnings rather than failing.
+        uncal = hardware.evaluate({"gpu_tier": {"min": 3}}, {**self.profile, "gpu_tier": None, "cpu_tier": None})
+        self.assertEqual(uncal["status"], "compatible")
 
 
 class GraphicsProbe(unittest.TestCase):
@@ -193,27 +225,221 @@ class GraphicsProbe(unittest.TestCase):
             sim = hardware.probe(True, 3000)
         self.assertEqual(sim["graphics"], {"gles": "3.2", "vulkan": "1.4"})
         self.assertTrue(sim["software_gpu"])
-        self.assertEqual((sim["preferred_graphics"], sim["tier"]), ("gles", "standard"))
+        self.assertEqual((sim["preferred_graphics"], sim["gpu_tier"], sim["cpu_tier"], sim["bench_needed"]),
+                         ("gles", 1, 1, False))
 
-    def test_low_and_high_performance_signals(self):
-        apis = {"gles": "3.2", "vulkan": "1.2"}
-        tier = hardware.performance_tier
-        self.assertEqual(tier(apis, 8192, {0xd03, 0xd05}, 8, "Mali-G610"), "light")
-        self.assertEqual(tier(apis, 1000, {0xd0b}, 8, "Mali-G610"), "light")
-        self.assertEqual(tier(apis, 3000, {0xd0b}, 4, "V3D 7.1.7"), "standard")
-        self.assertEqual(tier(apis, 3000, {0xd0b}, 8, "other Vulkan GPU"), "high")
-        self.assertEqual(tier(apis, 3000, {0xd80, 0xd81}, 12, "other Vulkan GPU"), "high")
-        self.assertEqual(tier(apis, 3000, set(), 4, "Mali-G610"), "high")
-        self.assertEqual(tier(apis, 3000, set(), 4, "Mali-G720 MC10"), "high")
+    def test_anchor_classification_and_1t_floor(self):
+        # Reference boards: Pi 5 (1,1), OPi 5B (2,1), OPi 6 (3,2), UM780L 780M (4,3).
+        for label, gpu_s, c1, c4, want in (
+            ("pi5-est", 220.0, 1750.0, 7000.0, (1, 1)),
+            ("opi5b", 682.5, 1835.6, 7333.5, (2, 1)),
+            ("opi6", 1716.8, 3257.5, 12782.0, (3, 2)),
+            ("um780l", 8312.2, 5056.5, 19924.8, (4, 3)),
+            # All-E-core CPU with high 4T but low 1T stays capped by its 1T floor.
+            ("all-e-core", 1500.0, 1900.0, 18500.0, (3, 1)),
+        ):
+            with self.subTest(label=label):
+                got = hardware.classify_bench({
+                    "gpu": {"best_mpix_s": gpu_s},
+                    "cpu_1t": {"best_chunks_s": c1},
+                    "cpu_4t": {"best_chunks_s": c4},
+                })
+                self.assertEqual(got, want)
 
-    def test_x86_tiers_use_cpu_count_gpu_and_available_memory(self):
-        apis = {"gles": "3.2", "vulkan": "1.3"}
-        for gpu_name, cores in (("AMD Radeon Vega 8 (RADV RAVEN)", 4), ("AMD Radeon 780M", 16),
-                                ("Intel Iris Xe Graphics", 8)):
-            with self.subTest(gpu=gpu_name):
-                self.assertEqual(hardware.performance_tier(apis, 3000, set(), cores, gpu_name, "amd64"), "high")
-                self.assertEqual(hardware.performance_tier(apis, 1500, set(), cores, gpu_name, "amd64"), "standard")
-                self.assertEqual(hardware.performance_tier(apis, 3000, set(), 2, gpu_name, "amd64"), "standard")
+    def test_hardware_only_fingerprint_and_cache_invalidation(self):
+        import json as _json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            # Simulate multi-node RK3588: renderD128=rockchip-drm, renderD129=RKNPU, renderD130=panthor.
+            for name, drv, modalias in (
+                ("renderD128", "rockchip-drm", "of:Ndisplay"),
+                ("renderD129", "RKNPU", "of:Nnpu"),
+                ("renderD130", "panthor", "of:Ngpu-panthorT(null)Crockchip,rk3588-mali"),
+            ):
+                dev_dir = root / "sys/devices/platform" / name
+                dev_dir.mkdir(parents=True)
+                (dev_dir / "driver").symlink_to(f"/sys/bus/platform/drivers/{drv}")
+                (dev_dir / "modalias").write_text(modalias + "\n")
+                drm_node = root / "sys/class/drm" / name
+                drm_node.mkdir(parents=True)
+                (drm_node / "device").symlink_to(dev_dir)
+                dev_file = root / "dev/dri" / name
+                dev_file.parent.mkdir(parents=True, exist_ok=True)
+                dev_file.touch()
+
+            cpuinfo = root / "cpuinfo"
+            cpuinfo.write_text("CPU implementer\t: 0x41\nCPU part\t: 0xd0b\n\nCPU implementer\t: 0x41\nCPU part\t: 0xd05\n")
+            meminfo = root / "meminfo"
+            meminfo.write_text("MemTotal:        8119260 kB\n")
+            device = {"board": "opi5b", "family": "rk3588", "arch": "arm64"}
+            cache = root / "home/meta/hardware-bench.json"
+
+            # Check multi-node filter skips rockchip-drm and RKNPU.
+            gpus = hardware.gpu_hardware_ids(sys_root=root / "sys", dev_root=root / "dev", device=device)
+            self.assertEqual(len(gpus), 1)
+            self.assertEqual(gpus[0]["driver"], "panthor")
+
+            # First probe misses cache -> bench_needed=True.
+            egl = gpu.Device("gles", "3.1", "Mali-G610 MC4 (Panfrost) Mesa 26.1.6", False, 16384)
+            with mock.patch.object(gpu, "egl_devices", return_value=[egl]), \
+                 mock.patch.object(gpu, "vulkan_devices", return_value=[]):
+                p1 = hardware.probe(
+                    False, 3000, cache_path=cache, sys_root=root / "sys", dev_root=root / "dev",
+                    cpuinfo=cpuinfo, meminfo=meminfo, device=device,
+                )
+            self.assertTrue(p1["bench_needed"])
+            self.assertIsNone(p1["gpu_tier"])
+            self.assertIsNone(p1["cpu_tier"])
+
+            # Fake benchmark writes cache atomically.
+            fake_out = _json.dumps({
+                "bench_version": 1, "online_cpus": 8, "stable": True, "unstable_reasons": [],
+                "gpu": {"software": False, "drm_render_node": "/dev/dri/renderD130", "best_mpix_s": 682.5},
+                "cpu_1t": {"best_chunks_s": 1835.6},
+                "cpu_4t": {"best_chunks_s": 7333.5},
+            })
+            fake_proc = mock.Mock(returncode=0, stdout=fake_out, stderr="")
+            with mock.patch("os.cpu_count", return_value=8):
+                # Ensure online_cpus matches between probe and bench.
+                bench_res = hardware.benchmark(
+                    bench_bin="/bin/true", cache_path=cache, sys_root=root / "sys", dev_root=root / "dev",
+                    cpuinfo=cpuinfo, meminfo=meminfo, device=device,
+                    run=mock.Mock(return_value=fake_proc),
+                    throttle_reader=lambda: {"vc_now": [], "vc_since_boot": [], "thermal_count": 0},
+                )
+                self.assertTrue(bench_res["ok"] and bench_res["saved"])
+                self.assertEqual((bench_res["gpu_tier"], bench_res["cpu_tier"]), (2, 1))
+
+                # Changing GL_RENDERER (Mesa/LLVM/kernel update) MUST hit cache.
+                egl_new_mesa = gpu.Device("gles", "3.2", "Mali-G610 MC4 (Mesa 27.0.0, 7.5.0)", False, 16384)
+                with mock.patch.object(gpu, "egl_devices", return_value=[egl_new_mesa]), \
+                     mock.patch.object(gpu, "vulkan_devices", return_value=[]):
+                    p2 = hardware.probe(
+                        False, 3000, cache_path=cache, sys_root=root / "sys", dev_root=root / "dev",
+                        cpuinfo=cpuinfo, meminfo=meminfo, device=device,
+                    )
+                self.assertFalse(p2["bench_needed"])
+                self.assertEqual((p2["gpu_tier"], p2["cpu_tier"]), (2, 1))
+
+                # Changing MemTotal significantly invalidates cache.
+                meminfo.write_text("MemTotal:       16384000 kB\n")
+                with mock.patch.object(gpu, "egl_devices", return_value=[egl_new_mesa]), \
+                     mock.patch.object(gpu, "vulkan_devices", return_value=[]):
+                    p3 = hardware.probe(
+                        False, 3000, cache_path=cache, sys_root=root / "sys", dev_root=root / "dev",
+                        cpuinfo=cpuinfo, meminfo=meminfo, device=device,
+                    )
+                self.assertTrue(p3["bench_needed"])
+                self.assertIsNone(p3["gpu_tier"])
+
+    def test_throttle_guard_holds_cache_unless_accepted(self):
+        import json as _json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "meta/hardware-bench.json"
+            fake_out = _json.dumps({
+                "bench_version": 1, "online_cpus": 4, "stable": True, "unstable_reasons": [],
+                "gpu": {"software": False, "drm_render_node": "/dev/dri/renderD128", "best_mpix_s": 250.0},
+                "cpu_1t": {"best_chunks_s": 1800.0},
+                "cpu_4t": {"best_chunks_s": 7100.0},
+            })
+            fake_proc = mock.Mock(returncode=0, stdout=fake_out, stderr="")
+            snaps = iter([
+                {"vc_now": [], "vc_since_boot": [], "thermal_count": 0},
+                {"vc_now": ["under-voltage"], "vc_since_boot": ["under-voltage"], "thermal_count": 0},
+            ])
+            res = hardware.benchmark(
+                bench_bin="/bin/true", cache_path=cache, device={"board": "pi5", "family": "bcm2712", "arch": "arm64"},
+                run=mock.Mock(return_value=fake_proc), throttle_reader=lambda: next(snaps),
+            )
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["throttled"])
+            self.assertTrue(res["degraded"])
+            self.assertFalse(res["saved"])
+            self.assertFalse(cache.exists())
+            self.assertIn("under-voltage", res["throttle_reasons"])
+
+            # Accepting degraded saves it cleanly.
+            snaps2 = iter([
+                {"vc_now": [], "vc_since_boot": [], "thermal_count": 2},
+                {"vc_now": [], "vc_since_boot": [], "thermal_count": 5},
+            ])
+            res2 = hardware.benchmark(
+                bench_bin="/bin/true", cache_path=cache, accept_degraded=True,
+                device={"board": "x86_64", "family": "debian-amd64", "arch": "amd64"},
+                run=mock.Mock(return_value=fake_proc), throttle_reader=lambda: next(snaps2),
+            )
+            self.assertTrue(res2["throttled"] and res2["saved"])
+            self.assertIn("thermal throttling", res2["throttle_reasons"])
+            self.assertTrue(cache.is_file())
+
+    def test_pre_gles3_skips_bench_and_fallback_cache_stops_nagging(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = Path(tmp) / "meta/hardware-bench.json"
+            # GLES 2.0-only or GL-only hardware skips GLES 3.0 benchmark cleanly.
+            for devs in ([gpu.Device("gles", "2.0", "VC4", False, 4096)],
+                         [gpu.Device("gl", "3.3", "OldGL", False, 4096)]):
+                with mock.patch.object(gpu, "egl_devices", return_value=devs), \
+                     mock.patch.object(gpu, "vulkan_devices", return_value=[]):
+                    p = hardware.probe(False, 3000, cache_path=cache)
+                self.assertFalse(p["bench_needed"])
+                self.assertEqual((p["gpu_tier"], p["cpu_tier"]), (1, 1))
+
+            # Fallback cache record satisfies future probes so skipped consoles don't nag.
+            egl3 = gpu.Device("gles", "3.1", "Mali", False, 16384)
+            with mock.patch.object(gpu, "egl_devices", return_value=[egl3]), \
+                 mock.patch.object(gpu, "vulkan_devices", return_value=[]):
+                p_miss = hardware.probe(False, 3000, cache_path=cache)
+                self.assertTrue(p_miss["bench_needed"])
+                rec = hardware.fallback_bench_record(p_miss["bench_fingerprint"], arch=p_miss["arch"])
+                hardware.save_bench_cache(cache, rec)
+                p_hit = hardware.probe(False, 3000, cache_path=cache)
+            self.assertFalse(p_hit["bench_needed"])
+            self.assertTrue(p_hit["bench_fallback"])
+            self.assertEqual((p_hit["gpu_tier"], p_hit["cpu_tier"]), (1, 1))
+
+    def test_cache_write_oserror_keeps_measured_tiers_and_timeout_kills_process_group(self):
+        import json as _json
+        import os
+        import subprocess
+        import tempfile
+        import time
+
+        fake_out = _json.dumps({
+            "bench_version": 1, "online_cpus": 4, "stable": True, "unstable_reasons": [],
+            "gpu": {"software": False, "drm_render_node": "/dev/dri/renderD128", "best_mpix_s": 1700.0},
+            "cpu_1t": {"best_chunks_s": 3250.0},
+            "cpu_4t": {"best_chunks_s": 12700.0},
+        })
+        fake_proc = mock.Mock(returncode=0, stdout=fake_out, stderr="")
+        with mock.patch.object(hardware, "save_bench_cache", side_effect=OSError("No space left on device")):
+            res = hardware.benchmark(
+                bench_bin="/bin/true",
+                device={"board": "opi6", "family": "sky1", "arch": "arm64"},
+                run=mock.Mock(return_value=fake_proc),
+                throttle_reader=lambda: {"vc_now": [], "vc_since_boot": [], "thermal_count": 0},
+            )
+        self.assertTrue(res["ok"])
+        self.assertFalse(res["saved"])
+        self.assertIn("No space left", res["save_error"])
+        self.assertEqual((res["gpu_tier"], res["cpu_tier"]), (3, 2))
+
+        # Verify process-group kill tears down spawned child processes too.
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = Path(tmp) / "child.pid"
+            script = f"sleep 30 & echo $! > {pidfile}; wait"
+            with self.assertRaises(subprocess.TimeoutExpired):
+                hardware.run_in_process_group(["sh", "-c", script], timeout=0.3)
+            if pidfile.is_file():
+                child_pid = int(pidfile.read_text().strip())
+                time.sleep(0.05)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(child_pid, 0)
 
     def test_software_overrides_and_icd_mask(self):
         for env in ({"WLR_RENDERER": "pixman"}, {"WLR_BACKENDS": "headless"}, {"LIBGL_ALWAYS_SOFTWARE": "1"},

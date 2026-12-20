@@ -887,7 +887,7 @@ class GitHubReleases(unittest.TestCase):
 
 
 class HardwareLaunch(Base):
-    extra = ("--hardware-profile", '{"graphics":{"gles":"3.0"},"memory_max_mb":512,"tier":"light"}')
+    extra = ("--hardware-profile", '{"graphics":{"gles":"3.0"},"memory_max_mb":512,"gpu_tier":1,"cpu_tier":1}')
 
     def test_dev_launch_checks_the_live_profile(self):
         profile = self.c.call("status")["hardware"]

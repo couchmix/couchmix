@@ -376,6 +376,7 @@ class NetSetup:
             self.setup_wanted = wanted
             self.log("setup_wanted", wanted=wanted)
         self.check_setup()
+        self.check_hwbench()
 
     def online(self):
         n = self.net or {}
@@ -941,7 +942,8 @@ class NetSetup:
 
     def start_setup(self):
         builtin = self.setup_pad_builtin()
-        self.setup = {"step": "pairing", "pairing_skipped": builtin, "tv_skipped": None, "wifi_skipped": None}
+        self.setup = {"step": "pairing", "pairing_skipped": builtin, "tv_skipped": None,
+                      "wifi_skipped": None, "bench_skipped": None}
         self.log("setup_start", pairing_skipped=builtin)
         self.close_screens()
         self.whos = None
@@ -975,12 +977,15 @@ class NetSetup:
         pair_skip = bool(s.get("pairing_skipped"))
         tv_skip = self.setup_tv_clean() if s["tv_skipped"] is None else s["tv_skipped"]
         wifi_skip = self.online() if s["wifi_skipped"] is None else s["wifi_skipped"]
+        bench_skip = (not self.hardware_bench_needed()) if s.get("bench_skipped") is None else s["bench_skipped"]
         steps = [] if pair_skip else ["pairing"]
         if not tv_skip:
             steps.append("tv")
         if not wifi_skip:
             steps.append("wifi")
         steps.append("profile")
+        if not bench_skip:
+            steps.append("bench")
         return tuple(steps)
 
     def step_text(self):
@@ -1010,6 +1015,12 @@ class NetSetup:
                 s["wifi_skipped"] = False
         elif step == "profile" and skipped:
             s["wifi_skipped"] = True
+        if step == "bench":
+            if skipped or not self.hardware_bench_needed():
+                s["bench_skipped"] = True
+                step = "done"
+            else:
+                s["bench_skipped"] = False
         if step == "done":
             return self.finish_setup()
         old, s["step"] = s["step"], step
@@ -1021,7 +1032,7 @@ class NetSetup:
         """B goes back a step across only the steps that were shown (after
         Set up Wi-Fi later, back to its list)."""
         s = self.setup
-        if not s or s["step"] == "pairing":
+        if not s or s["step"] in ("pairing", "bench"):
             return
         steps = self.setup_active_steps()
         i = steps.index(s["step"]) if s["step"] in steps else 0
@@ -1060,6 +1071,12 @@ class NetSetup:
             if self.wcountry.get("state") == "pick" and self.countries is None:
                 self.ask_countries()
             self.setup_wifi_items()  # what it shows, from now: finding's clock starts
+        elif s["step"] == "bench":
+            self.pform = None
+            if not self.hardware_bench_needed():
+                self.setup_go("done")
+            else:
+                self.open_hwbench("setup")
         else:
             # On the first profile, renamed. Before the supervisor's list is
             # in there's none yet: the form waits for it (setup_profiles).
@@ -1269,7 +1286,7 @@ class NetSetup:
     # Final step: who's playing (the profile form, profile_* in console.py).
     def setup_profile_saved(self):
         if self.setup and self.setup["step"] == "profile":
-            self.setup_go("done")
+            self.setup_go("bench")
 
     # Optional TV check (right after pairing when the TV isn't cleanly at 1080p60).
     TV_BUTTONS = ("Keep", "Choose another")

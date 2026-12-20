@@ -80,6 +80,7 @@ from .itch_ui import ItchScreens, destination, error_message
 from . import covers
 from . import library_ui as lib
 from . import devmode
+from . import hwbench
 from . import netsetup
 from . import osk
 from . import profiles as prof
@@ -511,7 +512,7 @@ def write_boot_mark(path, text):
 
 
 class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, netsetup.NetSetup, devmode.DevModeScreen,
-              timezone.TimeZoneScreens, InstallationScreens, SessionScreens):
+              hwbench.HardwareBenchScreen, timezone.TimeZoneScreens, InstallationScreens, SessionScreens):
     NO_SYSTEM = NO_SYSTEM
     NO_BT = NO_BT
     safe_text = staticmethod(safe)
@@ -726,6 +727,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.init_installation()
         self.init_netsetup()
         self.init_devmode()
+        self.init_hwbench()
         self.init_tz()
         self.restore_place()
         timer(STATE_WAIT_S, self.state_timeout)
@@ -778,6 +780,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.sync_audio_scan()
             focus = self.row_index() if name == "home" else self.all_index() if name == "all" else None
             self.log("screen", screen=name, id=self.page if name == "game" else None, focus=focus)
+            if name == "home":
+                self.check_hwbench()
 
     def look(self):
         if not self.state_known or self.state == "running":
@@ -937,7 +941,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                    "padtest": self.press_padtest, "whos": self.press_whos,
                    "profile": self.press_pform, "wifipass": self.press_wifipass,
                    "wifijoin": self.press_wifijoin, "setupwifi": self.press_setupwifi,
-                   "install": self.press_install, "setuptv": self.press_setuptv, "devmode": self.press_devmode}.get(self.screen, self.press_home)
+                   "install": self.press_install, "setuptv": self.press_setuptv, "devmode": self.press_devmode,
+                   "hwbench": self.press_hwbench}.get(self.screen, self.press_home)
         handler(action)
 
     # ── dialogs ──
@@ -1340,7 +1345,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         focused. Not over the system's own questions (a BlueZ prompt, the
         power menu, a display mode on trial), which want an answer."""
         if (self.powering or self.look() not in SCREENS or self.prompt or self.power_menu or self.power_ask
-                or self.trial_shown() or self.devpair_shown() or self.setup or self.screen == "install"):
+                or self.trial_shown() or self.devpair_shown() or self.setup or self.screen == "install"
+                or (self.screen == "hwbench" and self.hwbench and self.hwbench["state"] == "running")):
             return
         self.log("go_home", source=source, screen=self.screen)
         self.to_home()
@@ -1376,6 +1382,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             elif self.screen == "wifijoin":
                 self.join_screen_closed()
             self.wifi = None
+        elif self.screen == "hwbench":
+            self.hwbench = None
         self.pform = None
         self.page = self.page_rec = None
         self.bar = None
@@ -3168,6 +3176,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.screen in ("pairing", "install") and self.at_screens():
             self.no_pad_armed = False  # it's up already
             return
+        if self.screen == "hwbench" and self.hwbench and self.hwbench["state"] == "running":
+            return  # wait until the static benchmark finishes before opening pairing
         if self.state == "running" and self.game_pad_lost and not self.pad_pause_sent:
             self.pad_pause_sent = True
             self.log("no_pad_pause", state=self.state)
@@ -3217,6 +3227,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if form and form.pending is not None:
             form.pending = None
             form.error = "Lost touch with the console. Try again in a moment."
+        if self.hwbench and self.hwbench["state"] == "running":
+            self.hwbench["state"] = "error"
+            self.hwbench["focus"] = 0
+            self.hwbench["detail"] = "Lost touch with the console. Try again in a moment."
         self.raise_held = False  # a supervisor that comes back holds nothing
         # Replies to what was asked won't come now, and a download that was
         # running may have ended without an event: drop both, or a stale
@@ -3334,9 +3348,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.maybe_install_pairing()
         self.check_sleep()
         if state == "idle" and old != "idle" and self.setup and self.screen not in (
-                "install", "pairing", "setupwifi", "setuptv", "profile", "wifipass", "wifijoin"):
+                "install", "pairing", "setupwifi", "setuptv", "profile", "wifipass", "wifijoin", "hwbench"):
             self.setup_show()  # a game from elsewhere took the screen meanwhile
         self.check_setup()
+        self.check_hwbench()
 
     def on_sup(self, msg):
         ev, rt = msg.get("event"), msg.get("reply_to")
@@ -3394,7 +3409,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.on_download(msg)
         elif ev == "update_check":
             self.on_update_check(msg)
-        elif ev in ("library_changed", "hardware_changed"):
+        elif ev == "hardware_bench":
+            self.on_hardware_bench_event(msg)
+        elif rt in ("run_hardware_bench", "accept_hardware_bench"):
+            self.on_hardware_bench_reply(rt, msg)
+        elif ev == "hardware_changed":
+            self.on_hardware_profile(msg.get("hardware"))
+            self.refresh_library()
+            self.check_hwbench()
+        elif ev == "library_changed":
             self.refresh_library()
         elif ev == "profiles" or rt == "profiles":
             self.on_profiles(msg)
@@ -3404,6 +3427,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.on_saved(msg)
         elif rt == "status" and msg.get("ok"):
             self.report_policy_known = True
+            self.on_hardware_profile(msg.get("hardware"))
             self.set_state(msg, False)
             if "update" in msg:
                 self.update_message(msg)
@@ -5105,6 +5129,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.open_picker("net", ssid=act[1])
         elif what == "devmode":
             self.open_devmode()  # devmode.py
+        elif what == "hwbench":
+            self.open_hwbench("settings")
         elif what == "tz":
             self.open_tz()  # the regions, then the cities (timezone.py)
         elif what == "netjoin":
@@ -5621,10 +5647,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             facts.append(R("info", "Version", f"v{version}"))
         if model:
             facts.append(R("info", "Model", model))
+        perf_label = self.hardware_performance_label()
+        if perf_label:
+            facts.append(R("info", "Performance", perf_label))
         dev = R("action", devmode.TITLE, "On" if self.dev.get("on") else "Off", ("devmode",))
+        rebench = ([R("action", "Re-run performance test", perf_label or "Not measured", ("hwbench",))]
+                   if self.hardware_bench_available() else [])
         details = R("action", SETTING_DETAILS["technical"], "Hardware warning" if device.get("warnings") else "",
                     ("technical",), tone="bad" if device.get("warnings") else "")
-        return [G(rows=facts), G(rows=[dev, details, *report])]
+        return [G(rows=facts), G(rows=[dev, *rebench, details, *report])]
 
     def technical_rows(self):
         """The diagnostic values on About's read-only second level."""

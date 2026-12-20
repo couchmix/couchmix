@@ -294,6 +294,8 @@ class Backend(QObject):
     setuptvChanged, setuptv = view_property("setuptv", "QVariantMap")
     # Developer mode's screen.
     devmodeChanged, devmode = view_property("devmode", "QVariantMap")
+    # Hardware performance check screen.
+    hwbenchChanged, hwbench = view_property("hwbench", "QVariantMap")
     sleepChanged, sleep = view_property("sleep", str)
     pickerChanged, picker = view_property("picker", "QVariantMap")
     dialogChanged, dialog = view_property("dialog", "QVariantMap")
@@ -330,6 +332,7 @@ class Backend(QObject):
         "setuptv": LauncherMenus.setuptv_view,
         "install": LauncherMenus.install_view,
         "devmode": LauncherMenus.devmode_view,
+        "hwbench": LauncherMenus.hwbench_view,
         "sleep": LauncherMenus.sleep_view,
         "picker": LauncherMenus.picker_view,
         "dialog": LauncherMenus.dialog_view,
@@ -359,6 +362,7 @@ class Backend(QObject):
         "setuptv": ("setuptv",),
         "install": ("install",),
         "devmode": ("devmode",),
+        "hwbench": ("hwbench",),
     }
 
     def __init__(self, args, log, started=None, power=True):

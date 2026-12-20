@@ -49,7 +49,7 @@ rsync -a "$CM/lib/" "$app/lib/"
 rsync -a --exclude results/ --exclude '__pycache__/' \
   --exclude tests/ --exclude sim/ --exclude /bench/ --exclude /carts/ --exclude /web-runtime/ \
   --exclude 'test_*.py' --exclude /bt/Dockerfile.test --exclude /bt/run-tests.sh \
-  --exclude 'runner/couchmix-shim.so' --exclude 'runner/couchmix-wlproxy' --exclude 'runner/couchmix-audio-fader' --exclude 'runner/libVkLayer_couchmix_vram.so' \
+  --exclude 'runner/couchmix-shim.so' --exclude 'runner/couchmix-wlproxy' --exclude 'runner/couchmix-audio-fader' --exclude 'runner/couchmix-hw-bench' --exclude 'runner/libVkLayer_couchmix_vram.so' \
   "$repo/console/" "$app/console/"
 # Only modify the staged copy. The git archive and build revision stay clean.
 if [[ -n ${COUCHMIX_SENTRY_CONSOLE_DSN:-} ]]; then

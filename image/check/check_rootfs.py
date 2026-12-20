@@ -436,7 +436,8 @@ def check_code(img):
     r = img.run("/usr/bin/env", "-i", "/usr/bin/python3", "-I", "-B", "-c",
                 f"import os, runpy; os.chdir('{HOME}'); runpy.run_path('couchmix-console/supervisor/dev_agent.py')")
     check("the game development SSH command loads from the console user's home", r.returncode == 0, r.stderr.strip())
-    for helper in ("couchmix-shim.so", "couchmix-wlproxy", "couchmix-audio-fader", "libVkLayer_couchmix_vram.so"):
+    for helper in ("couchmix-shim.so", "couchmix-wlproxy", "couchmix-audio-fader", "couchmix-hw-bench",
+                   "libVkLayer_couchmix_vram.so"):
         path = img.native(helper)
         check(f"{helper} installed", os.path.isfile(img.p(path)) and os.stat(img.p(path)).st_uid == 0)
         r = img.run("ldd", path)
@@ -1200,7 +1201,7 @@ def packaged(path):
             return False
         return path not in ("console/bt/Dockerfile.test", "console/bt/run-tests.sh", "console/runner/couchmix-shim.so",
                             "console/runner/couchmix-wlproxy", "console/runner/couchmix-audio-fader",
-                            "console/runner/libVkLayer_couchmix_vram.so")
+                            "console/runner/couchmix-hw-bench", "console/runner/libVkLayer_couchmix_vram.so")
     return True
 
 

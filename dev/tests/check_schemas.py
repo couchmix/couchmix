@@ -116,7 +116,12 @@ class Schemas(unittest.TestCase):
         self.assertEqual(game["exec"]["maxItems"], manifest.MAX_ARGS)
         self.assertEqual(game["env"]["maxProperties"], manifest.MAX_ENV)
         self.assertEqual(game["entry"]["maxLength"], manifest.MAX_ARG_LEN)
-        self.assertCountEqual(game["hardware"]["properties"]["tier"]["enum"], manifest.HARDWARE_TIERS)
+        tier_spec = MANIFEST.schema["$defs"]["tierSpec"]["properties"]
+        for bound in ("min", "best"):
+            self.assertEqual(tier_spec[bound]["minimum"], manifest.MIN_HARDWARE_TIER)
+            self.assertEqual(tier_spec[bound]["maximum"], manifest.MAX_HARDWARE_TIER)
+        for field in manifest.HARDWARE_TIER_FIELDS:
+            self.assertEqual(game["hardware"]["properties"][field]["$ref"], "#/$defs/tierSpec")
         ratings = game["content_rating"]["properties"][oars.VERSION]
         self.assertCountEqual(ratings["propertyNames"]["enum"], oars.LABELS)
         self.assertCountEqual(ratings["additionalProperties"]["enum"], oars.VALUES)
@@ -150,7 +155,11 @@ class Schemas(unittest.TestCase):
             {"exec": ["game"], "entry": "index.html", "prepare_shaders": ["game"]},
             {"exec": ["game"], "entry": "index.html", "prepare_shaders": "p.html"},
             {"exec": ["game"], "hardware": {"graphics": {"gles": "3"}}},
-            {"exec": ["game"], "hardware": {"tier": "medium"}},
+            {"exec": ["game"], "hardware": {"tier": "standard"}},
+            {"exec": ["game"], "hardware": {"gpu_tier": {}}},
+            {"exec": ["game"], "hardware": {"gpu_tier": {"min": 0}}},
+            {"exec": ["game"], "hardware": {"cpu_tier": {"min": 11}}},
+            {"exec": ["game"], "hardware": {"gpu_tier": {"max": 3}}},
             {"exec": ["game"], "content_rating": {"oars-1.1": {"unknown": "mild"}}},
             {"exec": ["game"], "content_rating": {"oars-1.1": {"social-chat": "severe"}}},
         ]
