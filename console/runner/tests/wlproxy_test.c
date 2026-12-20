@@ -92,7 +92,11 @@ static void start(const char *proxy, int policy)
         snprintf(l, sizeof(l), "%d", client_listener);
         snprintf(n, sizeof(n), "%d", notify[1]);
         snprintf(c, sizeof(c), "%d", control[0]);
-        if (policy)
+        if (policy == 3)
+            execl(proxy, proxy, "--listen-fd", l, "--upstream", server_addr.sun_path,
+                  "--control-fd", c, "--notify-fd", n, "--app-id", "couchmix-prepare",
+                  "--hide-cursor", "--fullscreen", "--prepare", (char *)NULL);
+        else if (policy)
             execl(proxy, proxy, "--listen-fd", l, "--upstream", server_addr.sun_path,
                   "--control-fd", c, "--notify-fd", n, "--app-id", "couchmix-game",
                   "--hide-cursor", "--fullscreen", policy == 2 ? NULL : "--hide-scale",
@@ -567,6 +571,24 @@ static size_t build_global(uint32_t *m, size_t max_words, uint32_t reg,
     return nwords * sizeof(uint32_t);
 }
 
+static size_t build_bind(uint32_t *m, size_t max_words, uint32_t reg,
+                         uint32_t name, const char *iface, uint32_t version, uint32_t id)
+{
+    uint32_t len = (uint32_t)strlen(iface) + 1;
+    uint32_t padded = (len + 3u) / 4u;
+    size_t nwords = 6 + padded;
+    assert(nwords <= max_words);
+    memset(m, 0, nwords * sizeof(uint32_t));
+    m[0] = reg;
+    m[1] = HEADER(0, nwords);
+    m[2] = name;
+    m[3] = len;
+    memcpy(&m[4], iface, len);
+    m[4 + padded] = version;
+    m[5 + padded] = id;
+    return nwords * sizeof(uint32_t);
+}
+
 static void emit_global(int server, uint32_t reg, uint32_t name,
                         const char *iface, uint32_t version)
 {
@@ -801,6 +823,152 @@ static void registry_coalesce_test(const char *proxy, int policy)
     stop_proxy();
 }
 
+static void prepare_mode_test(const char *proxy)
+{
+    start(proxy, 3);
+    int client, server;
+    pair(&client, &server);
+
+    /* Get registry (id=2). */
+    TRANSMIT(client, server, 1, HEADER(1, 3), 2);
+
+    /* Filtered sync/presentation globals are hidden from the client; normal
+     * globals pass through with version capping. */
+    emit_global(server, 2, 1, "wl_compositor", 6);
+    emit_global(server, 2, 2, "xdg_wm_base", 6);
+    emit_global(server, 2, 3, "wl_output", 4);
+    emit_global(server, 2, 4, "wp_linux_drm_syncobj_manager_v1", 1);
+    emit_global(server, 2, 5, "zwp_linux_explicit_synchronization_v1", 2);
+    emit_global(server, 2, 6, "wp_fifo_manager_v1", 1);
+    emit_global(server, 2, 7, "wp_presentation", 1);
+    expect_global(client, 2, 1, "wl_compositor", 6);
+    expect_global(client, 2, 2, "xdg_wm_base", 6);
+    expect_global(client, 2, 3, "wl_output", 4);
+    quiet(client);
+
+    /* Bind wl_compositor (3), xdg_wm_base (4), wl_output (5). */
+    uint32_t b[32];
+    size_t n;
+    n = build_bind(b, 32, 2, 1, "wl_compositor", 6, 3);
+    write_all(client, b, n); expect(server, b, n);
+    n = build_bind(b, 32, 2, 2, "xdg_wm_base", 6, 4);
+    write_all(client, b, n); expect(server, b, n);
+    n = build_bind(b, 32, 2, 3, "wl_output", 4, 5);
+    write_all(client, b, n); expect(server, b, n);
+
+    /* Create surface (6) -> xdg_surface (7) -> xdg_toplevel (8). */
+    TRANSMIT(client, server, 3, HEADER(0, 3), 6);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 7, 6);
+    EMIT(client, 7, HEADER(1, 3), 8);
+    expect(server, (uint32_t[]){7, HEADER(1, 3), 8}, 12);
+    /* Proxy injects forced app_id "couchmix-prepare" (17 bytes -> 5 words). */
+    uint32_t app_msg[16];
+    read_all(server, app_msg, 32);
+    assert(app_msg[0] == 8 && (app_msg[1] & 0xffff) == 3 && app_msg[2] == 17);
+    assert(!strcmp((const char *)(app_msg + 3), "couchmix-prepare"));
+
+    /* Initial bufferless commit forwards set_fullscreen + commit upstream and
+     * synthesizes wl_surface.enter(5) to the client. */
+    EMIT(client, 6, HEADER(6, 2));
+    expect(server, (uint32_t[]){8, HEADER(11, 3), 0}, 12);
+    expect(server, (uint32_t[]){6, HEADER(6, 2)}, 8);
+    expect(client, (uint32_t[]){6, HEADER(0, 3), 5}, 12);
+
+    /* xdg_toplevel.configure strips XDG_TOPLEVEL_STATE_SUSPENDED (9) while
+     * preserving other states (e.g. FULLSCREEN=2, ACTIVATED=4). */
+    EMIT(server, 8, HEADER(0, 8), 1280, 720, 12, 2, 9, 4);
+    expect(client, (uint32_t[]){8, HEADER(0, 7), 1280, 720, 8, 2, 4}, 28);
+
+    /* Client attaches buffer (20), damages, requests frame callback (21), and
+     * commits. Attach/damage/commit stay off the server (toplevel never maps,
+     * notify_fd stays silent); frame(21) becomes wl_display.sync(21). */
+    EMIT(client, 6, HEADER(1, 5), 20, 0, 0);
+    EMIT(client, 6, HEADER(2, 6), 0, 0, 1280, 720);
+    EMIT(client, 6, HEADER(9, 6), 0, 0, 1280, 720);
+    EMIT(client, 6, HEADER(3, 3), 21);
+    EMIT(client, 6, HEADER(6, 2));
+    expect(server, (uint32_t[]){1, HEADER(0, 3), 21}, 12);
+    quiet(server);
+    quiet(notify_fd);
+
+    /* Server answers sync(21) with done + delete_id; proxy delivers
+     * wl_buffer.release(20) and wl_callback.done(21) + delete_id(21). */
+    EMIT(server, 21, HEADER(0, 3), 999);
+    EMIT(server, 1, HEADER(1, 3), 21);
+    expect(client, (uint32_t[]){20, HEADER(0, 2)}, 8);
+    uint32_t cb_done[3];
+    read_all(client, cb_done, sizeof(cb_done));
+    assert(cb_done[0] == 21 && cb_done[1] == HEADER(0, 3));
+    expect(client, (uint32_t[]){1, HEADER(1, 3), 21}, 12);
+    quiet(client);
+
+    /* Destroying a buffer before the timer fires cancels its release. */
+    EMIT(client, 6, HEADER(1, 5), 22, 0, 0);
+    EMIT(client, 6, HEADER(6, 2));
+    TRANSMIT(client, server, 22, HEADER(0, 2)); /* wl_buffer.destroy */
+    quiet(client);
+
+    /* Destroying a buffer after attach and before commit cancels its release
+     * while still dropping the buffer-carrying commit upstream. */
+    EMIT(client, 6, HEADER(1, 5), 23, 0, 0);
+    TRANSMIT(client, server, 23, HEADER(0, 2)); /* wl_buffer.destroy */
+    EMIT(client, 6, HEADER(6, 2));
+    quiet(server);
+    quiet(client);
+
+    /* Two frame callbacks committed together fire in FIFO order after the
+     * buffer release. */
+    EMIT(client, 6, HEADER(1, 5), 24, 0, 0);
+    EMIT(client, 6, HEADER(3, 3), 25);
+    EMIT(client, 6, HEADER(3, 3), 26);
+    EMIT(client, 6, HEADER(6, 2));
+    expect(server, (uint32_t[]){1, HEADER(0, 3), 25}, 12);
+    expect(server, (uint32_t[]){1, HEADER(0, 3), 26}, 12);
+    EMIT(server, 25, HEADER(0, 3), 1);
+    EMIT(server, 1, HEADER(1, 3), 25);
+    EMIT(server, 26, HEADER(0, 3), 2);
+    EMIT(server, 1, HEADER(1, 3), 26);
+    expect(client, (uint32_t[]){24, HEADER(0, 2)}, 8);
+    read_all(client, cb_done, sizeof(cb_done));
+    assert(cb_done[0] == 25 && cb_done[1] == HEADER(0, 3));
+    expect(client, (uint32_t[]){1, HEADER(1, 3), 25}, 12);
+    read_all(client, cb_done, sizeof(cb_done));
+    assert(cb_done[0] == 26 && cb_done[1] == HEADER(0, 3));
+    expect(client, (uint32_t[]){1, HEADER(1, 3), 26}, 12);
+    quiet(client);
+
+    /* Destroying a surface with an uncommitted frame callback emits only
+     * delete_id (not done) once the server answers sync, while a committed
+     * buffer on that surface is still released. */
+    TRANSMIT(client, server, 3, HEADER(0, 3), 30); /* second surface */
+    EMIT(client, 30, HEADER(1, 5), 32, 0, 0);
+    EMIT(client, 30, HEADER(6, 2));
+    EMIT(client, 30, HEADER(3, 3), 31);
+    expect(server, (uint32_t[]){1, HEADER(0, 3), 31}, 12);
+    TRANSMIT(client, server, 30, HEADER(0, 2)); /* wl_surface.destroy */
+    EMIT(server, 31, HEADER(0, 3), 123);
+    EMIT(server, 1, HEADER(1, 3), 31);
+    expect(client, (uint32_t[]){32, HEADER(0, 2)}, 8);
+    expect(client, (uint32_t[]){1, HEADER(1, 3), 31}, 12);
+    quiet(client);
+
+    /* Output release clears primary output so no stale enter is emitted. */
+    TRANSMIT(client, server, 5, HEADER(0, 2));
+    TRANSMIT(client, server, 3, HEADER(0, 3), 40);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 41, 40);
+    EMIT(client, 41, HEADER(1, 3), 42);
+    expect(server, (uint32_t[]){41, HEADER(1, 3), 42}, 12);
+    read_all(server, app_msg, 32);
+    EMIT(client, 40, HEADER(6, 2));
+    expect(server, (uint32_t[]){42, HEADER(11, 3), 0}, 12);
+    expect(server, (uint32_t[]){40, HEADER(6, 2)}, 8);
+    quiet(client);
+
+    close(client);
+    close(server);
+    stop_proxy();
+}
+
 int main(int argc, char **argv)
 {
     const char *proxy = argc >= 2 ? argv[1] : "./couchmix-wlproxy";
@@ -845,6 +1013,7 @@ int main(int argc, char **argv)
     teardown_ping_test(proxy);
     registry_coalesce_test(proxy, 0);
     registry_coalesce_test(proxy, 1);
+    prepare_mode_test(proxy);
     assert(!rmdir(dir));
     puts("Wayland proxy tests passed");
 }

@@ -21,7 +21,8 @@ enum { CLIENT, SERVER, SIDES };
 enum { MAX_CLIENTS = 32, BUCKETS = 257, MAX_OBJECTS = 16384,
        MAX_MESSAGE = 65532, BLOCK_SIZE = 8192, MAX_QUEUE = 4 << 20,
        MAX_RIGHTS = 253, MAX_QUEUED_FDS = 2 * MAX_RIGHTS, /* Linux SCM_MAX_FD is 253 per sendmsg */
-       TEARDOWN_PING_MS = 200, MAX_TEARDOWN_PINGS = 8 };
+       TEARDOWN_PING_MS = 200, MAX_TEARDOWN_PINGS = 8,
+       PREPARE_FRAME_MS = 4, MAX_PREPARE_FRAMES = 256 };
 static const uint32_t SYNTHETIC_PING_BASE = 0xc0000000u;
 
 struct rights {
@@ -51,7 +52,14 @@ struct endpoint {
 
 enum iface { OTHER, DISPLAY, REGISTRY, COMPOSITOR, SURFACE, WM_BASE,
              RETIRED_WM_BASE, XDG_SURFACE, TOPLEVEL, OUTPUT, SEAT, POINTER, CURSOR_MANAGER,
-             CURSOR_DEVICE, FRACTIONAL_MANAGER, FRACTIONAL };
+             CURSOR_DEVICE, FRACTIONAL_MANAGER, FRACTIONAL, FRAME_CB };
+
+struct prepare_frame {
+    struct prepare_frame *next;
+    uint32_t cb_id, surface_id, buf_id;
+    uint64_t due_at;
+    bool committed, orphaned, server_done, server_deleted;
+};
 
 struct output {
     uint32_t (*modes)[4]; /* flags, width, height, refresh */
@@ -73,24 +81,26 @@ struct object {
     uint64_t registry_generation; /* isolate queued wl_registry.global blocks per registry */
     struct output *output;
     enum iface type;
+    uint32_t pending_buf, entered_output;
     bool attached, fullscreen, destroyed;
 };
 
 struct connection {
     struct endpoint end[SIDES];
     struct object *objects[BUCKETS];
-    unsigned count, num_pings, toplevels, teardown_pings;
+    unsigned count, num_pings, toplevels, teardown_pings, num_frames;
     uint64_t next_pointer, next_registry, teardown_at;
     uint32_t synthetic_ping;
     bool had_toplevel, teardown_armed;
     struct ping *pings;
+    struct prepare_frame *frames, *frames_tail;
 };
 
 static struct connection *clients[MAX_CLIENTS];
 static struct sockaddr_un upstream = {.sun_family = AF_UNIX};
 static int listener = -1, notify = -1, control = -1;
 static volatile sig_atomic_t stopping;
-static bool mapped, frozen, hide_cursor, hide_scale, fullscreen;
+static bool mapped, frozen, hide_cursor, hide_scale, fullscreen, prepare_mode;
 static const char *app_id;
 
 static void stop(int sig) { (void)sig; stopping = 1; }
@@ -188,6 +198,64 @@ static void retire_wm_base(struct connection *c, struct object *wm)
     if (c->teardown_armed && !find_wm_base(c)) c->teardown_armed = false;
 }
 
+static void remove_frame(struct connection *c, struct prepare_frame **slot,
+                         struct prepare_frame *prev)
+{
+    struct prepare_frame *f = *slot;
+    *slot = f->next;
+    if (!*slot) c->frames_tail = prev;
+    free(f);
+    c->num_frames--;
+}
+
+static void cancel_buffer_releases(struct connection *c, uint32_t buf_id)
+{
+    for (unsigned i = 0; i < BUCKETS; i++)
+        for (struct object *o = c->objects[i]; o; o = o->next)
+            if (o->type == SURFACE && o->pending_buf == buf_id)
+                o->pending_buf = 0;
+    struct prepare_frame *prev = NULL;
+    for (struct prepare_frame **slot = &c->frames; *slot;) {
+        struct prepare_frame *f = *slot;
+        if (f->buf_id == buf_id) {
+            remove_frame(c, slot, prev);
+        } else {
+            prev = f;
+            slot = &f->next;
+        }
+    }
+}
+
+static void abandon_surface_frames(struct connection *c, uint32_t surface_id)
+{
+    for (struct prepare_frame *f = c->frames; f; f = f->next) {
+        if (f->surface_id != surface_id) continue;
+        if (f->buf_id) {
+            /* Surface destroyed with a committed buffer: release promptly. */
+            f->due_at = 0;
+        } else if (f->cb_id && !f->committed) {
+            f->orphaned = true;
+            f->due_at = 0;
+        }
+    }
+}
+
+static void clear_entered_output(struct connection *c, uint32_t output_id)
+{
+    for (unsigned i = 0; i < BUCKETS; i++)
+        for (struct object *o = c->objects[i]; o; o = o->next)
+            if (o->type == SURFACE && o->entered_output == output_id)
+                o->entered_output = 0;
+}
+
+static uint32_t first_output(struct connection *c)
+{
+    for (unsigned i = 0; i < BUCKETS; i++)
+        for (struct object *o = c->objects[i]; o; o = o->next)
+            if (o->type == OUTPUT && !o->destroyed) return o->id;
+    return 0;
+}
+
 static void forget(struct connection *c, uint32_t id)
 {
     struct object **slot = &c->objects[id % BUCKETS];
@@ -197,6 +265,8 @@ static void forget(struct connection *c, uint32_t id)
             *slot = o->next;
             c->count--;
             if (o->type == WM_BASE) retire_wm_base(c, o);
+            if (o->type == SURFACE) abandon_surface_frames(c, o->id);
+            if (o->type == OUTPUT) clear_entered_output(c, o->id);
             if (o->type == TOPLEVEL && !o->destroyed) {
                 o->destroyed = true;
                 if (c->toplevels) c->toplevels--;
@@ -367,7 +437,7 @@ static const struct {
     {"wp_fractional_scale_manager_v1", FRACTIONAL_MANAGER, 1},
 };
 
-static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool bind)
+static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool bind, bool *drop)
 {
     size_t fixed = bind ? 24 : 20;
     if (size < fixed + 4) return false;
@@ -375,10 +445,20 @@ static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool
     if (!len || len > size - fixed || ((len + 3u) & ~3u) != size - fixed ||
         p[16 + len - 1] || memchr(p + 16, 0, len - 1))
         return false;
+    const char *iface = (const char *)p + 16;
+    if (prepare_mode && !bind &&
+        (!strcmp(iface, "wp_linux_drm_syncobj_manager_v1") ||
+         !strcmp(iface, "zwp_linux_explicit_synchronization_v1") ||
+         !strcmp(iface, "wp_fifo_manager_v1") ||
+         !strcmp(iface, "wp_presentation"))) {
+        *drop = true;
+        return true;
+    }
     uint8_t *version = p + size - (bind ? 8 : 4);
     for (size_t i = 0; i < sizeof(globals)/sizeof(globals[0]); i++) {
-        if (strcmp((const char *)p + 16, globals[i].name)) continue;
-        if ((app_id || hide_cursor || hide_scale || fullscreen) && word(version) > globals[i].version)
+        if (strcmp(iface, globals[i].name)) continue;
+        if ((app_id || hide_cursor || hide_scale || fullscreen || prepare_mode) &&
+            word(version) > globals[i].version)
             set_word(version, globals[i].version);
         if (!bind) break;
         struct object *o = create(c, word(p + size - 4), globals[i].type);
@@ -502,6 +582,58 @@ static bool consume_pong(struct connection *c, uint32_t wm, uint32_t serial)
     return true; /* No live ping with this serial on this object. */
 }
 
+static struct prepare_frame *find_frame(struct connection *c, uint32_t cb_id)
+{
+    for (struct prepare_frame *f = c->frames; f; f = f->next)
+        if (f->cb_id == cb_id) return f;
+    return NULL;
+}
+
+static bool add_prepare_frame(struct connection *c, uint32_t surface_id, uint32_t cb_id,
+                              uint32_t buf_id, bool committed, uint64_t due_at)
+{
+    if (c->num_frames >= MAX_PREPARE_FRAMES) return false;
+    struct prepare_frame *f = calloc(1, sizeof(*f));
+    if (!f) return false;
+    *f = (struct prepare_frame){
+        .cb_id = cb_id,
+        .surface_id = surface_id,
+        .buf_id = buf_id,
+        .due_at = due_at,
+        .committed = committed,
+        .server_done = cb_id == 0,
+        .server_deleted = cb_id == 0,
+    };
+    if (c->frames_tail) c->frames_tail->next = f;
+    else c->frames = f;
+    c->frames_tail = f;
+    c->num_frames++;
+    return true;
+}
+
+static bool filter_toplevel_configure(uint8_t *p, size_t size, struct endpoint *to,
+                                      struct rights *rights)
+{
+    /* xdg_toplevel.configure(int width, int height, array states): strip SUSPENDED (9). */
+    if (size < 20) return false;
+    uint32_t arr_len = word(p + 16);
+    if (arr_len % 4 != 0 || arr_len > size - 20u || 20u + arr_len != size) return false;
+    uint8_t out[256];
+    if (size > sizeof(out)) return enqueue(to, p, size, rights, false);
+    memcpy(out, p, 16);
+    uint32_t new_len = 0;
+    for (uint32_t off = 0; off < arr_len; off += 4) {
+        uint32_t st = word(p + 20 + off);
+        if (st == 9u) continue; /* XDG_TOPLEVEL_STATE_SUSPENDED */
+        set_word(out + 20 + new_len, st);
+        new_len += 4;
+    }
+    size_t new_size = 20u + new_len;
+    set_word(out + 4, (uint32_t)(new_size << 16) | (word(p + 4) & 0xffffu));
+    set_word(out + 16, new_len);
+    return enqueue(to, out, new_size, rights, false);
+}
+
 static bool message(struct connection *c, int from, uint8_t *p, size_t size,
                     bool *client_activity)
 {
@@ -514,13 +646,16 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
     if (from == CLIENT) {
         if (!((type == WM_BASE || type == RETIRED_WM_BASE) && op == 3))
             *client_activity = true;
+        if (prepare_mode && type == OTHER && op == 0 && size == 8)
+            cancel_buffer_releases(c, word(p));
         if (type == DISPLAY && op == 1) {
             if (size != 12) return false;
             struct object *reg = create(c, word(p + 8), REGISTRY);
             if (!reg) return false;
             reg->registry_generation = ++c->next_registry;
         } else if (type == REGISTRY && op == 0) {
-            if (!registry_message(c, p, size, true)) return false;
+            bool drop = false;
+            if (!registry_message(c, p, size, true, &drop)) return false;
         } else if (type == COMPOSITOR && op == 0) {
             if (size != 12 || !create(c, word(p + 8), SURFACE)) return false;
         } else if (type == WM_BASE && op == 0) {
@@ -559,6 +694,10 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             o->fullscreen = true;
         } else if (type == TOPLEVEL && op == 12 && fullscreen) {
             return true;
+        } else if (type == OUTPUT && op == 0) {
+            if (size != 8) return false;
+            o->destroyed = true;
+            clear_entered_output(c, o->id);
         } else if (type == WM_BASE && op == 3) {
             if (size != 12) return false;
             if (consume_pong(c, o->id, word(p + 8))) return true;
@@ -590,9 +729,34 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             return emit(to, o->pointer, 0, (uint32_t[]){word(p + 8), 0, 0, 0}, 4, rights);
         } else if (type == FRACTIONAL_MANAGER && op == 1) {
             if (size != 16 || !create(c, word(p + 8), FRACTIONAL)) return false;
+        } else if (type == SURFACE && op == 0 && prepare_mode) {
+            if (size != 8) return false;
+            o->attached = false;
+            o->pending_buf = 0;
+            abandon_surface_frames(c, o->id);
         } else if (type == SURFACE && op == 1) {
             if (size != 20) return false;
-            o->attached = word(p + 8) != 0;
+            uint32_t buf = word(p + 8);
+            o->attached = buf != 0;
+            if (prepare_mode) {
+                /* Keep the toplevel unmapped on labwc (zero focus theft, zero
+                 * occlusion) while releasing the client's buffer on commit. */
+                o->pending_buf = buf;
+                return true;
+            }
+        } else if (type == SURFACE && (op == 2 || op == 9) && prepare_mode) {
+            /* Drop wl_surface.damage / damage_buffer for suppressed attaches. */
+            if (size != 24) return false;
+            return true;
+        } else if (type == SURFACE && op == 3 && prepare_mode) {
+            /* Rewrite wl_surface.frame(cb) -> wl_display.sync(cb) so labwc
+             * allocates cb sequentially in its wl_map (no ID gap) while we
+             * control when wl_callback.done + delete_id are delivered back. */
+            if (size != 12) return false;
+            uint32_t cb = word(p + 8);
+            if (!create(c, cb, FRAME_CB)) return false;
+            if (!add_prepare_frame(c, o->id, cb, 0, false, 0)) return false;
+            return emit(to, 1, 0, &cb, 1, rights);
         } else if (type == SURFACE && op == 6) {
             if (size != 8) return false;
             if (fullscreen && o->toplevel) {
@@ -603,14 +767,62 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
                     top->fullscreen = true;
                 }
             }
+            if (prepare_mode) {
+                if (o->toplevel && !o->entered_output) {
+                    uint32_t out_id = first_output(c);
+                    if (out_id) {
+                        if (!emit(&c->end[CLIENT], o->id, 0, &out_id, 1, NULL)) return false;
+                        o->entered_output = out_id;
+                    }
+                }
+                uint64_t due = now_ms() + PREPARE_FRAME_MS;
+                for (struct prepare_frame *f = c->frames; f; f = f->next) {
+                    if (f->surface_id == o->id && !f->committed && !f->orphaned) {
+                        f->committed = true;
+                        f->due_at = due;
+                    }
+                }
+                if (o->attached) {
+                    if (o->pending_buf &&
+                        !add_prepare_frame(c, o->id, 0, o->pending_buf, true, due))
+                        return false;
+                    o->pending_buf = 0;
+                    o->attached = false;
+                    /* Drop buffer-carrying commit upstream so the toplevel
+                     * stays unmapped on labwc. */
+                    return true;
+                }
+            }
             map = !mapped && o->attached && o->toplevel;
             o->attached = false;
         }
     } else if (type == DISPLAY && op == 1) {
         if (size != 12) return false;
-        forget(c, word(p + 8));
+        uint32_t del_id = word(p + 8);
+        if (prepare_mode) {
+            cancel_buffer_releases(c, del_id);
+            struct prepare_frame *f = find_frame(c, del_id);
+            if (f) {
+                f->server_deleted = true;
+                /* Keep del_id in c->objects until delete_id is sent to client
+                 * so a misbehaving client cannot reuse the ID early. */
+                return true;
+            }
+        }
+        forget(c, del_id);
+    } else if (type == FRAME_CB && op == 0 && prepare_mode) {
+        if (size != 12) return false;
+        struct prepare_frame *f = find_frame(c, o->id);
+        if (f) {
+            f->server_done = true;
+            return true; /* delivered after commit + timer */
+        }
+    } else if (type == TOPLEVEL && op == 0 && prepare_mode) {
+        return filter_toplevel_configure(p, size, to, rights);
     } else if (type == REGISTRY && op == 0) {
-        if (!registry_message(c, p, size, false)) return false;
+        bool drop = false;
+        if (!registry_message(c, p, size, false, &drop)) return false;
+        if (drop) return true;
         return enqueue_tagged(to, p, size, NULL, false,
                               o->registry_generation, word(p + 8));
     } else if (type == REGISTRY && op == 1) {
@@ -733,6 +945,69 @@ static void thaw_clients(void)
     }
 }
 
+static int service_prepare_frames(void)
+{
+    if (!prepare_mode || frozen) return -1;
+    uint64_t now = 0;
+    int timeout = -1;
+    for (unsigned i = 0; i < MAX_CLIENTS; i++) {
+        struct connection *c = clients[i];
+        if (!c || !c->frames) continue;
+        if (c->end[CLIENT].eof || c->end[CLIENT].shutdown) {
+            while (c->frames) {
+                if (c->frames->cb_id) forget(c, c->frames->cb_id);
+                remove_frame(c, &c->frames, NULL);
+            }
+            continue;
+        }
+        if (!now) now = now_ms();
+        /* Emit due wl_buffer.release events (pass 0) before wl_callback.done
+         * (pass 1), each in FIFO order, so frame listeners always see their
+         * committed buffer already released. */
+        bool alive = true;
+        for (int pass = 0; pass < 2 && alive; pass++) {
+            struct prepare_frame *prev = NULL;
+            for (struct prepare_frame **slot = &c->frames; *slot;) {
+                struct prepare_frame *f = *slot;
+                bool is_buf = f->buf_id != 0;
+                if (is_buf != (pass == 0) ||
+                    (!f->committed && !f->orphaned) || !f->server_done || !f->server_deleted) {
+                    prev = f;
+                    slot = &f->next;
+                    continue;
+                }
+                if (f->orphaned || now >= f->due_at) {
+                    bool ok = true;
+                    uint32_t cb_id = f->cb_id;
+                    if (is_buf)
+                        ok = emit(&c->end[CLIENT], f->buf_id, 0, NULL, 0, NULL);
+                    else if (f->orphaned)
+                        ok = emit(&c->end[CLIENT], 1, 1, &cb_id, 1, NULL);
+                    else {
+                        uint32_t ts = (uint32_t)now;
+                        ok = emit(&c->end[CLIENT], cb_id, 0, &ts, 1, NULL) &&
+                             emit(&c->end[CLIENT], 1, 1, &cb_id, 1, NULL);
+                    }
+                    if (cb_id) forget(c, cb_id);
+                    remove_frame(c, slot, prev);
+                    if (!ok) {
+                        disconnect(i);
+                        alive = false;
+                        break;
+                    }
+                    continue;
+                }
+                uint64_t rem = f->due_at - now;
+                int wait = rem > (uint64_t)INT_MAX ? INT_MAX : (int)rem;
+                if (timeout < 0 || wait < timeout) timeout = wait;
+                prev = f;
+                slot = &f->next;
+            }
+        }
+    }
+    return timeout;
+}
+
 static void disconnect(unsigned index)
 {
     struct connection *c = clients[index];
@@ -755,6 +1030,12 @@ static void disconnect(unsigned index)
         free(c->pings);
         c->pings = next;
     }
+    while (c->frames) {
+        struct prepare_frame *next = c->frames->next;
+        free(c->frames);
+        c->frames = next;
+    }
+    c->frames_tail = NULL;
     free(c);
     clients[index] = NULL;
 }
@@ -810,6 +1091,8 @@ static int run(void)
     struct pollfd pfds[2 + MAX_CLIENTS * SIDES];
     while (!stopping) {
         int timeout = service_teardown_pings();
+        int ftimeout = service_prepare_frames();
+        if (ftimeout >= 0 && (timeout < 0 || ftimeout < timeout)) timeout = ftimeout;
         pfds[0] = (struct pollfd){.fd = control, .events = POLLIN};
         pfds[1] = (struct pollfd){.fd = listener, .events = POLLIN};
         for (unsigned i = 0; i < MAX_CLIENTS; i++) {
@@ -872,6 +1155,7 @@ int main(int argc, char **argv)
         if (!strcmp(arg, "--hide-cursor")) { hide_cursor = true; continue; }
         if (!strcmp(arg, "--hide-scale")) { hide_scale = true; continue; }
         if (!strcmp(arg, "--fullscreen")) { fullscreen = true; continue; }
+        if (!strcmp(arg, "--prepare")) { prepare_mode = true; continue; }
         if (++i == argc) return 2;
         if (!strcmp(arg, "--listen-fd")) listener = fd_arg(argv[i]);
         else if (!strcmp(arg, "--notify-fd")) notify = fd_arg(argv[i]);
