@@ -215,7 +215,7 @@ up to the game’s limit.
 Local Dev game's shared records before the first launch. Edits in a watch
 session keep new records. `--reset-save` still clears only the active
 console profile's save. See the [multiplayer guide](../sites/developer.couchmix.gg/src/content/docs/build/multi-profile.md)
-for live joins, personal saves, and the web runtime v2 requirement.
+for live joins and personal saves.
 
 ## Publish on itch.io
 

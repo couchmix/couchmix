@@ -23,13 +23,12 @@ from .game_data import remove_tree
 from .github import ReleaseError
 
 PROGRAMS = {"couchmix-web", "electron", "chrome_crashpad_handler", "resources/app/pads"}
-REQUIRED = PROGRAMS | {"libffmpeg.so", "resources/app/package.json", "resources/app/main.cjs",
-                       "resources/app/server.cjs", "resources/app/pads.cjs", "resources/app/preload.cjs"}
 SESSION_FILES = {"resources/app/session.cjs", "resources/app/storage.cjs"}
 PREPARE_FILES = {"resources/app/prepare.cjs"}
-# Older consoles must still be able to install their pinned runtime for legacy games.
-if pins.RELEASE != "web-runtime-v1":
-    REQUIRED |= SESSION_FILES | PREPARE_FILES
+REQUIRED = (PROGRAMS
+            | {"libffmpeg.so", "resources/app/package.json", "resources/app/main.cjs",
+               "resources/app/server.cjs", "resources/app/pads.cjs", "resources/app/preload.cjs"}
+            | SESSION_FILES | PREPARE_FILES)
 MARKER = ".sha256"
 UPLOAD = re.compile(r"web-push-[a-z0-9_]{8}")
 

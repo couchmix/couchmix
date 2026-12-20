@@ -175,8 +175,7 @@ the game instead of stalling on the first launch.
   path and executable rules as `exec` (for example,
   `["bin/star-hop", "--prepare-shaders"]`).
 - For a web game, set `prepare_shaders` to a relative `.html` path inside the
-  game folder (for example, `"prepare.html"` or `"index.html"`). Web shader
-  preparation requires web runtime v2; older consoles skip it automatically.
+  game folder (for example, `"prepare.html"` or `"index.html"`).
 
 ```json
 {

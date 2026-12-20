@@ -31,13 +31,12 @@ across profiles. Native games also mount a shared engine shader cache at
 `caches/_shared/<game path>/shaders` (`/var/cache/shaders`, exposed as
 `COUCHMIX_SHADER_CACHE_DIR`). Web games mount `caches/_shared/<game path>/web`
 over Chromium's GPU shader cache subdirectories under `/save/webdata/*` so
-WebGL2 shaders persist across profiles without entering player saves (takes
-effect with web runtime v2; on the v1 pin those directories stay empty). The
+WebGL2 shaders persist across profiles without entering player saves. The
 active profile (or the primary player's profile in a multi-profile session)
 keeps its own XDG cache at `caches/<profile>/<game path>/xdg`; all-Guest
 sessions use `/tmp/.cache`. Each mounted cache directory has an independent
 limit of 128 MiB and 5,000 files and directories (Mesa uses a 112 MiB soft cap
-and web runtime v2 sets a 24 MiB per-backend GPU cache cap so internal eviction
+and the web runtime sets a 24 MiB per-backend GPU cache cap so internal eviction
 runs before the hard limit), so an oversized XDG cache never clears a healthy
 shared shader cache and junk written to a shared cache still heals on exit.
 Uninstalling retires all caches for that game. At startup, the library discards
@@ -249,7 +248,7 @@ cp -r console/carts/time-trial-web/. "$HOME/couchmix-diagnostics/time-trial-web"
 (cd "$HOME/couchmix-diagnostics/time-trial-web" && couchmix run --players 1:Chris,2:Leo)
 ```
 
-The web game needs runtime v2. Change paint with Left or Right, sprint
+Change paint with Left or Right, sprint
 with 24 presses of A, and reset the lane with B. Launch again with
 `--players 1:Leo` to see P2’s paint and the family leaderboard. For the
 launcher picker, use `couchmix push` and select the game on the TV.

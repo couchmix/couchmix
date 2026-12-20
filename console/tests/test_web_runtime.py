@@ -92,8 +92,10 @@ class WebRuntime(unittest.TestCase):
                 service.prepare_web_game(game)
             self.assertEqual(outdated.exception.reason, "web_runtime_outdated")
             service.store.ensure_web_runtime.assert_not_called()
-        with patch.object(web_runtime, "REQUIRED", web_runtime.REQUIRED | web_runtime.SESSION_FILES):
-            self.assertTrue(web_runtime.supports_sessions(None))
+        self.assertTrue(web_runtime.SESSION_FILES <= web_runtime.REQUIRED)
+        self.assertTrue(web_runtime.PREPARE_FILES <= web_runtime.REQUIRED)
+        self.assertTrue(web_runtime.supports_sessions(None))
+        self.assertTrue(web_runtime.supports_prepare(None))
 
     def test_bootstrap_once_and_repair_missing_file_on_reinstall(self):
         events = []

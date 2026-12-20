@@ -68,8 +68,8 @@ WAYLAND_DISPLAY=wayland-0 python3 board.py --who "$WHO" --runtime runtime --prob
 WAYLAND_DISPLAY=wayland-0 python3 board.py --who "$WHO" team solo guest guest
 ```
 
-The second sequence needs a console with multi-profile support and a v2
-candidate. It creates two synthetic players, checks that P2 sees their
+The second sequence needs a console with multi-profile support.
+It creates two synthetic players, checks that P2 sees their
 personal save when playing solo, then launches twice with only a Guest.
 Both Guest runs must see the latest shared record and start with fresh
 IndexedDB and localStorage. Run the packaged Xvfb tests below as well.
@@ -94,11 +94,12 @@ or AAC is available after replacing the library.
    own empty directory with `tar --zstd -xf` and run the probe above.
 2. Run `python3 console/web-runtime/release.py --run RUN_ID` with an
    authenticated GitHub CLI. Review the reported version, sizes and hashes.
-   Put them and a new `web-runtime-vN` tag in
-   `console/runner/web_runtime_pins.py` and land the change. Starting with v2, the
-   installer also requires `resources/app/session.cjs` and
-   `resources/app/storage.cjs`. Opted-in games refuse to start on v1 so
-   players cannot lose records to a desktop fallback.
+   Put them and the release tag (`web-runtime-vN`) in
+   `console/runner/web_runtime_pins.py` and land the change. The installer
+   requires `resources/app/session.cjs`, `resources/app/storage.cjs`, and
+   `resources/app/prepare.cjs`. Multi-profile web games refuse to start on an
+   outdated runtime without the session bridge so players cannot lose records
+   to a desktop fallback.
 3. Dispatch the workflow on main again with the original run ID in
    `publish_run`. This verifies the candidate against the OS pins and
    checks both uploaded files before publishing. Keep previous tags and

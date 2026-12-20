@@ -100,9 +100,7 @@ assets. The [multi-profile guide](/docs/build/multi-profile/#web-games)
 shows how to match controller slots to players, load avatar images,
 and keep player settings separate from family scores.
 
-This API needs web runtime v2. A console with session support and the v1
-runtime asks for an update before opening an opted-in game. In desktop
-browsers, check for `window.couchmix` at startup and let players use
+In desktop browsers, check for `window.couchmix` at startup and let players use
 local guest slots when it is absent.
 
 ## Save progress and load assets
@@ -164,8 +162,7 @@ This works even when Git ignores `dist/`.
 
 ## Pre-compile WebGL2 shaders at install time
 
-On web runtime v2, set
-[`prepare_shaders`](/docs/reference/manifest/#shader-preparation) in
+Set [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) in
 `couchmix.json` to an HTML page (such as `"prepare.html"` or `"index.html"`)
 that compiles and draws your WebGL2 shaders, reports progress, and signals
 completion through `window.couchmixPrepare`:

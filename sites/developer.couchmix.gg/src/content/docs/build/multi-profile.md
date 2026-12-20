@@ -98,10 +98,8 @@ for a complete game.
 
 ## Web games
 
-The bridge requires **web runtime v2**. A console with session support
-and runtime v1 asks for an update before launch. Ordinary browsers leave
-`window.couchmix` undefined. Check for it before using the API and fall
-back to temporary players with the Gamepad API.
+Ordinary browsers leave `window.couchmix` undefined. Check for it before using
+the API and fall back to temporary players with the Gamepad API.
 
 For opted-in games the frozen object is available to the first page
 script. It exposes `version`, `generation`, `primaryProfile` and

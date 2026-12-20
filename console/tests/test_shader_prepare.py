@@ -411,15 +411,15 @@ sleep 30
             self.assertEqual(dres["status"], "ready")
             self.assertIn("stats-line", dres["log"])
 
-    def test_web_game_with_v1_runtime_skips_prepare_without_stamp(self):
+    def test_web_game_without_prepare_bridge_skips_without_stamp(self):
         gid = self.publish_release(
             "v1.0.0",
             {"title": "Web Shaders", "entry": "index.html", "prepare_shaders": "prepare.html"},
             [("index.html", "<canvas></canvas>", 0o644),
              ("prepare.html", "<canvas></canvas>", 0o644)],
         )
-        # Stub web_runtime install/lookup to a fake v1 runtime (missing prepare.cjs).
-        fake_rt = self.root / "runtimes/web-runtime-v1-aaaaaaaaaaaa"
+        # Stub web_runtime install/lookup to a runtime missing prepare.cjs.
+        fake_rt = self.root / "runtimes/web-runtime-legacy-aaaaaaaaaaaa"
         (fake_rt / "resources/app").mkdir(parents=True)
         with mock.patch.object(self.sup.library.store, "ensure_web_runtime", return_value=fake_rt), \
                 mock.patch.object(self.sup.library.store, "web_runtime", return_value=fake_rt):
@@ -633,14 +633,14 @@ sys.stdout.buffer.flush()
         self.assertFalse(res["ran"])
         self.assertFalse((cache / "shaders/ran").exists())
 
-    def test_web_game_with_v2_runtime_runs_prepare_and_persists_web_cache(self):
+    def test_web_game_runs_prepare_and_persists_web_cache(self):
         gid = self.publish_release(
             "v1.0.0",
-            {"title": "Web V2", "entry": "index.html", "prepare_shaders": "prepare.html"},
+            {"title": "Web Shaders", "entry": "index.html", "prepare_shaders": "prepare.html"},
             [("index.html", "<canvas></canvas>", 0o644),
              ("prepare.html", "<canvas></canvas>", 0o644)],
         )
-        fake_rt = self.root / "runtimes/web-runtime-v2-bbbbbbbbbbbb"
+        fake_rt = self.root / "runtimes/web-runtime-v1-bbbbbbbbbbbb"
         (fake_rt / "resources/app").mkdir(parents=True)
         (fake_rt / "resources/app/prepare.cjs").write_text("// stub\n")
         wrapper = fake_rt / "couchmix-web"

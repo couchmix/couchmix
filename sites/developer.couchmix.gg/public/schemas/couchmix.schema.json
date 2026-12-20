@@ -52,7 +52,7 @@
           "not": { "required": ["exec"] },
           "properties": {
             "prepare_shaders": {
-              "description": "Optional HTML page run during install on web runtime v2 to pre-compile WebGL2 shaders.",
+              "description": "Optional HTML page run during install to pre-compile WebGL2 shaders.",
               "allOf": [{ "$ref": "#/$defs/path" }],
               "pattern": "\\.[Hh][Tt][Mm][Ll]$",
               "maxLength": 4096,

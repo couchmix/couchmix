@@ -43,12 +43,12 @@ function saveLevel(nextLevel) {
 
 The console checks each mounted cache independently after exit and clears it
 if it exceeds 128 MiB or 5,000 files and directories, so an oversized
-`$XDG_CACHE_HOME` never wipes a healthy shared shader cache. Starting with web
-runtime v2, web games also share Chromium’s WebGL2 GPU shader cache across
-profiles outside player saves under the same per-cache limit, and games that
-declare [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) warm
-these shared caches during installation. Uninstalling the game removes its
-caches. Players can clear saves and downloads independently on the game page.
+`$XDG_CACHE_HOME` never wipes a healthy shared shader cache. Web games also
+share Chromium’s WebGL2 GPU shader cache across profiles outside player saves
+under the same per-cache limit, and games that declare
+[`prepare_shaders`](/docs/reference/manifest/#shader-preparation) warm these
+shared caches during installation. Uninstalling the game removes its caches.
+Players can clear saves and downloads independently on the game page.
 Check that downloaded files still exist before loading a save that refers to
 them.
 
@@ -57,7 +57,7 @@ them.
 With [`multi_profile`](/docs/build/multi-profile/) enabled, each player
 can use the same settings whether they play solo or join someone else.
 
-| Purpose | Native | Web runtime v2 |
+| Purpose | Native | Web |
 | --- | --- | --- |
 | Personal progress | Each participant’s `save_dir` at `/saves/<id>` | `couchmix.storage.forSlot(slot)` or `forProfile(id)` |
 | Shared records for this game on this console | `/shared` or `$COUCHMIX_SHARED_SAVE_DIR` | `couchmix.storage.shared` |
