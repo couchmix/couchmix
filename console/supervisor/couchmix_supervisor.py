@@ -474,6 +474,7 @@ class Game:
         self.cache_path = cache_path  # the primary profile's XDG cache root, or None for all-Guest
         self.shared_cache_path = shared_cache_path  # the game's shared Mesa cache root
         self.mesa_cache_dir = None  # /var/cache/mesa host path actually mounted by the jail
+        self.web_cache_dir = None   # shared web GPU shader cache root actually mounted by the jail
         self.xdg_cache_dir = None   # /var/cache/xdg host path actually mounted by the jail
         self.cache_dirs = ()        # the cache directories actually mounted by the jail
         self.data_path = None
@@ -1330,6 +1331,7 @@ class Supervisor:
             # Only count the mounted trees. An old profile-local mesa/ may
             # still be waiting for background cleanup alongside xdg/.
             g.mesa_cache_dir = j.mesa_cache_dir
+            g.web_cache_dir = j.web_cache_dir
             g.xdg_cache_dir = j.xdg_cache_dir
             g.cache_dirs = j.cache_dirs
             if g.cache_dirs:
@@ -1604,7 +1606,12 @@ class Supervisor:
     def evict_oversized_cache(self, game):
         evictions = []
         for path in game.cache_dirs:
-            label = "XDG cache" if path == game.xdg_cache_dir else "shader cache"
+            if path == game.xdg_cache_dir:
+                label = "XDG cache"
+            elif path == game.web_cache_dir:
+                label = "web shader cache"
+            else:
+                label = "shader cache"
             try:
                 excess = cache_over(path, cartjail.CACHE_DIR_CAP, label=label)
             except OSError as e:

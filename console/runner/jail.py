@@ -8,12 +8,14 @@ command line, the seccomp filter, and finding the game's pid.
 
 bwrap runs the game as the only thing in new user, pid, network, ipc, uts
 and cgroup namespaces: /usr read-only, the game's directory read-only at /app,
-its saves at /save, shared downloads at /data, its shader cache at /var/cache/mesa (when it's given
-one), a tmpfs /tmp, the GPU's nodes, its pads (the clones in
-/dev/couchmix-pads, as /dev/input), the Wayland and PipeWire PulseAudio
-(pulse/native) sockets. Native launches may also load a crash tracer. No capabilities, and a
-seccomp filter on top. Needs bubblewrap and python3-seccomp. Online launches
-also use pasta, iproute2 and libnftables to configure the private network.
+its saves at /save, shared downloads at /data, its shared Mesa shader cache at
+/var/cache/mesa (plus Chromium's shared GPU caches over /save/webdata/* for web
+games) and profile XDG cache at /var/cache/xdg, a tmpfs /tmp, the GPU's nodes,
+its pads (the clones in /dev/couchmix-pads, as /dev/input), the Wayland and
+PipeWire PulseAudio (pulse/native) sockets. Native launches may also load a
+crash tracer. No capabilities, and a seccomp filter on top. Needs bubblewrap
+and python3-seccomp. Online launches also use pasta, iproute2 and libnftables
+to configure the private network.
 """
 
 import errno
@@ -52,14 +54,23 @@ AVATAR_PLACES = (
     os.path.expanduser("~/couchmix-launcher/assets/avatars"),
     os.path.abspath(os.path.join(HERE, "../../launcher/assets/avatars")),
 )
-# Mesa's shaders are shared by all profiles playing this game. XDG caches
-# belong to the primary player's profile (ephemeral for all-Guest launches).
-# Neither is a save. On exit, the supervisor evicts each mounted cache
-# directory independently if it exceeds CACHE_DIR_CAP bytes or CACHE_FILES_CAP
-# entries. Mesa gets a 112 MiB soft cap so its own LRU eviction runs before
-# the 128 MiB hard ceiling.
+# Mesa's shaders (and Chromium's GPU shader caches for web games) are shared by
+# all profiles playing this game. XDG caches belong to the primary player's
+# profile (ephemeral for all-Guest launches). Neither is a save. On exit, the
+# supervisor evicts each mounted cache directory independently if it exceeds
+# CACHE_DIR_CAP bytes or CACHE_FILES_CAP entries. Mesa gets a 112 MiB soft cap
+# and Chromium gets a 24 MiB per-backend soft cap so their own eviction runs
+# before the 128 MiB hard ceiling.
 JAIL_CACHE = "/var/cache/mesa"
 JAIL_XDG_CACHE = "/var/cache/xdg"
+WEB_GPU_CACHE_DIRS = (
+    "GPUCache",
+    "GPUPersistentCache",
+    "GrShaderCache",
+    "DawnGraphiteCache",
+    "DawnWebGPUCache",
+    "GraphiteDawnCache",
+)
 CACHE_MESA_MAX = "112M"
 CACHE_DIR_CAP = 128 << 20
 # The game's pads: couchmix-input's clones of the real ones, whose nodes are
@@ -277,13 +288,21 @@ class Jail:
                                 next((p for p in AVATAR_PLACES if os.path.isdir(p)), None))
         elif session is not None or shared_save_dir is not None or player_saves is not None:
             raise ValueError("This game did not opt in to multi-profile sessions.")
-        # Standalone probes pass only cache_dir and keep both caches under it.
+        self.man = man
+        self.web_runtime = None
+        if man.arch == "web":
+            if not web_runtime:
+                raise RuntimeError("The web runtime is missing.")
+            self.web_runtime = os.path.abspath(web_runtime)
+        # Standalone probes pass only cache_dir and keep caches under it.
         # Launches without a profile (all-Guest, shader prep) can pass only
-        # shared_cache_dir to mount /var/cache/mesa while keeping XDG in /tmp.
+        # shared_cache_dir to mount shared shader caches while keeping XDG in /tmp.
         mesa_root = shared_cache_dir or cache_dir
         self.mesa_cache_dir = os.path.join(os.path.abspath(mesa_root), "mesa") if mesa_root else None
+        self.web_cache_dir = (os.path.join(os.path.abspath(mesa_root), "web")
+                              if self.web_runtime and mesa_root else None)
         self.xdg_cache_dir = os.path.join(os.path.abspath(cache_dir), "xdg") if cache_dir else None
-        self.cache_dirs = tuple(p for p in (self.mesa_cache_dir, self.xdg_cache_dir) if p)
+        self.cache_dirs = tuple(p for p in (self.mesa_cache_dir, self.web_cache_dir, self.xdg_cache_dir) if p)
         self.data_dir = os.path.abspath(data_dir) if data_dir else None
         self.network = man.internet if network is None else network
         self.network_lock = threading.Lock()
@@ -296,12 +315,6 @@ class Jail:
         if gpu_prefixes is None:
             gpu_prefixes = device_profile.load_profile()["gpu"]["env_prefixes"]
         self.pass_prefixes = PASS_PREFIXES + tuple(gpu_prefixes)
-        self.man = man
-        self.web_runtime = None
-        if man.arch == "web":
-            if not web_runtime:
-                raise RuntimeError("The web runtime is missing.")
-            self.web_runtime = os.path.abspath(web_runtime)
         self.fullscreen = fullscreen
         self.environ = dict(os.environ if environ is None else environ)
         self.allow_software_gpu = (hardware.software_gpu_allowed(self.environ) if allow_software_gpu is None
@@ -485,6 +498,12 @@ class Jail:
               "--perms", "1777", "--size", str(SHM_BYTES), "--tmpfs", "/dev/shm"]
         if self.mesa_cache_dir:
             a += ["--bind", self.mesa_cache_dir, JAIL_CACHE]
+        if self.web_cache_dir:
+            # Bind Chromium's GPU shader caches over /save/webdata/* so WebGL2
+            # shaders persist across profiles and all-Guest runs without writing
+            # cache blobs into player saves.
+            for name in WEB_GPU_CACHE_DIRS:
+                a += ["--bind", os.path.join(self.web_cache_dir, name), f"/save/webdata/{name}"]
         if self.xdg_cache_dir:
             a += ["--bind", self.xdg_cache_dir, JAIL_XDG_CACHE]
         for node in self.dri:
@@ -528,9 +547,26 @@ class Jail:
 
     def prepare_cache_dirs(self):
         for path in self.cache_dirs:
-            os.makedirs(path, exist_ok=True)
+            if not os.path.lexists(path):
+                os.makedirs(path, exist_ok=True)
             if not stat.S_ISDIR(os.lstat(path).st_mode):
                 raise ValueError("The game's cache path must be a directory.")
+        if self.web_cache_dir:
+            for name in WEB_GPU_CACHE_DIRS:
+                sub = os.path.join(self.web_cache_dir, name)
+                if not os.path.lexists(sub):
+                    os.makedirs(sub, exist_ok=True)
+                if not stat.S_ISDIR(os.lstat(sub).st_mode):
+                    raise ValueError("The game's web shader cache path must be a directory.")
+            if self.save_dir:
+                webdata = os.path.join(self.save_dir, "webdata")
+                if os.path.lexists(webdata):
+                    if not stat.S_ISDIR(os.lstat(webdata).st_mode):
+                        raise ValueError("The game's web save path must be a directory.")
+                    for name in WEB_GPU_CACHE_DIRS:
+                        mount = os.path.join(webdata, name)
+                        if os.path.lexists(mount) and not stat.S_ISDIR(os.lstat(mount).st_mode):
+                            raise ValueError("The game's web shader cache mount path must be a directory.")
 
     def build(self):
         """(argv, pass_fds): run argv with these fds inherited. With a

@@ -162,6 +162,7 @@ class SupervisorTests(unittest.TestCase):
                 proxy = None
                 child_pid = 7101
                 mesa_cache_dir = None
+                web_cache_dir = None
                 xdg_cache_dir = None
                 cache_dirs = ()
 

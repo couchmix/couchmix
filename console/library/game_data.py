@@ -64,7 +64,7 @@ class GameData:
             self.sizes.pop(path, None)
             # Drop queued work for path and any subtrees (such as legacy mesa/
             # dirs) before moving the parent out of the way.
-            for queued in [p for p in self.jobs if p == path or p.is_relative_to(path)]:
+            for queued in [p for p in self.jobs if p.is_relative_to(path)]:
                 self.jobs.pop(queued, None)
             # Keep the same parent. A game may have made /data read-only,
             # which would prevent changing its ".." entry across directories.

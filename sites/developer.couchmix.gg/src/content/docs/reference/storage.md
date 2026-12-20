@@ -42,10 +42,12 @@ function saveLevel(nextLevel) {
 
 The console checks each mounted cache independently after exit and clears it
 if it exceeds 128 MiB or 5,000 files and directories, so an oversized
-`$XDG_CACHE_HOME` never wipes a healthy shared Mesa shader cache. Uninstalling
-the game removes its caches. Players can clear saves and downloads
-independently on the game page. Check that downloaded files still exist before
-loading a save that refers to them.
+`$XDG_CACHE_HOME` never wipes a healthy shared shader cache. Starting with web
+runtime v2, web games also share Chromium’s WebGL2 GPU shader cache across
+profiles outside player saves under the same per-cache limit. Uninstalling the
+game removes its caches. Players can clear saves and downloads independently on
+the game page. Check that downloaded files still exist before loading a save
+that refers to them.
 
 ## Multi-profile saves
 

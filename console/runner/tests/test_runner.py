@@ -236,7 +236,7 @@ class Saves(unittest.TestCase):
         with mock.patch.object(saves, "below_reserve", return_value=True):
             self.assertIn("shader cache grew", saves.growth_over_reserve(self.save, usage, initial, "shader cache"))
 
-    def test_cache_limits_and_reserve_cover_both_roots_together(self):
+    def test_cache_usage_and_reserve_cover_multiple_roots_together(self):
         mesa = Path(self.top, "_shared", "game", "mesa")
         mesa.mkdir(parents=True)
         (mesa / "program").write_bytes(b"s" * 65536)
@@ -244,12 +244,12 @@ class Saves(unittest.TestCase):
         roots = (mesa, Path(self.save, "xdg"))
         initial = saves.cache_usage(roots)
         self.assertEqual((initial.entries, initial.bytes), (2, 65536))
-        self.assertIsNone(saves.cache_over(roots, 100 << 10, max_files=2))
-        self.write("xdg/file", b"x" * 65536)
-        self.assertIn("more than", saves.cache_over(roots, 100 << 10))
+        self.assertIsNone(saves.cache_over(mesa, 100 << 10, max_files=2))
+        self.write("xdg/file", b"x" * 128000)
+        self.assertIn("more than", saves.cache_over(Path(self.save, "xdg"), 100 << 10, label="XDG cache"))
         self.write("xdg/another")
         self.write("xdg/last")
-        self.assertIn("over 2 files", saves.cache_over(roots, 1 << 20, max_files=2))
+        self.assertIn("over 2 files", saves.cache_over(Path(self.save, "xdg"), 1 << 20, max_files=2, label="XDG cache"))
         usage = saves.cache_usage(roots, initial.entries)
         self.assertEqual(usage.entries, initial.entries + 1)
         with mock.patch.object(saves, "below_reserve", return_value=True):
@@ -623,6 +623,106 @@ class Command(unittest.TestCase):
             cmd = " ".join(j.argv(10, 11, 12, 13))
             self.assertIn(f"--bind {mesa} /var/cache/mesa", cmd)
             self.assertNotIn("/var/cache/xdg", cmd)
+
+    def test_prepare_cache_dirs_rejects_symlinks_and_files(self):
+        with tempfile.TemporaryDirectory() as d:
+            outside = Path(d, "outside")
+            outside.mkdir()
+            shared = Path(d, "_shared")
+            shared.mkdir()
+            (shared / "mesa").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "must be a directory"):
+                self.jail(shared_cache_dir=shared).prepare_cache_dirs()
+            (shared / "mesa").unlink()
+            (shared / "mesa").write_text("file")
+            with self.assertRaisesRegex(ValueError, "must be a directory"):
+                self.jail(shared_cache_dir=shared).prepare_cache_dirs()
+
+    def test_web_game_binds_shared_chromium_gpu_caches_outside_saves(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d, "game")
+            game.mkdir()
+            (game / "index.html").write_text("<canvas></canvas>")
+            (game / "couchmix.json").write_text(json.dumps({"games": {"w": {"entry": "index.html"}}}))
+            web = manifest.load_tree(game)
+            save = Path(d, "save")
+            save.mkdir()
+            shared = Path(d, "_shared")
+            private = Path(d, "player")
+            j = jail.Jail(game, save, web, cache_dir=private, shared_cache_dir=shared,
+                          web_runtime="/runtimes/web/pin", dri=[])
+            j.prepare_cache_dirs()
+            self.assertEqual(j.web_cache_dir, str(shared / "web"))
+            self.assertEqual(j.cache_dirs, (str(shared / "mesa"), str(shared / "web"), str(private / "xdg")))
+            argv_list = j.argv(10, 11, 12, 13)
+            argv = " ".join(argv_list)
+            save_pos = argv.index(f"--bind {save} /save")
+            ro_pos = argv.index("--remount-ro /")
+            for name in jail.WEB_GPU_CACHE_DIRS:
+                self.assertTrue((shared / "web" / name).is_dir())
+                bind = f"--bind {shared / 'web' / name} /save/webdata/{name}"
+                self.assertIn(bind, argv)
+                self.assertGreater(argv.index(bind), save_pos)
+                self.assertLess(argv.index(bind), ro_pos)
+
+            # All-Guest multi-profile web launch (--tmpfs /save, no cache_dir) still binds shared web GPU caches.
+            mp_game = Path(d, "mp-game")
+            mp_game.mkdir()
+            (mp_game / "index.html").write_text("<canvas></canvas>")
+            (mp_game / "couchmix.json").write_text(json.dumps({
+                "games": {"mp": {"entry": "index.html", "multi_profile": True, "players": 2}}
+            }))
+            mp_web = manifest.load_tree(mp_game)
+            shared_save = Path(d, "shared-save")
+            shared_save.mkdir()
+            p1_save = Path(d, "p1-save")
+            p1_save.mkdir()
+            guest_session = {
+                "version": 1, "generation": 1, "primary_profile": None,
+                "players": [{"slot": 0, "kind": "guest", "id": None, "name": "Guest", "avatar": None, "avatar_index": None}],
+            }
+            guest = jail.Jail(mp_game, None, mp_web, shared_cache_dir=shared,
+                              web_runtime="/runtimes/web/pin", shared_save_dir=shared_save,
+                              player_saves={"p1": p1_save}, session=guest_session, dri=[])
+            guest.session_dir = str(Path(d, "session"))
+            self.assertEqual(guest.cache_dirs, (str(shared / "mesa"), str(shared / "web")))
+            guest_argv = " ".join(guest.argv(10, 11, 12, 13))
+            tmpfs_pos = guest_argv.index("--tmpfs /save")
+            gpu_bind = f"--bind {shared / 'web' / 'GPUCache'} /save/webdata/GPUCache"
+            self.assertIn(gpu_bind, guest_argv)
+            self.assertGreater(guest_argv.index(gpu_bind), tmpfs_pos)
+            self.assertLess(guest_argv.index(gpu_bind), guest_argv.index("--remount-ro /"))
+            self.assertNotIn("/var/cache/xdg", guest_argv)
+
+            # Symlink or regular file at save/webdata or mount target is refused before bwrap runs.
+            outside = Path(d, "outside")
+            outside.mkdir()
+            (save / "webdata").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "web save path"):
+                j.prepare_cache_dirs()
+            (save / "webdata").unlink()
+            (save / "webdata").write_text("not a dir")
+            with self.assertRaisesRegex(ValueError, "web save path"):
+                j.prepare_cache_dirs()
+            (save / "webdata").unlink()
+            (save / "webdata").mkdir()
+            (save / "webdata" / "GPUCache").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "web shader cache mount path"):
+                j.prepare_cache_dirs()
+            (save / "webdata" / "GPUCache").unlink()
+            (save / "webdata" / "GPUCache").write_text("not a dir")
+            with self.assertRaisesRegex(ValueError, "web shader cache mount path"):
+                j.prepare_cache_dirs()
+            (save / "webdata" / "GPUCache").unlink()
+            shutil.rmtree(shared / "web" / "GPUCache")
+            (shared / "web" / "GPUCache").symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "web shader cache path"):
+                j.prepare_cache_dirs()
+
+            # Native games never get web GPU cache mounts.
+            native = self.jail(cache_dir=private, shared_cache_dir=shared)
+            self.assertIsNone(native.web_cache_dir)
+            self.assertNotIn("/save/webdata/", " ".join(native.argv(10, 11, 12, 13)))
 
     def test_vram_budget_passthrough_and_supervisor_override(self):
         m = manifest.Manifest({"exec": ["bin/game"]})

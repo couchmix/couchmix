@@ -295,6 +295,15 @@ class DirectoryGames(unittest.TestCase):
             self.store.downloads.worker.join(5)
         for path in orphans:
             self.assertFalse(path.exists())
+        # The background worker ignores entries removed before it reaches them.
+        vanished = self.store.caches / ".trash-already-gone"
+        with self.store.downloads.lock:
+            self.store.downloads.jobs[vanished] = None
+            self.store.downloads._start_worker()
+        if self.store.downloads.worker:
+            self.store.downloads.worker.join(5)
+        with self.store.downloads.lock:
+            self.assertNotIn(vanished, self.store.downloads.jobs)
 
     def test_shared_saves_are_independent_of_active_saves_and_downloads(self):
         self.release("v1")

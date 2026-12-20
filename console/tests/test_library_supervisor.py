@@ -1930,6 +1930,58 @@ class GameStorage(Base):
         self.assertEqual(guest_start["env"]["XDG_CACHE_HOME"], "/tmp/.cache")
         self.assertFalse(Path(self.root, "caches/default/dev/party/xdg").exists())
 
+    def test_web_game_shares_gpu_shader_cache_and_evicts_it_independently(self):
+        from library import web_runtime
+        from runner import architecture, web_runtime_pins as pins
+
+        pin = pins.ASSETS[architecture.host_arch()]
+        runtime = Path(self.root, "runtimes/web", f"{pins.RELEASE}-{pin['sha256'][:12]}")
+        for rel in web_runtime.REQUIRED:
+            target = runtime / rel
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"#!/bin/sh\nexit 0\n" if rel in web_runtime.PROGRAMS else b"x")
+            if rel in web_runtime.PROGRAMS:
+                target.chmod(0o755)
+        (runtime / web_runtime.MARKER).write_bytes(pin["sha256"].encode())
+        tree = Path(self.root, "dev/webgame")
+        tree.mkdir(parents=True)
+        (tree / "index.html").write_text("<canvas></canvas>")
+        (tree / "couchmix.json").write_text(json.dumps({"games": {"webgame": {"entry": "index.html"}}}))
+        gid = self.c.call("dev_register", slug="webgame", title="Web Game")["id"]
+
+        set_fake_mode(self.root, "cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.4)["reason"], "quit")
+        first = self.starts()[-1]["binds"]
+        web_gpu = Path(first["/save/webdata/GPUCache"])
+        self.assertEqual(web_gpu, Path(self.root, "caches/_shared/dev/webgame/web/GPUCache"))
+        (web_gpu / "index").write_bytes(b"shader-cache")
+
+        # A second profile shares the same web GPU shader cache dir.
+        sam = self.c.call("add_profile", name="Sam")["id"]
+        self.assertTrue(self.c.call("set_profile", id=sam)["ok"])
+        set_fake_mode(self.root, "run")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.3)["reason"], "quit")
+        second = self.starts()[-1]["binds"]
+        self.assertEqual(second["/save/webdata/GPUCache"], first["/save/webdata/GPUCache"])
+        self.assertEqual((web_gpu / "index").read_bytes(), b"shader-cache")
+
+        # Oversized web shader cache evicts web/ without touching mesa/ or xdg/.
+        mesa_file = Path(first["/var/cache/mesa"], "mesa_shader_cache_db/part0/mesa_cache.db")
+        self.assertTrue(mesa_file.is_file())
+        with open(web_gpu / "huge.bin", "wb") as f:
+            f.truncate(129 << 20)
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.2)["reason"], "quit")
+        self.assertFalse(web_gpu.parent.exists())
+        self.assertTrue(mesa_file.is_file())
+
+        # Deleting a profile preserves the shared web cache; removing the game retires it.
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.2)["reason"], "quit")
+        self.assertTrue(web_gpu.is_dir())
+        self.assertTrue(self.c.call("delete_profile", id="default")["ok"])
+        self.assertTrue(web_gpu.is_dir())
+        self.assertTrue(self.c.call("remove", id=gid)["ok"])
+        self.assertFalse(web_gpu.parent.exists())
+
     def test_large_download_survives_relaunch_and_unreadable_data_can_be_cleared(self):
         gid = self.install(manifest={"internet": True})
         mark = self.c.mark()

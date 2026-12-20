@@ -27,16 +27,20 @@ repository share a release-list request when polling for updates.
 Their installed versions, channels and data are independent.
 
 Each game shares its Mesa shader cache at `caches/_shared/<game path>/mesa`
-across profiles. The active profile (or the primary player's profile in a
-multi-profile session) keeps its own XDG cache at
-`caches/<profile>/<game path>/xdg`; all-Guest sessions use `/tmp/.cache`.
-Each mounted cache directory has an independent limit of 128 MiB and 5,000
-files and directories (Mesa uses a 112 MiB soft cap so its own eviction runs
-before the hard limit), so an oversized XDG cache never clears a healthy shared
-Mesa cache and junk written to Mesa still heals on exit. Uninstalling retires
-both kinds of cache. On upgrade, the library discards old per-profile Mesa
-directories in the background because a game could have written private files
-there.
+across profiles. Web games also mount `caches/_shared/<game path>/web` over
+Chromium's GPU shader cache subdirectories under `/save/webdata/*` so WebGL2
+shaders can persist across profiles without entering player saves (takes effect
+with web runtime v2; on the v1 pin those directories stay empty). The active
+profile (or the primary player's profile in a multi-profile session) keeps its
+own XDG cache at `caches/<profile>/<game path>/xdg`; all-Guest sessions use
+`/tmp/.cache`. Each mounted cache directory has an independent limit of 128 MiB
+and 5,000 files and directories (Mesa uses a 112 MiB soft cap and web runtime
+v2 sets a 24 MiB per-backend GPU cache cap so internal eviction runs before the
+hard limit), so an oversized XDG cache never clears a healthy shared shader
+cache and junk written to a shared cache still heals on exit. Uninstalling
+retires all caches for that game. At startup, the library discards any legacy
+per-profile Mesa directories in the background because a game could have
+written private files there.
 
 On the first web installation the library fetches the
 [runtime pinned by the OS](runner/web_runtime_pins.py) for the console CPU.
