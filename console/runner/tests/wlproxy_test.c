@@ -840,7 +840,8 @@ static void prepare_mode_test(const char *proxy)
     emit_global(server, 2, 4, "wp_linux_drm_syncobj_manager_v1", 1);
     emit_global(server, 2, 5, "zwp_linux_explicit_synchronization_v1", 2);
     emit_global(server, 2, 6, "wp_fifo_manager_v1", 1);
-    emit_global(server, 2, 7, "wp_presentation", 1);
+    emit_global(server, 2, 7, "wp_commit_timing_manager_v1", 1);
+    emit_global(server, 2, 8, "wp_presentation", 1);
     expect_global(client, 2, 1, "wl_compositor", 6);
     expect_global(client, 2, 2, "xdg_wm_base", 6);
     expect_global(client, 2, 3, "wl_output", 4);

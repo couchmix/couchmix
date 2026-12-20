@@ -171,6 +171,8 @@ class ItchService:
         if op and (conn is None or op.conn is conn):
             self.active = None
             op.signal.set()
+            if op.downloading and op.gid:
+                self.sup.cancel_prepare(reason="cancelled", gid=op.gid)
 
     def close_page(self, conn):
         self.pages.pop(conn, None)
@@ -765,6 +767,26 @@ class ItchService:
             progress("downloading", 0, 0)
         result = self.games.install(self.player, link, build, op.expected, previous=op.previous,
                                     check=lambda: self._check(op), publish=lambda: self.sup.lock, progress=progress)
+
+        def prepare_progress(state, got, total):
+            intermediate = got > 0 and got != total
+            status = dict(event="download", id=gid, state=state, updating=updating,
+                          got=got, total=total, rate=0)
+            with self.sup.lock:
+                self.library.installing[gid] = status
+                if self.active is op and self._valid(op):
+                    self.sup.reply(op.conn, status, droppable=intermediate)
+
+        try:
+            self.sup.prepare_shaders(
+                gid,
+                trigger="install",
+                progress=prepare_progress,
+                cancelled=lambda: not (self.active is op and self._valid(op)),
+            )
+        except Exception as exc:  # noqa: BLE001
+            self.sup.events.write("prepare_failed", game=gid, trigger="install", reason="internal_error",
+                                  detail=repr(exc))
         with self.sup.lock:
             self.updates.pop(gid, None)
             self.sup.failures.pop(gid, None)

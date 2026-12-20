@@ -174,3 +174,30 @@ if (process.isMainFrame && process.argv.includes('--couchmix-session')) {
     ipcRenderer.on('couchmix:players', (_event, snapshot) => changed(snapshot))
   }
 }
+
+function installPrepare(sendProgress, sendDone, sendFail) {
+  Object.defineProperty(window, 'couchmixPrepare', {
+    value: Object.freeze({
+      progress(done, total) {
+        sendProgress(done, total)
+      },
+      done() {
+        sendDone()
+      },
+      fail(reason) {
+        sendFail(reason === undefined ? '' : String(reason))
+      },
+    }),
+  })
+}
+
+if (process.isMainFrame && process.argv.includes('--couchmix-prepare')) {
+  contextBridge.executeInMainWorld({
+    func: installPrepare,
+    args: [
+      (done, total) => ipcRenderer.send('couchmix:prepare-progress', done, total),
+      () => ipcRenderer.send('couchmix:prepare-done'),
+      reason => ipcRenderer.send('couchmix:prepare-fail', reason),
+    ],
+  })
+}

@@ -590,38 +590,46 @@ class Command(unittest.TestCase):
         self.assertNotIn("/var/cache/mesa", no_cache)
         self.assertNotIn("/var/cache/xdg", no_cache)
 
-    def test_separate_cache_roots_bind_only_mesa_and_xdg(self):
+    def test_separate_cache_roots_bind_mesa_shaders_and_xdg(self):
         with tempfile.TemporaryDirectory() as d:
             shared, private = Path(d, "_shared"), Path(d, "player")
             j = self.jail(cache_dir=private, shared_cache_dir=shared)
             j.prepare_cache_dirs()
-            mesa, xdg = shared / "mesa", private / "xdg"
-            self.assertEqual(list(shared.iterdir()), [mesa])
+            mesa, shaders, xdg = shared / "mesa", shared / "shaders", private / "xdg"
+            self.assertEqual(set(shared.iterdir()), {mesa, shaders})
             self.assertEqual(list(private.iterdir()), [xdg])
             (mesa / "program").write_bytes(b"shader")
+            (shaders / "pipeline.cache").write_bytes(b"vk")
             (xdg / "app.cache").write_bytes(b"xdg")
             j.prepare_cache_dirs()
             self.assertEqual((mesa / "program").read_bytes(), b"shader")
+            self.assertEqual((shaders / "pipeline.cache").read_bytes(), b"vk")
             self.assertEqual((xdg / "app.cache").read_bytes(), b"xdg")
+            e = j.env()
+            self.assertEqual(e["COUCHMIX_SHADER_CACHE_DIR"], "/var/cache/shaders")
             cmd = " ".join(j.argv(10, 11, 12, 13))
             self.assertIn(f"--bind {mesa} /var/cache/mesa", cmd)
+            self.assertIn(f"--bind {shaders} /var/cache/shaders", cmd)
             self.assertIn(f"--bind {xdg} /var/cache/xdg", cmd)
 
-    def test_shared_cache_without_profile_cache_mounts_only_mesa(self):
+    def test_shared_cache_without_profile_cache_mounts_mesa_and_shaders(self):
         with tempfile.TemporaryDirectory() as d:
             shared = Path(d, "_shared")
             j = self.jail(shared_cache_dir=shared)
             j.prepare_cache_dirs()
-            mesa = shared / "mesa"
+            mesa, shaders = shared / "mesa", shared / "shaders"
             self.assertEqual(j.mesa_cache_dir, str(mesa))
+            self.assertEqual(j.shader_cache_dir, str(shaders))
             self.assertIsNone(j.xdg_cache_dir)
-            self.assertEqual(j.cache_dirs, (str(mesa),))
-            self.assertEqual(list(shared.iterdir()), [mesa])
+            self.assertEqual(j.cache_dirs, (str(mesa), str(shaders)))
+            self.assertEqual(set(shared.iterdir()), {mesa, shaders})
             e = j.env()
             self.assertEqual((e["MESA_SHADER_CACHE_DIR"], e["MESA_SHADER_CACHE_MAX_SIZE"]), ("/var/cache/mesa", "112M"))
+            self.assertEqual(e["COUCHMIX_SHADER_CACHE_DIR"], "/var/cache/shaders")
             self.assertEqual(e["XDG_CACHE_HOME"], "/tmp/.cache")
             cmd = " ".join(j.argv(10, 11, 12, 13))
             self.assertIn(f"--bind {mesa} /var/cache/mesa", cmd)
+            self.assertIn(f"--bind {shaders} /var/cache/shaders", cmd)
             self.assertNotIn("/var/cache/xdg", cmd)
 
     def test_prepare_cache_dirs_rejects_symlinks_and_files(self):
@@ -1368,6 +1376,240 @@ class Density(unittest.TestCase):
                 self.assertEqual(self.told(), (f"{size} scale 1", size))
                 self.assertEqual(self.told(dispatcher=True), (f"{size} scale 1", size))
                 self.assertEqual(self.drawn(), f"window {size} pixels {size}")
+
+
+class PrepareShadersRunner(unittest.TestCase):
+    def _write_script(self, path, body="#!/bin/sh\nexit 0\n"):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body)
+        path.chmod(0o755)
+
+    def test_manifest_validates_native_and_web_prepare_shaders(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "native")
+            self._write_script(root / "bin/game")
+            self._write_script(root / "bin/prep")
+            (root / "couchmix.json").write_text(json.dumps({"games": {
+                "hop": {"exec": ["bin/game"], "prepare_shaders": ["bin/prep", "--warmup"]},
+            }}))
+            man = manifest.load_tree(root)
+            self.assertEqual(man.prepare_exec(), ["/app/bin/prep", "--warmup"])
+
+            # Same binary with extra flag
+            (root / "couchmix.json").write_text(json.dumps({"games": {
+                "hop": {"exec": ["bin/game"], "prepare_shaders": ["bin/game", "--prepare-shaders"]},
+            }}))
+            man2 = manifest.load_tree(root)
+            self.assertEqual(man2.prepare_exec(), ["/app/bin/game", "--prepare-shaders"])
+
+            # Missing helper program rejected
+            (root / "couchmix.json").write_text(json.dumps({"games": {
+                "hop": {"exec": ["bin/game"], "prepare_shaders": ["bin/missing"]},
+            }}))
+            with self.assertRaises(manifest.Refused) as err:
+                manifest.load_tree(root)
+            self.assertEqual(err.exception.reason, "bad_exec")
+
+            # Non-executable helper rejected
+            (root / "bin/prep").chmod(0o644)
+            (root / "couchmix.json").write_text(json.dumps({"games": {
+                "hop": {"exec": ["bin/game"], "prepare_shaders": ["bin/prep"]},
+            }}))
+            with self.assertRaises(manifest.Refused) as err:
+                manifest.load_tree(root)
+            self.assertEqual(err.exception.reason, "bad_exec")
+
+            # Invalid shapes / path traversal rejected
+            for bad in (None, [], "bin/game", ["../escape"], ["bin/game", "a\0b"]):
+                with self.assertRaises(manifest.Refused):
+                    manifest.Manifest({"exec": ["bin/game"], "prepare_shaders": bad})
+
+            # Web game: separate prepare.html and shared index.html
+            web = Path(d, "web")
+            web.mkdir()
+            (web / "index.html").write_text("<canvas></canvas>")
+            (web / "prepare.html").write_text("<canvas></canvas>")
+            (web / "couchmix.json").write_text(json.dumps({"games": {
+                "w": {"entry": "index.html", "prepare_shaders": "prepare.html"},
+            }}))
+            wman = manifest.load_tree(web)
+            self.assertEqual(wman.prepare_exec(), ["/runtime/couchmix-web", "--prepare", "/app/prepare.html"])
+
+            (web / "couchmix.json").write_text(json.dumps({"games": {
+                "w": {"entry": "index.html", "prepare_shaders": "missing.html"},
+            }}))
+            with self.assertRaises(manifest.Refused) as err:
+                manifest.load_tree(web)
+            self.assertEqual(err.exception.reason, "bad_exec")
+
+            for bad in (None, ["prepare.html"], "prepare.js", "../prepare.html"):
+                with self.assertRaises(manifest.Refused):
+                    manifest.Manifest({"entry": "index.html", "prepare_shaders": bad})
+
+            with self.assertRaises(manifest.Refused):
+                manifest.Manifest({"entry": "index.html", "players": 2, "multi_profile": True,
+                                   "prepare_shaders": "__couchmix/p.html"})
+
+    def test_prepare_jail_isolation_native_web_and_multi_profile(self):
+        with tempfile.TemporaryDirectory() as d:
+            shared = Path(d, "_shared")
+            # Native multi-profile online game: prepare drops saves, data, sessions,
+            # network, pads, audio, and tracers while keeping GPU caches & env.
+            native = Path(d, "native")
+            self._write_script(native / "bin/game")
+            (native / "couchmix.json").write_text(json.dumps({"games": {
+                "mp": {
+                    "exec": ["bin/game"],
+                    "prepare_shaders": ["bin/game", "--prepare-shaders"],
+                    "players": 2,
+                    "multi_profile": True,
+                    "internet": True,
+                },
+            }}))
+            man = manifest.load_tree(native)
+            j = jail.Jail(native, None, man, shared_cache_dir=shared, fullscreen=True, dri=[],
+                          extra_env={"COUCHMIX_HARDWARE_TIER": "standard", "COUCHMIX_DEV_TRACE": "1",
+                                     "COUCHMIX_PREPARE_SHADERS": "0"},
+                          prepare=True)
+            self.assertFalse(j.network)
+            self.assertIsNone(j.shim)
+            self.assertEqual(j.proxy_flags(), ["--app-id", "couchmix-prepare", "--hide-cursor",
+                                               "--hide-scale", "--fullscreen", "--prepare"])
+            env = j.env()
+            self.assertEqual(env["COUCHMIX_PREPARE_SHADERS"], "1")
+            self.assertEqual(env["COUCHMIX_SHADER_CACHE_DIR"], "/var/cache/shaders")
+            self.assertEqual(env["MESA_SHADER_CACHE_DIR"], "/var/cache/mesa")
+            self.assertEqual(env["XDG_CACHE_HOME"], "/tmp/.cache")
+            self.assertEqual(env["HOME"], "/save")
+            self.assertEqual(env["SDL_APP_ID"], "couchmix-prepare")
+            self.assertEqual(env["COUCHMIX_HARDWARE_TIER"], "standard")
+            self.assertNotIn("COUCHMIX_SESSION_FILE", env)
+            self.assertNotIn("COUCHMIX_SHARED_SAVE_DIR", env)
+            self.assertNotIn("COUCHMIX_DATA_DIR", env)
+            self.assertNotIn("LD_PRELOAD", env)
+            argv = " ".join(j.argv(10, 11, 12, 13))
+            self.assertIn(f"--size {jail.GUEST_SAVE_BYTES} --tmpfs /save", argv)
+            self.assertIn(f"--bind {shared / 'mesa'} /var/cache/mesa", argv)
+            self.assertIn(f"--bind {shared / 'shaders'} /var/cache/shaders", argv)
+            self.assertIn("--dir /dev/input", argv)
+            self.assertNotIn("pulse/native", argv)
+            self.assertNotIn("/shared", argv)
+            self.assertNotIn("/saves/", argv)
+            self.assertNotIn("/data", argv)
+            self.assertTrue(argv.endswith("-- /app/bin/game --prepare-shaders"))
+
+            # Rejects missing prepare_shaders or forbidden mounts
+            plain = manifest.Manifest({"exec": ["bin/game"]})
+            with self.assertRaises(ValueError):
+                jail.Jail(native, None, plain, shared_cache_dir=shared, prepare=True)
+            with self.assertRaises(ValueError):
+                jail.Jail(native, "/tmp/save", man, shared_cache_dir=shared, prepare=True)
+            with self.assertRaises(ValueError):
+                jail.Jail(native, None, man, cache_dir="/tmp/xdg", shared_cache_dir=shared, prepare=True)
+
+            # Web game prepare binds shared web GPU caches over tmpfs /save/webdata/*
+            web = Path(d, "web")
+            web.mkdir()
+            (web / "index.html").write_text("<canvas></canvas>")
+            (web / "prepare.html").write_text("<canvas></canvas>")
+            (web / "couchmix.json").write_text(json.dumps({"games": {
+                "w": {"entry": "index.html", "prepare_shaders": "prepare.html"},
+            }}))
+            wman = manifest.load_tree(web)
+            wj = jail.Jail(web, None, wman, shared_cache_dir=Path(d, "_shared_web"),
+                           web_runtime="/runtimes/web/v2", dri=[], prepare=True)
+            self.assertIsNone(wj.shader_cache_dir)
+            self.assertEqual(wj.web_cache_dir, str(Path(d, "_shared_web", "web")))
+            wargv = " ".join(wj.argv(10, 11, 12, 13))
+            self.assertIn(f"--size {jail.GUEST_SAVE_BYTES} --tmpfs /save", wargv)
+            for name in jail.WEB_GPU_CACHE_DIRS:
+                self.assertIn(f"--bind {Path(d, '_shared_web', 'web', name)} /save/webdata/{name}", wargv)
+            self.assertTrue(wargv.endswith("-- /runtime/couchmix-web --prepare /app/prepare.html"))
+
+    @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
+    def test_live_prepare_jail_persists_caches_and_discards_save(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d, "game")
+            shared = Path(d, "_shared")
+            self._write_script(root / "bin/prep", """#!/bin/sh
+set -e
+test "$COUCHMIX_PREPARE_SHADERS" = "1"
+test "$COUCHMIX_SHADER_CACHE_DIR" = "/var/cache/shaders"
+test "$MESA_SHADER_CACHE_DIR" = "/var/cache/mesa"
+echo "pipeline-v1" > "$COUCHMIX_SHADER_CACHE_DIR/vk.bin"
+echo "mesa-v1" > "$MESA_SHADER_CACHE_DIR/m.bin"
+echo "ephemeral" > /save/temp.txt
+echo "COUCHMIX_PROGRESS 1/2"
+echo "COUCHMIX_PROGRESS 2/2"
+""")
+            self._write_script(root / "bin/game", "#!/bin/sh\nexit 0\n")
+            (root / "couchmix.json").write_text(json.dumps({"games": {
+                "g": {"exec": ["bin/game"], "prepare_shaders": ["bin/prep"]},
+            }}))
+            man = manifest.load_tree(root)
+            j = jail.Jail(root, None, man, shared_cache_dir=shared, dri=[], prepare=True)
+            try:
+                argv, fds = j.build()
+                res = subprocess.run(argv, pass_fds=fds, capture_output=True, text=True, timeout=10)
+            finally:
+                j.release()
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual((shared / "shaders/vk.bin").read_text().strip(), "pipeline-v1")
+            self.assertEqual((shared / "mesa/m.bin").read_text().strip(), "mesa-v1")
+            self.assertIn("COUCHMIX_PROGRESS 2/2", res.stdout)
+
+    def test_stamp_fingerprint_and_progress_parser(self):
+        from runner import shader_prepare as sp
+        with tempfile.TemporaryDirectory() as d:
+            fake_root = Path(d, "rootfs")
+            (fake_root / "etc").mkdir(parents=True)
+            (fake_root / "usr/lib/aarch64-linux-gnu").mkdir(parents=True)
+            rel = fake_root / "etc/couchmix-release"
+            lib = fake_root / "usr/lib/aarch64-linux-gnu/libEGL_mesa.so.0"
+            rel.write_text("VERSION=1.0\nREVISION=abc\n")
+            lib.write_bytes(b"mesa1")
+            fp1 = sp.mesa_fingerprint(fake_root)
+            self.assertEqual(fp1, sp.mesa_fingerprint(fake_root))
+            lib.write_bytes(b"mesa2-updated")
+            fp2 = sp.mesa_fingerprint(fake_root)
+            self.assertNotEqual(fp1, fp2)
+
+            cache = Path(d, "cache")
+            self.assertIsNone(sp.read_stamp(cache))
+            sp.write_stamp(cache, asset_id="a1", mesa_id=fp1, web_runtime_id=None, status="ready", duration_s=1.25)
+            stamp = sp.read_stamp(cache)
+            self.assertEqual(stamp["status"], "ready")
+            self.assertFalse(sp.should_prepare(stamp, asset_id="a1", mesa_id=fp1, web_runtime_id=None, trigger="install"))
+            self.assertFalse(sp.should_prepare(stamp, asset_id="a1", mesa_id=fp1, web_runtime_id=None, trigger="launch"))
+            self.assertTrue(sp.should_prepare(stamp, asset_id="a1", mesa_id=fp1, web_runtime_id=None, trigger="dev"))
+            # Mesa or asset or web runtime change invalidates stamp
+            self.assertTrue(sp.should_prepare(stamp, asset_id="a1", mesa_id=fp2, web_runtime_id=None, trigger="launch"))
+            self.assertTrue(sp.should_prepare(stamp, asset_id="a2", mesa_id=fp1, web_runtime_id=None, trigger="install"))
+            self.assertTrue(sp.should_prepare(stamp, asset_id="a1", mesa_id=fp1, web_runtime_id="v2", trigger="launch"))
+
+            # Failed/skipped do not retry on launch, deferred does
+            for st, launch_retry in (("failed", False), ("skipped", False), ("deferred", True)):
+                sp.write_stamp(cache, asset_id="a1", mesa_id=fp1, web_runtime_id=None, status=st, reason=st)
+                s = sp.read_stamp(cache)
+                self.assertEqual(sp.should_prepare(s, asset_id="a1", mesa_id=fp1, web_runtime_id=None, trigger="launch"),
+                                 launch_retry, st)
+                self.assertTrue(sp.should_prepare(s, asset_id="a1", mesa_id=fp1, web_runtime_id=None, trigger="install"))
+
+            # Symlinked stamp rejected on read and write
+            outside = Path(d, "outside.json")
+            outside.write_text(json.dumps({"version": 1, "status": "ready"}))
+            sp.stamp_path(cache).unlink()
+            sp.stamp_path(cache).symlink_to(outside)
+            self.assertIsNone(sp.read_stamp(cache))
+            with self.assertRaises(ValueError):
+                sp.write_stamp(cache, asset_id="a1", mesa_id=fp1, web_runtime_id=None, status="ready")
+
+            # Progress parser
+            self.assertEqual(sp.parse_progress("COUCHMIX_PROGRESS 3/10\n"), (3, 10))
+            self.assertEqual(sp.parse_progress("  COUCHMIX_PROGRESS 15/10  "), (10, 10))
+            self.assertIsNone(sp.parse_progress("COUCHMIX_PROGRESS 1/0"))
+            self.assertIsNone(sp.parse_progress("COUCHMIX_PROGRESS -1/5"))
+            self.assertIsNone(sp.parse_progress("noise COUCHMIX_PROGRESS 1/5"))
 
 
 if __name__ == "__main__":

@@ -256,6 +256,31 @@ class Manifest:
                 raise Refused("bad_exec", f"the program {exe[0][:200]!r} must be a relative path inside the game directory")
             self.exec = list(exe)
         self.static_elf = False  # Set by load_tree after inspecting the entry point.
+        self.prepare_shaders = None
+        if "prepare_shaders" in obj:
+            prep = obj["prepare_shaders"]
+            if self.entry:
+                if not (_valid_text(prep, MAX_ARG_LEN) and path_inside(prep)
+                        and prep.lower().endswith(".html")):
+                    raise Refused("bad_exec",
+                                  '"prepare_shaders" must be a relative .html path inside the game directory')
+                if self.multi_profile and prep.startswith("__couchmix/"):
+                    raise Refused("manifest_damaged",
+                                  f"games.{slug or title} reserves __couchmix for console assets")
+                self.prepare_shaders = prep
+            else:
+                if not isinstance(prep, list) or not prep:
+                    raise Refused("bad_exec", "\"prepare_shaders\" isn't a list with the program first")
+                if len(prep) > MAX_ARGS:
+                    raise Refused("bad_exec", f"\"prepare_shaders\" has more than {MAX_ARGS} items")
+                for a in prep:
+                    if not _valid_text(a, MAX_ARG_LEN):
+                        raise Refused("bad_exec",
+                                      f"\"prepare_shaders\" has an item that isn't a string of at most {MAX_ARG_LEN} bytes")
+                if not path_inside(prep[0]):
+                    raise Refused("bad_exec",
+                                  f"the shader preparation program {prep[0][:200]!r} must be a relative path inside the game directory")
+                self.prepare_shaders = list(prep)
 
         env = obj.get("env", {})
         if not isinstance(env, dict):
@@ -287,6 +312,14 @@ class Manifest:
         if self.entry:
             return ["/runtime/couchmix-web", "/app/" + self.entry]
         return ["/app/" + self.program, *self.exec[1:]]
+
+    def prepare_exec(self):
+        """The shader preparation command inside the jail, or None if not declared."""
+        if not self.prepare_shaders:
+            return None
+        if self.entry:
+            return ["/runtime/couchmix-web", "--prepare", "/app/" + self.prepare_shaders]
+        return ["/app/" + self.prepare_shaders[0], *self.prepare_shaders[1:]]
 
 
 PT_LOAD, PT_DYNAMIC, PT_INTERP = 1, 2, 3
@@ -492,14 +525,14 @@ def _script_helpers(files, program, arch):
                 yield _elf_kind(stream, rel, arch)
 
 
-def _resolve_arch(files, arch, programs, skip_program):
+def _resolve_arch(files, arch, programs, skip_programs):
     """Require one ABI for the entry point and bundled libraries, including script wrappers."""
     targets = {detected for _, detected in programs if detected}
     if len(targets) > 1:
         raise Refused("bad_elf", "multiple game architectures in the launch programs; select a target with --arch")
     target = next(iter(targets), arch)
     for rel, (entry, _) in files.items():
-        if rel != skip_program and is_bundled_lib(rel):
+        if rel not in skip_programs and is_bundled_lib(rel):
             with _regular_file(entry) as stream:
                 info = check_shared_lib(_elf_reader(stream), os.fstat(stream.fileno()).st_size,
                                         f"the library {rel}", arch=target)
@@ -518,6 +551,13 @@ def _check_web(files, game, source_files):
     # including through one of its parents.
     if source_files is not None and Path(os.path.abspath(source_files[game.entry])) != files[game.entry][0]:
         raise Refused("bad_tree", f"the HTML entry {game.entry!r} must not be a link")
+    if game.prepare_shaders:
+        if game.prepare_shaders not in files:
+            raise Refused("bad_exec",
+                          f"the shader preparation entry {game.prepare_shaders!r} is missing from the game directory")
+        if (source_files is not None
+                and Path(os.path.abspath(source_files[game.prepare_shaders])) != files[game.prepare_shaders][0]):
+            raise Refused("bad_tree", f"the shader preparation entry {game.prepare_shaders!r} must not be a link")
     for rel, (path, _) in files.items():
         if rel == "couchmix.json":  # Already validated, possibly supplied as bytes.
             continue
@@ -569,9 +609,24 @@ def load_tree(path, *, title=None, source_files=None, arch=None) -> Manifest:
         man.static_elf = kind[0] == "static"
         # A shebang has no architecture. Inspect the native programs it ships.
         programs = [kind]
+        skip_programs = {man.program}
         if kind[0] == "script":
             programs.extend(_script_helpers(files, man.program, arch))
-        man.arch = _resolve_arch(files, arch, programs, skip_program=man.program)
+        if man.prepare_shaders:
+            prep_prog = man.prepare_shaders[0]
+            if prep_prog != man.program:
+                if prep_prog not in files:
+                    raise Refused("bad_exec",
+                                  f"the shader preparation program {prep_prog!r} is missing from the game directory")
+                prep_entry, prep_exec = files[prep_prog]
+                if not prep_exec:
+                    raise Refused("bad_exec", f"mark {prep_prog!r} executable (chmod +x)")
+                prep_kind = _program_kind(prep_entry, prep_prog, arch)
+                programs.append(prep_kind)
+                skip_programs.add(prep_prog)
+                if prep_kind[0] == "script" and kind[0] != "script":
+                    programs.extend(_script_helpers(files, prep_prog, arch))
+        man.arch = _resolve_arch(files, arch, programs, skip_programs)
         return man
     except OSError as error:
         raise Refused("bad_tree", f"cannot read {error.filename or root}: {error.strerror}") from error

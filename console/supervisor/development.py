@@ -32,6 +32,7 @@ class Watch:
     identity: object = field(default_factory=object)
     project: str | None = None
     upload: Upload | None = None
+    preparing: bool = False
 
 
 class Development:
@@ -55,6 +56,8 @@ class Development:
             watch.upload.cancelled.set()
             if not watch.upload.publishing:
                 watch.upload.locks.close()
+        if watch and watch.preparing and watch.project:
+            self.sup.cancel_prepare(reason="cancelled", gid=watch.project)
 
     def expire(self, *, all_sessions=False):
         """Close the agent sockets as well as invalidating their game access."""
@@ -201,6 +204,36 @@ class Development:
                     self.activate(watch)
             self.sup.reply(conn, {"reply_to": "development", **result})
 
+    def _prepare_worker(self, conn, watch, gid, show_stats):
+        try:
+            res = self.sup.prepare_shaders(
+                gid,
+                trigger="dev",
+                show_stats=show_stats,
+                force=True,
+                cancelled=lambda: conn not in self.watches,
+            )
+            if res.get("status") == "busy":
+                reply = {"ok": False, "error": res.get("detail") or "Shader preparation is busy."}
+            elif res.get("status") == "not_declared":
+                reply = {"ok": False, "error": "This game does not declare prepare_shaders in couchmix.json."}
+            elif res.get("status") == "incompatible":
+                reply = {"ok": False, "error": res.get("detail") or "Incompatible hardware."}
+            elif res.get("status") == "unsupported_runtime":
+                reply = {"ok": False, "error": "Update the web game runtime to run shader preparation."}
+            elif res.get("status") == "failed" and not res.get("ran"):
+                reply = {"ok": False, "error": res.get("detail") or res.get("reason") or "Shader preparation failed."}
+            else:
+                reply = {"ok": True, **res}
+        except Exception as exc:  # noqa: BLE001
+            self.sup.events.write("development_prepare_error", game=gid, error=repr(exc))
+            reply = {"ok": False, "error": "Shader preparation failed."}
+        finally:
+            self.sup.library.slots.release()
+        with self.sup.lock:
+            watch.preparing = False
+            self.sup.reply(conn, {"reply_to": "development", **reply})
+
     def command(self, conn, msg):
         """This socket is private to the installed program. It never accepts
         a command or a path supplied verbatim by the laptop."""
@@ -216,7 +249,7 @@ class Development:
         if not self.authorized(watch.credential):
             self.expire()
             return DENIED
-        if watch.upload and watch.upload.publishing:
+        if watch.upload and watch.upload.publishing or watch.preparing:
             return INVALID
         if op == "finish":
             if watch.upload:
@@ -272,6 +305,22 @@ class Development:
             self.activate(watch)
             result = self.sup.launch(gid, watch=watch, dev_players=msg.get("dev_players"))
             return {"ok": True} if result is None else result
+        if op == "prepare":
+            gid = msg.get("id")
+            if not isinstance(gid, str) or not gid.startswith("dev:") or not self.sup.parental.installed(gid):
+                return INVALID
+            gid = ":".join(parts(gid))
+            if (game or self.sup.preparing or watch.upload
+                    or watch.project and watch.project != gid):
+                return {"ok": False, "error": "Close the current game on the console first."}
+            if not self.sup.library.slots.acquire(blocking=False):
+                return {"ok": False, "error": "Library is busy. Try again shortly."}
+            watch.project = gid
+            watch.preparing = True
+            self.activate(watch)
+            show_stats = bool(msg.get("show_stats", True))
+            self.sup.library.pool.submit(self._prepare_worker, conn, watch, gid, show_stats)
+            return None
         return INVALID
 
     @staticmethod

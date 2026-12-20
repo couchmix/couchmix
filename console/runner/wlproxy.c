@@ -210,6 +210,7 @@ static void remove_frame(struct connection *c, struct prepare_frame **slot,
 
 static void cancel_buffer_releases(struct connection *c, uint32_t buf_id)
 {
+    if (!buf_id) return;
     for (unsigned i = 0; i < BUCKETS; i++)
         for (struct object *o = c->objects[i]; o; o = o->next)
             if (o->type == SURFACE && o->pending_buf == buf_id)
@@ -450,6 +451,7 @@ static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool
         (!strcmp(iface, "wp_linux_drm_syncobj_manager_v1") ||
          !strcmp(iface, "zwp_linux_explicit_synchronization_v1") ||
          !strcmp(iface, "wp_fifo_manager_v1") ||
+         !strcmp(iface, "wp_commit_timing_manager_v1") ||
          !strcmp(iface, "wp_presentation"))) {
         *drop = true;
         return true;

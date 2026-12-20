@@ -4,13 +4,14 @@ const path = require('node:path')
 const {origin, serve, sameOrigin} = require('./server.cjs')
 const startPads = require('./pads.cjs')
 const GameSession = require('./session.cjs')
+const {attachPrepare, parseArgs} = require('./prepare.cjs')
 
 const profile = '/save/webdata'
 fs.mkdirSync(profile, {recursive: true})
 app.setPath('userData', profile)
 app.setPath('sessionData', profile)
 app.setPath('crashDumps', '/tmp')
-app.setName('couchmix-game')
+app.setName(process.argv.slice(1, -1).includes('--prepare') ? 'couchmix-prepare' : 'couchmix-game')
 process.noAsar = true
 
 let closing = false
@@ -51,9 +52,10 @@ app.on('child-process-gone', (_, details) => {
 app.on('render-process-gone', (_, contents, details) => fail(details))
 
 async function start() {
-  const entry = process.argv.at(-1)
-  if (!entry.startsWith('/app/')) throw new Error('Expected an entry under /app')
-  if (process.env.COUCHMIX_SESSION_FILE) game = new GameSession(process.env.COUCHMIX_SESSION_FILE)
+  const {prepare, entry} = parseArgs(process.argv)
+  if (!prepare && process.env.COUCHMIX_SESSION_FILE) {
+    game = new GameSession(process.env.COUCHMIX_SESSION_FILE)
+  }
   server = await serve('/app', game?.avatars)
   const ses = session.defaultSession
   ses.setCodeCachePath(path.join(process.env.XDG_CACHE_HOME, 'code'))
@@ -61,16 +63,20 @@ async function start() {
   ses.setPermissionCheckHandler(() => false)
   ses.on('will-download', event => event.preventDefault())
   Menu.setApplicationMenu(null)
+  const extraArgs = []
+  if (prepare) extraArgs.push('--couchmix-prepare')
+  else if (game) extraArgs.push('--couchmix-session')
   window = new BrowserWindow({
     frame: false, fullscreen: true, backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
-      additionalArguments: game ? ['--couchmix-session'] : [],
+      additionalArguments: extraArgs,
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       devTools: false, disableDialogs: true, spellcheck: false,
     },
   })
   const page = window.webContents
+  if (prepare) page.setAudioMuted(true)
   window.on('close', shutdown)
   page.setWindowOpenHandler(() => ({action: 'deny'}))
   page.on('will-navigate', event => {
@@ -98,12 +104,26 @@ async function start() {
   // Chromium's file chooser is independent of JavaScript dialogs.
   page.debugger.attach()
   const intercept = page.debugger.sendCommand('Page.setInterceptFileChooserDialog', {enabled: true, cancel: true})
-  game?.attach(page, fail)
-  stopPads = startPads(page, fail, game)
+  let graphicsCheck
+  const ensureGraphics = () => {
+    if (!graphicsCheck) graphicsCheck = checkGraphics(page)
+    return graphicsCheck
+  }
+  if (prepare) {
+    attachPrepare(page, {
+      onDone: () => ensureGraphics().then(() => { if (!closing) app.quit() }, fail),
+      onFail: reason => fail(reason),
+    })
+  } else {
+    game?.attach(page, fail)
+    stopPads = startPads(page, fail, game)
+  }
   const url = origin + '/' + entry.slice(5).split('/').map(encodeURIComponent).join('/')
   // An entry page may immediately replace itself. Probe the document that
   // actually loads, even if the original loadURL promise was superseded.
-  page.once('did-finish-load', () => checkGraphics(page).catch(fail))
+  page.once('did-finish-load', () => {
+    if (!closing) ensureGraphics().catch(fail)
+  })
   const load = page.loadURL(url).catch(error => {
     if (error.code !== 'ERR_ABORTED' && error.errno !== -3) throw error
   })

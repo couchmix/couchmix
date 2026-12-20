@@ -4,4 +4,4 @@ exec /runtime/electron --ozone-platform=wayland --use-angle=gles --no-sandbox \
     --disable-software-rasterizer --autoplay-policy=no-user-gesture-required \
     --disable-http-cache --gpu-disk-cache-size-kb=24576 \
     --no-first-run --no-default-browser-check --disable-background-networking \
-    --disable-spell-checking -- "$1"
+    --disable-spell-checking -- "$@"

@@ -197,6 +197,9 @@ def serve(link, stream):
                     result = {"lines": log.read(link, msg.get("lines", 20))}
                 elif op == "stats":
                     result = stats(link)
+                elif op == "prepare":
+                    res = link.call("prepare", id=msg["game"], show_stats=bool(msg.get("show_stats", True)))
+                    result = {k: res[k] for k in ("status", "duration_s", "reason", "log", "ran") if k in res}
                 else:
                     raise ValueError("Unsupported development operation.")
                 link.send({"r": msg["id"], "ok": True, **result})

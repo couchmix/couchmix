@@ -9,13 +9,14 @@ command line, the seccomp filter, and finding the game's pid.
 bwrap runs the game as the only thing in new user, pid, network, ipc, uts
 and cgroup namespaces: /usr read-only, the game's directory read-only at /app,
 its saves at /save, shared downloads at /data, its shared Mesa shader cache at
-/var/cache/mesa (plus Chromium's shared GPU caches over /save/webdata/* for web
-games) and profile XDG cache at /var/cache/xdg, a tmpfs /tmp, the GPU's nodes,
-its pads (the clones in /dev/couchmix-pads, as /dev/input), the Wayland and
-PipeWire PulseAudio (pulse/native) sockets. Native launches may also load a
-crash tracer. No capabilities, and a seccomp filter on top. Needs bubblewrap
-and python3-seccomp. Online launches also use pasta, iproute2 and libnftables
-to configure the private network.
+/var/cache/mesa, its shared native engine shader cache at /var/cache/shaders
+(or Chromium's shared GPU caches over /save/webdata/* for web games) and
+profile XDG cache at /var/cache/xdg, a tmpfs /tmp, the GPU's nodes, its pads
+(the clones in /dev/couchmix-pads, as /dev/input), the Wayland and PipeWire
+PulseAudio (pulse/native) sockets. Native launches may also load a crash
+tracer. No capabilities, and a seccomp filter on top. Needs bubblewrap and
+python3-seccomp. Online launches also use pasta, iproute2 and libnftables to
+configure the private network.
 """
 
 import errno
@@ -62,6 +63,7 @@ AVATAR_PLACES = (
 # and Chromium gets a 24 MiB per-backend soft cap so their own eviction runs
 # before the 128 MiB hard ceiling.
 JAIL_CACHE = "/var/cache/mesa"
+JAIL_SHADER_CACHE = "/var/cache/shaders"
 JAIL_XDG_CACHE = "/var/cache/xdg"
 WEB_GPU_CACHE_DIRS = (
     "GPUCache",
@@ -78,6 +80,7 @@ CACHE_DIR_CAP = 128 << 20
 # a game never sees a real pad or a keyboard.
 PADS_DIR = "/dev/couchmix-pads"
 APP_ID = "couchmix-game"
+PREPARE_APP_ID = "couchmix-prepare"
 
 # Where the shim is looked for, first found wins.
 SHIM_PLACES = (
@@ -268,12 +271,19 @@ class Jail:
                  environ=None, extra_env=None, dri=None, bwrap=BWRAP, shim=None,
                  die_with_parent=True, cache_dir=None, shared_cache_dir=None, allow_software_gpu=None,
                  network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
-                 shared_save_dir=None, player_saves=None, session=None, avatars_dir=None):
+                 shared_save_dir=None, player_saves=None, session=None, avatars_dir=None,
+                 prepare=False):
         self.root = os.path.abspath(root)
+        self.prepare = bool(prepare)
         self.save_dir = os.path.abspath(save_dir) if save_dir else None
         self.session_dir = None
         self.session = session
-        if man.multi_profile:
+        if self.prepare:
+            if man.prepare_exec() is None:
+                raise ValueError("This game did not declare prepare_shaders.")
+            if any(x is not None for x in (save_dir, cache_dir, data_dir, session, shared_save_dir, player_saves)):
+                raise ValueError("Shader preparation cannot mount saves, data, profile caches, or sessions.")
+        elif man.multi_profile:
             if not session or not shared_save_dir or not player_saves:
                 raise ValueError("Multi-profile games need a session and save paths.")
             if not all(SLUG.fullmatch(pid) for pid in player_saves):
@@ -299,12 +309,16 @@ class Jail:
         # shared_cache_dir to mount shared shader caches while keeping XDG in /tmp.
         mesa_root = shared_cache_dir or cache_dir
         self.mesa_cache_dir = os.path.join(os.path.abspath(mesa_root), "mesa") if mesa_root else None
+        self.shader_cache_dir = (os.path.join(os.path.abspath(mesa_root), "shaders")
+                                 if mesa_root and not self.web_runtime else None)
         self.web_cache_dir = (os.path.join(os.path.abspath(mesa_root), "web")
                               if self.web_runtime and mesa_root else None)
         self.xdg_cache_dir = os.path.join(os.path.abspath(cache_dir), "xdg") if cache_dir else None
-        self.cache_dirs = tuple(p for p in (self.mesa_cache_dir, self.web_cache_dir, self.xdg_cache_dir) if p)
+        self.cache_dirs = tuple(p for p in (
+            self.mesa_cache_dir, self.shader_cache_dir, self.web_cache_dir, self.xdg_cache_dir
+        ) if p)
         self.data_dir = os.path.abspath(data_dir) if data_dir else None
-        self.network = man.internet if network is None else network
+        self.network = False if self.prepare else (man.internet if network is None else network)
         self.network_lock = threading.Lock()
         self.network_start_lock = threading.Lock()
         self.network_session = None
@@ -320,7 +334,8 @@ class Jail:
         self.allow_software_gpu = (hardware.software_gpu_allowed(self.environ) if allow_software_gpu is None
                                    else allow_software_gpu)
         self.extra_env = dict(extra_env or {})
-        for name in ("COUCHMIX_SESSION_FILE", "COUCHMIX_SHARED_SAVE_DIR"):
+        for name in ("COUCHMIX_SESSION_FILE", "COUCHMIX_SHARED_SAVE_DIR",
+                     "COUCHMIX_SHADER_CACHE_DIR", "COUCHMIX_PREPARE_SHADERS"):
             self.extra_env.pop(name, None)
         budget = self.extra_env.get("COUCHMIX_VRAM_BUDGET", self.environ.get("COUCHMIX_VRAM_BUDGET"))
         self.vram_layer = find_vram_layer() if budget and budget != "0" else None
@@ -330,7 +345,7 @@ class Jail:
         # game left behind, so it saves (reap_stale).
         self.die_with_parent = die_with_parent
         self.extra_env.pop("LD_PRELOAD", None)
-        if man.static_elf or self.web_runtime:
+        if self.prepare or man.static_elf or self.web_runtime:
             self.extra_env.pop("COUCHMIX_DEV_TRACE", None)
             self.extra_env.pop("COUCHMIX_CRASH_TRACE", None)
         self.shim = None
@@ -358,18 +373,19 @@ class Jail:
     def env(self):
         """The game's whole environment."""
         uid = self.uid
+        app_id = PREPARE_APP_ID if self.prepare else APP_ID
         e = {}
         for k, v in self.environ.items():
             if k.startswith(self.pass_prefixes) or k in PASS_KEYS:
                 e[k] = v
         e.update({
-            "HOME": "/save" if self.save_dir or self.man.multi_profile else "/tmp",
+            "HOME": "/save" if self.save_dir or self.man.multi_profile or self.prepare else "/tmp",
             "PATH": "/usr/bin:/bin", "USER": self.user, "LOGNAME": self.user,
             "TMPDIR": "/tmp", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
             # Without persistent caches Mesa and XDG both use /tmp.
             "XDG_CACHE_HOME": "/tmp/.cache",
-            "SDL_VIDEO_WAYLAND_WMCLASS": APP_ID, "SDL_VIDEO_X11_WMCLASS": APP_ID, "SDL_APP_ID": APP_ID,
-            "SDL_APP_NAME": APP_ID, "SDL_AUDIO_DEVICE_APP_NAME": APP_ID,
+            "SDL_VIDEO_WAYLAND_WMCLASS": app_id, "SDL_VIDEO_X11_WMCLASS": app_id, "SDL_APP_ID": app_id,
+            "SDL_APP_NAME": app_id, "SDL_AUDIO_DEVICE_APP_NAME": app_id,
             # Pads through evdev only: with hidraw, SDL's HIDAPI drivers
             # and couchmix-input would each send pads their own commands.
             "SDL_JOYSTICK_HIDAPI": "0",
@@ -382,9 +398,11 @@ class Jail:
             "SDL_JOYSTICK_DISABLE_UDEV": "1",
             "COUCHMIX_SAVE_DIR": "/save",
         })
+        if self.prepare:
+            e["COUCHMIX_PREPARE_SHADERS"] = "1"
         if self.data_dir:
             e["COUCHMIX_DATA_DIR"] = "/data"
-        if self.man.multi_profile:
+        if self.man.multi_profile and not self.prepare:
             e["COUCHMIX_SHARED_SAVE_DIR"] = "/shared"
             e["COUCHMIX_SESSION_FILE"] = JAIL_SESSION + "/session.json"
         if self.shim:
@@ -392,6 +410,8 @@ class Jail:
         if self.mesa_cache_dir:
             e["MESA_SHADER_CACHE_DIR"] = JAIL_CACHE
             e["MESA_SHADER_CACHE_MAX_SIZE"] = CACHE_MESA_MAX
+        if self.shader_cache_dir:
+            e["COUCHMIX_SHADER_CACHE_DIR"] = JAIL_SHADER_CACHE
         if self.xdg_cache_dir:
             e["XDG_CACHE_HOME"] = JAIL_XDG_CACHE
         if self.wayland_socket():
@@ -410,11 +430,14 @@ class Jail:
         return e
 
     def proxy_flags(self):
-        flags = ["--app-id", APP_ID, "--hide-cursor"]
+        app_id = PREPARE_APP_ID if self.prepare else APP_ID
+        flags = ["--app-id", app_id, "--hide-cursor"]
         if not self.man.native_scale:
             flags.append("--hide-scale")
         if self.fullscreen:
             flags.append("--fullscreen")
+        if self.prepare:
+            flags.append("--prepare")
         return flags
 
     def runtime_dir(self):
@@ -485,11 +508,11 @@ class Jail:
             a += ["--bind", self.data_dir, "/data"]
         if self.save_dir:
             a += ["--bind", self.save_dir, "/save"]
-        elif self.man.multi_profile:
+        elif self.prepare or self.man.multi_profile:
             a += ["--size", str(GUEST_SAVE_BYTES), "--tmpfs", "/save"]
         else:
             a += ["--dir", "/save"]
-        if self.man.multi_profile:
+        if self.man.multi_profile and not self.prepare:
             a += ["--bind", self.shared_save_dir, "/shared"]
             for pid, path in self.player_saves.items():
                 a += ["--bind", path, "/saves/" + pid]
@@ -498,6 +521,8 @@ class Jail:
               "--perms", "1777", "--size", str(SHM_BYTES), "--tmpfs", "/dev/shm"]
         if self.mesa_cache_dir:
             a += ["--bind", self.mesa_cache_dir, JAIL_CACHE]
+        if self.shader_cache_dir:
+            a += ["--bind", self.shader_cache_dir, JAIL_SHADER_CACHE]
         if self.web_cache_dir:
             # Bind Chromium's GPU shader caches over /save/webdata/* so WebGL2
             # shaders persist across profiles and all-Guest runs without writing
@@ -511,12 +536,12 @@ class Jail:
         if self.dri:
             for p in SYSFS:
                 a += ["--ro-bind-try", p, p]
-        if os.path.isdir(PADS_DIR):
+        if not self.prepare and os.path.isdir(PADS_DIR):
             a += ["--dev-bind", PADS_DIR, "/dev/input"]
         else:  # no pads to give it: an empty /dev/input, which SDL watches
             a += ["--dir", "/dev/input"]
         a += ["--size", str(RUN_BYTES), "--tmpfs", "/run", "--perms", "0700", "--dir", rt]
-        if self.man.multi_profile:
+        if self.man.multi_profile and not self.prepare:
             a += ["--ro-bind", self.session_dir, JAIL_SESSION]
             if self.avatars_dir:
                 a += ["--ro-bind-try", self.avatars_dir, "/run/couchmix/avatars"]
@@ -526,8 +551,10 @@ class Jail:
         # Sound: only PipeWire's PulseAudio socket (pulse/native) is exposed to
         # games (SDL2, SDL3, OpenAL, and libpulse all use or fall back
         # to pulse/native). Raw pipewire-0 is omitted for graph isolation and
-        # the loopback bus handles Home-menu fades.
-        a += ["--ro-bind-try", os.path.join(self.runtime_dir(), "pulse", "native"), f"{rt}/pulse/native"]
+        # the loopback bus handles Home-menu fades. Background shader prep
+        # gets no audio socket.
+        if not self.prepare:
+            a += ["--ro-bind-try", os.path.join(self.runtime_dir(), "pulse", "native"), f"{rt}/pulse/native"]
         if self.shim:
             # A store game should still start if an update removes the tracer.
             a += ["--ro-bind" if self.dev_trace else "--ro-bind-try", self.shim, JAIL_SHIM]
@@ -536,12 +563,12 @@ class Jail:
             a += ["--ro-bind", library, f"/run/couchmix/{VRAM_LIBRARY}",
                   "--ro-bind", manifest, f"{JAIL_VRAM_DIR}/{VRAM_MANIFEST}"]
         # The jail's own root (where /etc's files and the mount points
-        # are) read-only too; /tmp, /save, /var/cache/mesa, /run and /dev
+        # are) read-only too; /tmp, /save, /var/cache/*, /run and /dev
         # stay writable.
         a += ["--remount-ro", "/", "--chdir", "/app"]
         for k, v in sorted(self.env().items()):
             a += ["--setenv", k, v]
-        cmd = self.man.host_exec()
+        cmd = self.man.prepare_exec() if self.prepare else self.man.host_exec()
         a += ["--seccomp", str(seccomp_fd), "--info-fd", str(info_fd), "--"] + cmd
         return a
 
@@ -576,7 +603,7 @@ class Jail:
         RuntimeError if a requested tool is missing."""
         if self.dev_trace and not self.shim:
             raise RuntimeError("the requested development tracer couchmix-shim.so isn't installed")
-        if self.man.multi_profile:
+        if self.man.multi_profile and not self.prepare:
             for path in (self.shared_save_dir, *self.player_saves.values()):
                 os.makedirs(path, exist_ok=True)
                 if not stat.S_ISDIR(os.lstat(path).st_mode):
@@ -591,16 +618,17 @@ class Jail:
         self.prepare_cache_dirs()
         display = self.display_socket()
         if display and self.wayland is None:
-            path = os.path.join(self.runtime_dir(), f"couchmix-game-{os.getpid()}-{id(self) & 0xFFFFFF:x}.wayland")
+            app_id = PREPARE_APP_ID if self.prepare else APP_ID
+            path = os.path.join(self.runtime_dir(), f"{app_id}-{os.getpid()}-{id(self) & 0xFFFFFF:x}.wayland")
             binary = find_wlproxy()
-            self.wayland = wayland.SecurityContext.open(display, path)
+            self.wayland = wayland.SecurityContext.open(display, path, app_id=app_id)
             try:
                 self.proxy = wayland.GameProxy.open(binary, self.wayland, self.runtime_dir(), self.proxy_flags())
             except BaseException:
                 self.wayland.close()
                 self.wayland = None
                 raise
-        home_dir = "/save" if self.save_dir or self.man.multi_profile else "/tmp"
+        home_dir = "/save" if self.save_dir or self.man.multi_profile or self.prepare else "/tmp"
         passwd = (f"{self.user}:x:{self.uid}:{self.gid}:Couchmix game:{home_dir}:/usr/sbin/nologin\n"
                   "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n").encode()
         group = f"{self.user}:x:{self.gid}:\nnogroup:x:65534:\n".encode()

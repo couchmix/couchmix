@@ -32,7 +32,9 @@ from supervisor.sessions import InvalidPlayers, Session, assignments, resolve_na
 from supervisor.development import Development  # noqa: E402
 from supervisor.parental import ParentalControls, DENIED, identity  # noqa: E402
 from supervisor.library_service import LibraryService, LIBRARY_COMMANDS, LIBRARY_MUTATIONS  # noqa: E402
+from supervisor import shader_prepare as shader_prep  # noqa: E402
 from runner import device_profile, hardware, jail as cartjail, manifest as cartmanifest  # noqa: E402
+from runner import shader_prepare as runner_prepare  # noqa: E402
 from runner.saves import (PRESSURE_SCAN_INTERVAL, MultiSaveWatch, SaveWatch, below_reserve, cache_over, cache_usage,  # noqa: E402
                           data_over, data_usage, growth_over_reserve)
 from runner.audio_fader import GameAudioFader
@@ -474,9 +476,11 @@ class Game:
         self.cache_path = cache_path  # the primary profile's XDG cache root, or None for all-Guest
         self.shared_cache_path = shared_cache_path  # the game's shared Mesa cache root
         self.mesa_cache_dir = None  # /var/cache/mesa host path actually mounted by the jail
+        self.shader_cache_dir = None  # /var/cache/shaders host path actually mounted by the jail
         self.web_cache_dir = None   # shared web GPU shader cache root actually mounted by the jail
         self.xdg_cache_dir = None   # /var/cache/xdg host path actually mounted by the jail
         self.cache_dirs = ()        # the cache directories actually mounted by the jail
+        self.preempted_prepare = None  # background prepare job cancelled when this launch started
         self.data_path = None
         self.initial_data = None
         self.data_thread = None
@@ -701,6 +705,8 @@ class Supervisor:
         self.later_slots = None
         self.state = "idle"
         self.game = None
+        self.preparing = None
+        self.mesa_fingerprint = runner_prepare.mesa_fingerprint()
         self.display_lost_since = None
         self.raise_hold = False  # the launcher asked: see hold_raise()
         # Cart or game id -> consecutive abnormal exits, never 0. On disk
@@ -1081,6 +1087,8 @@ class Supervisor:
                     os.close(directory)
             if getattr(self.library, "itch", None):
                 self.library.itch.cancel(keep_download=True)
+            if getattr(self, "preparing", None) is not None:
+                g.preempted_prepare = self.cancel_prepare(reason="preempted")
             g.release_identity = (rec.get("tag"), rec.get("asset_id"))
             if game.startswith("github:"):
                 g.release_channel = "prerelease" if rec.get("prerelease") else "stable"
@@ -1167,8 +1175,39 @@ class Supervisor:
             compatibility = hardware.evaluate(game.man.hardware, self.hardware_profile)
             if compatibility["status"] == "refuse":
                 raise cartmanifest.Refused(compatibility["reason"], compatibility["detail"])
+            if game.preempted_prepare is not None:
+                game.preempted_prepare.done.wait(timeout=8.0)
             if game.man.arch == "web" and not game.kill_reason:
                 game.web_runtime = self.library.prepare_web_game(game)
+            if (game.man.prepare_exec() and not game.kill_reason
+                    and not (game.game_id or "").startswith("dev:")):
+                def _launch_prepare_progress(state, got, total):
+                    self.broadcast(
+                        {"event": "prepare_shaders", "game": game.game_id, "state": state,
+                         "got": got, "total": total},
+                        droppable=0 < got < total,
+                    )
+
+                try:
+                    res = self.prepare_shaders(
+                        game.game_id,
+                        trigger="launch",
+                        progress=_launch_prepare_progress,
+                        game=game,
+                        man=game.man,
+                        rec={"install_dir": game.tree, "title": title,
+                             "asset_id": game.release_identity[1] if game.release_identity else None},
+                        shared_cache_dir=game.shared_cache_path,
+                        web_runtime_path=game.web_runtime,
+                    )
+                    if res.get("ran"):
+                        self.broadcast({"event": "prepare_shaders", "game": game.game_id,
+                                        "state": res["status"], "got": 0, "total": 0})
+                except Exception as exc:  # noqa: BLE001
+                    self.events.write("prepare_failed", game=game.game_id, trigger="launch",
+                                      reason="internal_error", detail=repr(exc))
+                    self.broadcast({"event": "prepare_shaders", "game": game.game_id,
+                                    "state": "failed", "got": 0, "total": 0})
             if game.data_path and initial is None:
                 initial = data_usage(game.data_path)
         except cartmanifest.Refused as exc:
@@ -1331,6 +1370,7 @@ class Supervisor:
             # Only count the mounted trees. An old profile-local mesa/ may
             # still be waiting for background cleanup alongside xdg/.
             g.mesa_cache_dir = j.mesa_cache_dir
+            g.shader_cache_dir = getattr(j, "shader_cache_dir", None)
             g.web_cache_dir = j.web_cache_dir
             g.xdg_cache_dir = j.xdg_cache_dir
             g.cache_dirs = j.cache_dirs
@@ -1610,6 +1650,8 @@ class Supervisor:
                 label = "XDG cache"
             elif path == game.web_cache_dir:
                 label = "web shader cache"
+            elif path == game.shader_cache_dir:
+                label = "engine shader cache"
             else:
                 label = "shader cache"
             try:
@@ -1623,6 +1665,7 @@ class Supervisor:
             return
         # A long final scan can outlive wait_game's sync deadline.
         # Never evict a cache that the next launch is already using.
+        shared_evicted = False
         with self.lock:
             if self.game is not game:
                 return
@@ -1630,8 +1673,17 @@ class Supervisor:
                 try:
                     self.library.clear_cache(path)
                     self.events.write("cache_cleared", cart=game.cart, game=game.game_id, detail=excess)
+                    if path != game.xdg_cache_dir:
+                        shared_evicted = True
                 except OSError as e:
                     self.events.write("cache_clear_failed", cart=game.cart, game=game.game_id, error=str(e))
+        if shared_evicted and game.shared_cache_path:
+            try:
+                stamp = runner_prepare.stamp_path(game.shared_cache_path)
+                if os.path.lexists(stamp) and not os.path.islink(stamp):
+                    os.unlink(stamp)
+            except OSError:
+                pass
 
     def sync_loop(self, game):
         """The saves watch_saves says have settled, synced one sync after
@@ -2447,6 +2499,53 @@ class Supervisor:
                             unit + ".scope"], capture_output=True, text=True, timeout=SCOPE_QUERY_SECONDS)
         return r.stdout.strip()
 
+    def prepare_shaders(self, gid, *, trigger, progress=None, game=None, man=None, rec=None,
+                        shared_cache_dir=None, web_runtime_path=None, show_stats=False, force=False,
+                        cancelled=None):
+        return shader_prep.run_prepare(
+            self, gid, trigger=trigger, progress=progress, game=game, man=man, rec=rec,
+            shared_cache_dir=shared_cache_dir, web_runtime_path=web_runtime_path,
+            show_stats=show_stats, force=force, cancelled=cancelled, oom_kills_fn=oom_kills_in,
+        )
+
+    def cancel_prepare(self, *, reason, gid=None, game=None):
+        return shader_prep.cancel_prepare(self, reason=reason, gid=gid, game=game)
+
+    def skip_prepare(self, gid=None):
+        job = self.cancel_prepare(reason="skipped", gid=gid)
+        return {"ok": True, "skipped": job is not None, "id": job.gid if job else gid}
+
+    def _prepare_worker(self, conn, gid, show_stats, force):
+        try:
+            result = self.prepare_shaders(gid, trigger="dev", show_stats=show_stats, force=force)
+            if result.get("status") == "busy":
+                reply = {"ok": False, "error": "busy", "detail": result.get("detail"), "id": gid}
+            elif result.get("status") == "not_declared":
+                reply = {"ok": False, "error": "not_declared",
+                         "detail": "This game does not declare prepare_shaders in couchmix.json.", "id": gid}
+            elif result.get("status") == "incompatible":
+                reply = {"ok": False, "error": result.get("reason") or "incompatible",
+                         "detail": result.get("detail"), "id": gid}
+            elif result.get("status") == "unsupported_runtime":
+                reply = {"ok": False, "error": "web_runtime_outdated",
+                         "detail": "Update the web game runtime to run shader preparation.", "id": gid}
+            elif result.get("status") == "failed" and not result.get("ran"):
+                reply = {"ok": False, "error": result.get("reason") or "prepare_failed",
+                         "detail": result.get("detail"), "id": gid}
+            else:
+                reply = {"ok": True, "id": gid, **result}
+        except Exception as exc:  # noqa: BLE001
+            self.events.write("command_crashed", cmd="prepare_shaders", game=gid,
+                              error=repr(exc), trace=traceback.format_exc())
+            reply = {"ok": False, "error": "internal_error", "detail": repr(exc), "id": gid}
+        finally:
+            self.library.slots.release()
+        with self.lock:
+            policy = getattr(self, "parental", None)
+            if policy and not policy.visible(gid):
+                reply = DENIED
+            self.reply(conn, {"reply_to": "prepare_shaders", **reply})
+
     # ── control ──
     def kill_game(self, reason, detail, sig=signal.SIGKILL):
         game = self.game
@@ -2459,8 +2558,9 @@ class Supervisor:
             return
         game.kill_reason, game.kill_detail = reason, detail
         if game.proc is None:
-            # Still waiting for its pads: it never starts, and the launch
-            # ends with this reason (start_when_ready).
+            # Still waiting for its pads or shader preparation: it never
+            # starts, and the launch ends with this reason (start_when_ready).
+            self.cancel_prepare(reason="cancelled", game=game)
             self.events.write(
                 "kill",
                 cart=game.cart,
@@ -3053,7 +3153,7 @@ class Supervisor:
         if self.args.scope:
             try:
                 r = subprocess.run(["systemctl", "--user", "list-units", "--plain", "--no-legend",
-                                    "couchmix-game-*.scope"],
+                                    "couchmix-game-*.scope", "couchmix-prepare-*.scope"],
                                    capture_output=True, text=True, timeout=2.0, check=True)
                 units = [line.split()[0] for line in r.stdout.splitlines() if line.split()]
             except (OSError, subprocess.SubprocessError) as e:
@@ -3187,11 +3287,42 @@ class Supervisor:
         self.events.write("cmd", cmd=cmd, t_client=msg.get("t"))
         if cmd in UPDATE_COMMANDS:
             return self.updates.command(cmd, msg, conn=conn)
-        if (cmd in ("launch", "resume") or cmd in LIBRARY_MUTATIONS) and self.updates.blocked():
+        if (cmd in ("launch", "resume", "prepare_shaders") or cmd in LIBRARY_MUTATIONS) and self.updates.blocked():
             return {"ok": False, "error": "system_update_in_progress"}
         if cmd == "launch":
             return self.launch(msg.get("game") or msg.get("id"), conn=conn, players=msg.get("players"),
                                dev_players=msg.get("dev_players"), spare_keys=msg.get("spare_keys"))
+        if cmd == "skip_prepare":
+            raw_gid = msg.get("id") or msg.get("game")
+            gid = None
+            if raw_gid is not None:
+                try:
+                    gid = ":".join(parts(raw_gid))
+                except ValueError as exc:
+                    return {"ok": False, "error": "bad_request", "detail": str(exc)}
+                if policy and not policy.visible(gid):
+                    return DENIED
+            elif policy and self.preparing and not policy.visible(self.preparing.gid):
+                return DENIED
+            return self.skip_prepare(gid)
+        if cmd == "prepare_shaders":
+            try:
+                gid = ":".join(parts(msg.get("id") or msg.get("game")))
+            except ValueError as exc:
+                return {"ok": False, "error": "bad_request", "detail": str(exc)}
+            if policy and not policy.visible(gid):
+                return DENIED
+            if gid in self.library.installing:
+                return {"ok": False, "error": "downloading", "detail": "Wait for this installation to finish."}
+            if self.game or self.preparing:
+                return {"ok": False, "error": "busy",
+                        "detail": "Close the current game or wait for shader preparation to finish."}
+            if not self.library.slots.acquire(blocking=False):
+                return {"ok": False, "error": "busy", "detail": "Library is busy. Try again shortly."}
+            show_stats = bool(msg.get("show_stats", False))
+            force = bool(msg.get("force", True))
+            self.library.pool.submit(self._prepare_worker, conn, gid, show_stats, force)
+            return None
         if cmd in ("pad_join_pending", "pad_join_cancelled", "pad_accepted", "assign_player", "dismiss_pad_join"):
             return self.session_command(cmd, msg)
         if cmd == "pads_ready":
@@ -3227,9 +3358,14 @@ class Supervisor:
                 g = None
             sampler = getattr(self, "thread_sampler", None)
             source = sampler.identity.get("launcher_source_sha256") if sampler else None
+            prep = getattr(self, "preparing", None)
+            prep_gid = None
+            if prep is not None:
+                prep_gid = "restricted" if (policy and not policy.visible(prep.gid)) else prep.gid
             return {
                 "ok": True, "update": self.updates.status(), "multi_profile_sessions": True,
                 "state": self.state,
+                "preparing_shaders": prep_gid,
                 "failures": policy.failures_for_player() if policy else dict(self.failures),
                 "parental": policy.state() if policy else None,
                 "hardware": self.hardware_profile,
@@ -3460,6 +3596,8 @@ def arg_parser():
     p.add_argument("--tasks-max", type=positive_int, metavar="N",
                    help="set a positive task count for each game scope (default: 15%% of the system-wide task limit)")
     p.add_argument("--quit-grace", type=float, default=3.0)
+    p.add_argument("--prepare-timeout", type=float, default=shader_prep.DEFAULT_PREPARE_TIMEOUT_S,
+                   help="maximum seconds for a game's prepare_shaders hook before termination")
     p.add_argument("--save-sync-wait", type=float, default=5.0,
                    help="the longest a game's end waits for its last save to be synced before terminated")
     p.add_argument("--drm", default="/sys/class/drm",
@@ -3514,6 +3652,9 @@ def main():
                         or (getattr(sup.game, "paused", False) and getattr(sup.game, "sigstop_fallback", False))):
                     sup.mute_rumble(False)
                     sup.game.rumble_muted = False
+        prep = sup.cancel_prepare(reason="shutdown")
+        if prep is not None:
+            prep.done.wait(timeout=3.0)
         sup.audio_fader.close()
         sup.updates.close()
         sup.library.close()

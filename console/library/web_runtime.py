@@ -26,9 +26,10 @@ PROGRAMS = {"couchmix-web", "electron", "chrome_crashpad_handler", "resources/ap
 REQUIRED = PROGRAMS | {"libffmpeg.so", "resources/app/package.json", "resources/app/main.cjs",
                        "resources/app/server.cjs", "resources/app/pads.cjs", "resources/app/preload.cjs"}
 SESSION_FILES = {"resources/app/session.cjs", "resources/app/storage.cjs"}
+PREPARE_FILES = {"resources/app/prepare.cjs"}
 # Older consoles must still be able to install their pinned runtime for legacy games.
 if pins.RELEASE != "web-runtime-v1":
-    REQUIRED |= SESSION_FILES
+    REQUIRED |= SESSION_FILES | PREPARE_FILES
 MARKER = ".sha256"
 UPLOAD = re.compile(r"web-push-[a-z0-9_]{8}")
 
@@ -61,6 +62,16 @@ def supports_sessions(installed):
         return SESSION_FILES <= REQUIRED
     try:
         return all(stat.S_ISREG((Path(installed) / name).lstat().st_mode) for name in SESSION_FILES)
+    except OSError:
+        return False
+
+
+def supports_prepare(installed):
+    """Whether a verified web runtime (or the pinned download) supports --prepare."""
+    if installed is None:
+        return PREPARE_FILES <= REQUIRED
+    try:
+        return all(stat.S_ISREG((Path(installed) / name).lstat().st_mode) for name in PREPARE_FILES)
     except OSError:
         return False
 

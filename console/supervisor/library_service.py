@@ -501,13 +501,21 @@ class LibraryService:
             if state in ("downloading", "web_runtime") and 0 < got < total and now - last < 0.25:
                 return
             last = now
+            rate = 0 if state == "preparing_shaders" else int(got / max(now - started, 0.001))
             event = {"event": "download", "id": gid, "state": state, "updating": cmd == "update",
-                     "got": got, "total": total, "rate": int(got / max(now - started, 0.001))}
+                     "got": got, "total": total, "rate": rate}
             with self.sup.lock:
                 self.installing[gid] = event
-                self.sup.broadcast(event, droppable=state in ("downloading", "web_runtime") and 0 < got < total)
+                self.sup.broadcast(event, droppable=state in ("downloading", "web_runtime", "preparing_shaders")
+                                   and 0 < got < total)
 
-        return self.store.install(gid, progress=progress, tag=tag, expected=expected)
+        game = self.store.install(gid, progress=progress, tag=tag, expected=expected)
+        try:
+            self.sup.prepare_shaders(gid, trigger="install", progress=progress)
+        except Exception as exc:  # noqa: BLE001
+            self.sup.events.write("prepare_failed", game=gid, trigger="install", reason="internal_error",
+                                  detail=repr(exc))
+        return game
 
     def worker(self, cmd, msg, conn, slots, *, local=False, before=None):
         gid = msg.get("id")
