@@ -45,6 +45,7 @@ class Page(Base):
         c = self.connect(games=[rec])
         c.open_game(rec["id"])
         c.on_sup({"reply_to": "game", "id": rec["id"], "ok": True, "game": dict(rec)})
+        self.open_details()
         return c
 
     def labels(self):
@@ -80,7 +81,7 @@ class StablePlayer(Page):
         self.assertNotIn("Latest release", facts, "it's the one installed")
         self.assertEqual(facts["Pre-release available"], "v1.1.0-beta.1")
         self.assertEqual(facts["Release channel"], "Stable (console default)")
-        self.assertEqual(self.labels(), ["Play", "Check for update", "Release channel", "Switch version",
+        self.assertEqual(self.labels(), ["Check for update", "Release channel", "Switch version",
                                          "Uninstall"])
 
     def test_release_channel_list_over_the_page(self):
@@ -174,6 +175,7 @@ class StablePlayer(Page):
         # A page whose record loses its releases closes its list.
         c.open_game(COMET)
         c.on_sup({"reply_to": "game", "id": COMET, "ok": True, "game": comet()})
+        self.open_details()
         self.to("Switch version")
         self.press("confirm")
         c.on_sup({"reply_to": "game", "id": COMET, "ok": True, "game": comet(releases=[])})
@@ -191,7 +193,7 @@ class StablePlayer(Page):
         self.assertEqual((st["status"], st["detail"]),
                          ("Stable release v1.0.0 is available.", "It's older than the installed pre-release."))
         self.assertEqual(self.facts()["Installed release"], "v1.1.0-beta.1 (Pre-release)")
-        self.assertEqual(self.labels()[1], "Install stable release")
+        self.assertEqual(self.labels()[0], "Install stable release")
         self.to("Install stable release")
         self.press("confirm")
         self.assertEqual(self.sup.last("update"), {"cmd": "update", "id": COMET})
@@ -239,6 +241,7 @@ class DefaultChannel(Page):
         c.open_game(COMET)
         c.on_sup({"reply_to": "game", "id": COMET, "ok": True, "game": comet(default_channel="stable")})
         self.assertEqual(c.default_channel, "stable")
+        self.open_details()
         self.to("Release channel")
         self.press("confirm")
         self.assertEqual(c.picker_view()["rows"][0]["label"], "Console default (Stable)")

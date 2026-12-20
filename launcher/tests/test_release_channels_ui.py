@@ -27,6 +27,7 @@ class ReleaseChannels(Base, unittest.TestCase):
         la = self.la
         la.open_game(gid)
         self.assertTrue(self.pump(lambda: "save" in (la.page_rec or {}) and la.page_rec.get("releases")))
+        self.open_details()
 
     def choose(self, label):
         """In the list over the page, up or down to label, and A."""
@@ -100,6 +101,8 @@ class ReleaseChannels(Base, unittest.TestCase):
         self.assertEqual(self.backend.views["pageStatus"]["status"], "Stable release v1.0.0 is available.")
         self.assertEqual(la.page_actions()[la.page_index()][0], "Install stable release")
         self.tap("b")
+        self.assertEqual((la.screen, la.page_details), ("game", False))
+        self.tap("b")
         self.assertEqual(la.screen, "home")
 
     def test_b_closes_the_list_and_not_the_page(self):
@@ -110,6 +113,8 @@ class ReleaseChannels(Base, unittest.TestCase):
         self.assertTrue(self.backend.views["picker"])
         self.tap("b")
         self.assertEqual((la.screen, la.picker, self.backend.views["picker"]), ("game", None, {}))
+        self.tap("b")
+        self.assertEqual((la.screen, la.page_details), ("game", False))
         self.tap("b")
         self.assertEqual(la.screen, "home")
 
@@ -134,6 +139,7 @@ class ReleaseChannels(Base, unittest.TestCase):
         # Comet, following the console, is offered its beta now.
         la.open_game(COMET)
         self.assertTrue(self.pump(lambda: (la.page_rec.get("update") or {}).get("prerelease")))
+        self.open_details()
         self.assertEqual(self.backend.views["pageStatus"]["status"], "Update available (v1.1.0-beta.1 · Pre-release).")
         facts = {f["label"]: f["value"] for f in self.backend.views["page"]["facts"]}
         self.assertEqual(facts["Release channel"], "Pre-releases (console default)")

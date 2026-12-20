@@ -111,6 +111,13 @@ class Base(unittest.TestCase):
         for a in actions:
             self.c.press(a, "pad0")
 
+    def open_details(self):
+        if self.c.page_actions()[0][1] != "details":
+            self.press("right")
+        self.assertEqual(self.c.page_actions()[self.c.page_index()][1], "details")
+        self.press("confirm")
+        self.assertTrue(self.c.page_details)
+
     def to_pair(self):
         """Settings' Controllers, on Pair a controller: A opens the pairing
         screen."""
@@ -306,9 +313,11 @@ class GitHubSearch(Base):
                           "games": [game(gid, slug.title(), "not_installed")]})
                 self.press("confirm")
                 self.assertEqual(self.sup.last("game"), {"cmd": "game", "id": gid, "request_id": c.page_request})
+                self.assertFalse(c.page_view()["qr"])
+                self.open_details()
                 self.assertEqual(c.page_view()["subtitle"], subtitle)
                 self.assertEqual(c.page_view()["qr"], qr.encode("https://github.com/studio/arcade"))
-                self.press("back")
+                self.press("back", "back")
 
     def test_repo_search_accepts_maximum_length_game_and_rejects_bad_paths(self):
         c = self.connect(games=[])
@@ -455,11 +464,11 @@ class DeveloperSupport(Base):
         c = self.c
         self.press("down")
         self.reply(self.link)
-        self.assertEqual(c.page_actions()[c.page_index()][1], "check_update")
-        self.assertEqual(c.page_index(), 2)
+        self.assertEqual(c.page_actions()[c.page_index()][1], "details")
+        self.assertEqual(c.page_index(), 1)
         self.assertNotIn("support", c.page_rec)
         self.assertNotIn("support", c.games[0])
-        self.press("up", "confirm")
+        self.press("down", "confirm")
         self.assertEqual(c.dialog_view()["qr"], qr.encode(self.link["url"]))
         self.press("confirm")
         self.assertEqual(c.page_sel, "support")
@@ -605,10 +614,10 @@ class DeveloperSupport(Base):
         c = self.c
         self.reply(self.link)
         c.state, c.game = "paused", self.gid
-        self.assertEqual(c.page_actions(), [("Resume", "resume")])
+        self.assertEqual(c.page_actions(), [("Resume", "resume"), ("Details", "details")])
         c.state, c.game = "idle", None
         c.on_sup({"event": "download", "id": self.gid, "state": "downloading"})
-        self.assertEqual(c.page_actions(), [])
+        self.assertEqual(c.page_actions(), [("Details", "details")])
         self.assertIsNone(c.page_support)
 
 
@@ -898,8 +907,11 @@ class GameInfo(Base):
         failure = {"id": gid, "state": "failed", "updating": True,
                    "error": {"kind": "rate_limited", "detail": "Try again at 10:00."}}
         c.on_sup({"reply_to": "library", "ok": True, "games": [installed], "downloads": {gid: failure}})
+        self.assertEqual(self.labels(), ["Play", "Details"])
+        self.assertEqual(c.page_status_view()["tone"], "bad")
+        self.open_details()
         self.assertEqual(c.page_status_view()["detail"], "Try again at 10:00.")
-        self.assertEqual(self.labels()[:2], ["Play", "Update"])
+        self.assertEqual(self.labels()[0], "Update")
         c.on_sup({"event": "download", "id": gid, "state": "downloading",
                   "updating": True, "got": 30, "total": 100, "rate": 10})
         self.assertEqual(c.page_status_view()["progress"], 0.3)
@@ -913,6 +925,8 @@ class GameInfo(Base):
             gid: {"id": gid, "state": "failed", "error": {"kind": "bad_archive", "detail": "Invalid release."}}}})
         self.assertTrue(c.empty_library())
         c.open_game(gid)
+        self.assertEqual(self.labels(), ["Install", "Details"])
+        self.open_details()
         self.assertEqual(c.page_status_view()["detail"], "Invalid release.")
         self.assertEqual(self.labels(), ["Install"])
 
@@ -942,7 +956,7 @@ class GameInfo(Base):
         c.on_sup({"event": "download", "id": "b2", "state": "downloading"})
         c.on_sup({"reply_to": "library", "ok": True, "games": GAMES})
         c.on_sup({"reply_to": "game", "id": "b2", "ok": True, "game": dict(GAMES[1])})
-        self.assertEqual(c.page_actions(), [])
+        self.assertEqual(c.page_actions(), [("Details", "details")])
         c.on_sup({"event": "download", "id": "b2", "state": "failed",
                   "error": {"detail": "Release download failed."}})
         self.assertEqual(c.toasts_said[-1], "Release download failed.")
@@ -953,24 +967,43 @@ class GameInfo(Base):
     def focused(self):
         return self.labels()[self.c.page_index()]
 
+    def test_details_round_trip_keeps_the_game_and_focus(self):
+        c = self.open("a1")
+        self.assertFalse(c.page_view()["details"])
+        self.assertEqual(self.labels(), ["Play", "Details"])
+        self.assertFalse(c.page_status_view()["status"])
+        self.open_details()
+        self.assertEqual(self.focused(), "Check for update")
+        self.press("down", "rb", "back")
+        self.assertEqual((c.screen, c.page, self.focused()), ("game", "a1", "Details"))
+        self.assertFalse(c.page_details)
+        self.assertEqual(c.detail_page, 0)
+        self.press("confirm")
+        self.assertTrue(c.page_details)
+        self.assertEqual(self.focused(), "Check for update")
+        self.press("back", "back")
+        self.assertEqual(c.screen, "home")
+
     def test_the_page_says_what_the_record_says(self):
         c = self.open("a1")
         c.on_sup({"reply_to": "game", "ok": True, "game": game(
             "a1", "Alpha", version="1.2", size=5_000_000, players=2,
             save={"state": "saved", "last_saved": None}, has_save=True)})
+        self.open_details()
         v, st = c.page_view(), c.page_status_view()
         self.assertEqual((v["name"], st["status"], st["tone"], st["icon"]), ("Alpha", "Ready to play.", "ok", ""))
         self.assertEqual([(f["label"], f["value"]) for f in v["facts"]], [
             ("Installed release", "1.2"), ("Size", "5.0 MB"), ("Players", "Up to 2 players"),
             ("Save data", "On this console")])
-        self.assertEqual(v["actions"], ["Play", "Check for update", "Clear save data", "Uninstall"])
+        self.assertEqual(v["actions"], ["Check for update", "Clear save data", "Uninstall"])
         self.assertEqual(v["focus"], 0)
         self.assertEqual(st["progress"], -2.0)
 
     def test_facts_it_doesnt_have_are_left_out(self):
-        """Never downloaded: nothing from the manifest is known, and no
-        Creator or Description, which the store doesn't keep."""
+        """A failed download may still have no catalog or manifest data."""
         c = self.open("d4")
+        self.assertFalse(c.page_view()["description"])
+        self.open_details()
         v, st = c.page_view(), c.page_status_view()
         self.assertEqual((st["status"], st["detail"], st["icon"]), (lib.ERRORS["not_found"], "HTTP 404", "bad"))
         self.assertEqual([fact["label"] for fact in v["facts"]], ["Last played"])
@@ -990,7 +1023,8 @@ class GameInfo(Base):
         rec = game("a1", "Alpha", internet=True)
         c.on_sup({"reply_to": "game", "ok": True, "game": rec})
         self.assertIn({"label": "Internet", "value": "Allowed"}, c.page_view()["facts"])
-        self.press("down", "down", "confirm")
+        self.open_details()
+        self.press("down", "confirm")
         self.assertEqual(self.sup.last("set_internet"), {"cmd": "set_internet", "id": "a1", "enabled": False})
         c.on_sup({"reply_to": "set_internet", "ok": True})
         c.on_sup({"reply_to": "game", "ok": True, "game": {**rec, "internet": False}})
@@ -1011,7 +1045,8 @@ class GameInfo(Base):
         self.assertIn({"label": "Downloads", "value": "2.0 MB"}, c.page_view()["facts"])
         # An entry-count limit can be exceeded entirely by zero-byte files.
         c.on_sup({"reply_to": "game", "ok": True, "game": {**rec, "data_bytes": 0}})
-        self.press("down", "down", "down", "confirm")
+        self.open_details()
+        self.press("down", "down", "confirm")
         self.assertEqual(c.dialog_view()["focus"], "no")
         self.assertIn("every player", c.dialog_view()["body"])
         self.press("confirm")
@@ -1029,10 +1064,11 @@ class GameInfo(Base):
                                                                save={"state": "saved"})})
         self.press("up")
         self.assertEqual(self.focused(), "Play")
-        self.press("down", "down", "down", "down", "down", "left", "right")
+        self.open_details()
+        self.press("down", "down", "down", "down", "left", "right")
         self.assertEqual(self.focused(), "Uninstall")
         self.assertEqual([(m["from"], m["to"]) for m in self.kinds("focus_moved") if m["screen"] == "game"],
-                         [(0, 1), (1, 2), (2, 3)])
+                         [(0, 1), (0, 1), (1, 2)])
 
     def test_progress(self):
         c = self.open("c3")
@@ -1042,6 +1078,7 @@ class GameInfo(Base):
         page = c.page_view()
         c.on_sup({"event": "download", "id": "c3", "state": "downloading", "got": 25, "total": 100})
         self.assertEqual(c.page_status_view()["progress"], 0.25)
+        self.assertEqual(c.page_status_view()["status"], "Downloading 25%")
         self.assertEqual(c.page_view(), page, "progress alone leaves the rest of the page as it was")
         self.assertEqual(next(t for t in c.all_tiles() if t["key"] == "game:c3")["progress"], 0.25)
 
@@ -1049,7 +1086,8 @@ class GameInfo(Base):
         c = self.open("a1")
         c.on_sup({"reply_to": "game", "ok": True, "game": game("a1", "Alpha", has_save=True,
                                                                save={"state": "saved"})})
-        self.press("down", "down")
+        self.open_details()
+        self.press("down")
         self.assertEqual(self.focused(), "Clear save data")
         self.press("confirm")
         d = c.dialog_view()
@@ -1058,14 +1096,15 @@ class GameInfo(Base):
         self.assertEqual(self.sup.last("clear_save"), {"cmd": "clear_save", "id": "a1"})
         c.on_sup({"reply_to": "clear_save", "ok": True})
         self.assertEqual((c.page_view()["actions"], c.toasts_said[-1]),
-                         (["Play", "Check for update", "Uninstall"], "Save data cleared."))
+                         (["Check for update", "Uninstall"], "Save data cleared."))
         self.assertEqual({f["label"]: f["value"] for f in c.page_view()["facts"]}["Save data"], "Cleared")
         self.assertEqual(self.focused(), "Uninstall", "the focus stays where it was")
 
 
     def test_delete_asks_first_then_closes_it(self):
         c = self.open("a1")
-        self.press("down", "down", "confirm")
+        self.open_details()
+        self.press("down", "confirm")
         self.assertEqual((c.dialog_view()["title"], c.dialog_view()["focus"]), ("Uninstall Alpha?", "no"))
         self.press("confirm")
         self.assertEqual((c.dialog_view(), c.screen), ({}, "game"), "A on Cancel keeps it")
@@ -1083,7 +1122,7 @@ class GameInfo(Base):
         c.open_game("a1")
         st = c.page_status_view()
         self.assertEqual((st["status"], st["icon"]), ("Suspended.", "pause"))
-        self.assertEqual(self.labels(), ["Resume"], "the rest is refused while it runs")
+        self.assertEqual(self.labels(), ["Resume", "Details"])
         self.press("confirm")
         self.assertEqual(self.sup.last("resume")["cmd"], "resume")
         self.assertEqual(self.kinds("resume_press")[-1]["source"], "game_info")
@@ -1106,8 +1145,9 @@ class GameInfo(Base):
 
     def test_check_update_and_apply_update_flow(self):
         c = self.open("a1")
-        self.assertEqual(self.labels(), ["Play", "Check for update", "Uninstall"])
-        self.press("down", "confirm")
+        self.open_details()
+        self.assertEqual(self.labels(), ["Check for update", "Uninstall"])
+        self.press("confirm")
         self.assertEqual(self.sup.last("check_update"), {"cmd": "check_update", "id": "a1"})
         c.on_sup({"reply_to": "check_update", "ok": True})
         c.on_sup({"event": "update_check", "id": "a1", "state": "checking",
@@ -1118,7 +1158,7 @@ class GameInfo(Base):
         c.on_sup({"event": "update_check", "id": "a1", "state": "available", "update": avail})
         self.assertEqual(c.page_status_view()["tone"], "accent")
         self.assertEqual(c.page_status_view()["status"], "Update available (2.0.0).")
-        self.assertEqual(self.labels(), ["Play", "Update", "Uninstall"])
+        self.assertEqual(self.labels(), ["Update", "Uninstall"])
 
         # Options menu exposes Update when available.
         self.assertEqual(c.option_items(("game", "a1")),
@@ -1134,7 +1174,7 @@ class GameInfo(Base):
                          [("Game info", "info")])
 
         # Navigating back to home and receiving completion shows Updated toast.
-        self.press("back")
+        self.press("back", "back")
         c.on_sup({"event": "download", "id": "a1", "state": "installed",
                   "got": 4_000_000, "total": 4_000_000, "updating": True})
         self.assertEqual(c.toasts_said[-1], "Updated Alpha.")
@@ -1146,6 +1186,8 @@ class GameInfo(Base):
         c.on_sup({"event": "update_check", "id": "a1", "update": {
             "state": "available", "version": "v1", "downgrade": True}})
         self.assertEqual(c.tile(key, c.game_rec("a1"))["badge"], "Update available")
+        self.assertEqual(c.page_status_view()["status"], "Older release available in Details.")
+        self.open_details()
         self.assertIn("Install older release", self.labels())
 
         c.close_game()
@@ -1156,6 +1198,7 @@ class GameInfo(Base):
 
         c.open_game("a1")
         c.on_sup({"event": "update_check", "id": "a1", "update": {"state": "up_to_date"}})
+        self.open_details()
         self.assertIn("Check for update", self.labels())
         c.close_game()
         self.assertEqual(c.tile(key, c.game_rec("a1"))["badge"], "")
@@ -1446,6 +1489,23 @@ class CoverArt(Base):
         self.assertEqual(c.tile(("game", "a1"), c.game_rec("a1"))["cover"], covers.cover("a1"))
 
 
+    def test_game_info_uses_the_shelf_art_before_the_preview_arrives(self):
+        c = self.connect(games=[])
+        gid = "github:studio/orbit/orbit"
+        c.discover = [game(gid, "Orbit", "not_installed", cover_ref="main")]
+        c.cover_pending.add((gid, "main"))
+        c.open_game(gid)
+        self.assertNotIn("image", c.page_view()["cover"])
+        c.on_sup(dict(reply_to="github_cover", ok=True, id=gid, ref="main", cover_file=self.art))
+        self.assertIn("image", c.page_view()["cover"])
+        c.close_game()
+        c.open_game(gid)
+        self.assertIn("image", c.page_view()["cover"])
+        c.close_game()
+        c.discover[0]["cover_ref"] = "next"
+        c.open_game(gid)
+        self.assertNotIn("image", c.page_view()["cover"])
+
     def test_game_info_shows_the_art_from_the_game_reply(self):
         c = self.connect()
         c.open_game("b2")
@@ -1555,9 +1615,11 @@ class Suspend(Base):
         c = self.suspended()
         self.press("start", "down", "confirm")  # Game info
         self.assertEqual((c.screen, c.page), ("game", "e5"))
-        self.assertEqual([label for label, _ in c.page_actions()], ["Resume"])
+        self.assertEqual([label for label, _ in c.page_actions()], ["Resume", "Details"])
         self.assertEqual(c.page_status_view()["status"], "Suspended.")
-        self.press("down", "confirm")
+        self.open_details()
+        self.assertEqual(c.page_actions(), [])
+        self.press("back", "left", "confirm")
         self.assertEqual(self.sup.cmds()[-1], "resume")
         for cmd in ("remove", "clear_save"):
             self.assertNotIn(cmd, self.sup.cmds())

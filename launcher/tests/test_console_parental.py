@@ -154,7 +154,7 @@ class Family(Base):
         self.assertEqual(c.option_items(("game", SAFE["id"])), [("Game info", "info")])
         c.open_game(SAFE["id"])
         self.assertFalse(c.page_view()["qr"] or c.page_view()["subtitle"])
-        self.assertEqual(c.page_view()["actions"], ["Play", "Content information"])
+        self.assertEqual(c.page_view()["actions"], ["Play", "Details", "Content information"])
         c.game_action("content")
         self.assertIn("Advertising — Moderate", c.parent_view()["lines"])
 
@@ -182,7 +182,7 @@ class Family(Base):
         self.assertEqual(c.page_view()["name"], "Orbit")
         self.reply("game", **dict(preview, request_id=c.page_request))
         self.assertFalse(c.page_support or c.page_view()["qr"])
-        self.assertEqual(c.page_view()["actions"], ["Play", "Content information"])
+        self.assertEqual(c.page_view()["actions"], ["Play", "Details", "Content information"])
 
     def test_stale_denial_does_not_consume_the_next_page_request(self):
         c = self.locked()
@@ -469,8 +469,9 @@ class Family(Base):
         c = self.c
         self.reply("library", games=[dict(SHARED)], parental=dict(enabled=False))
         c.open_game(SHARED["id"])
+        self.open_details()
         self.assertIn(("Allow internet", "set_internet"), c.page_actions())
-        self.press("down", "confirm")
+        self.press("confirm")
         self.assertEqual(self.sup.last("set_internet"), dict(cmd="set_internet", id=SHARED["id"], enabled=True))
         self.reply("set_internet", id=SHARED["id"], internet=True)
         self.assertIn(("Block internet", "set_internet"), c.page_actions())
@@ -488,7 +489,9 @@ class Family(Base):
                 self.assertEqual([s for s, _ in c.collections()], ["Library", "Local Dev"])
                 self.press("down", "start")
                 self.assertEqual(c.page_view()["subtitle"], "Local Dev")
-                self.assertEqual(c.page_view()["actions"], ["Play"])
+                self.assertEqual(c.page_view()["actions"], ["Play", "Details"])
+                self.open_details()
+                self.assertFalse(c.page_actions())
                 self.assertIn(dict(label="Internet", value="Blocked"), c.page_view()["facts"])
                 if end == "revoke":
                     c.on_sup(dict(event="parental", parental=LOCKED))
@@ -526,8 +529,9 @@ class Family(Base):
         c = self.c
         self.reply("library", games=[SHARED], parental=dict(OPEN, development=True))
         c.open_game(DEV["id"])
+        self.open_details()
         self.assertNotIn("Allow internet", c.page_view()["actions"])
-        self.press("confirm")
+        self.press("back", "left", "confirm")
         self.assertEqual(c.launch_cmd, dict(cmd="launch", game=DEV["id"]))
         c.on_sup(dict(event="parental", parental=OPEN))
         self.assertFalse(c.launch_cmd or c.page or c.page_rec)

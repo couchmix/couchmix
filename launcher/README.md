@@ -130,10 +130,15 @@ appears when a laptop pushes a game over SSH.
 Enter `owner/repo` in Search for all games in a public repository, or
 `owner/repo/slug` for one, including games outside the catalog. Submit a
 query with Start or the keyboard's Search button. Open a result to see
-the game, its release and a **View on GitHub** QR code that links to the
-repository. Install downloads the build for your console. The game page
-also shows updates, internet access, saved games and downloaded data.
-Uninstall preserves the profile's save.
+the cover, description, player count and time played when available.
+Use the D-pad to choose **Play**, **Install** or another action.
+**Install** downloads the build for your console.
+
+Choose **Game info → Details** for releases, updates, internet access,
+saved games, downloaded data and the **View on GitHub** QR code.
+Uninstall preserves the profile's save. Press B to return to the game
+overview. On either screen, LB and RB turn pages when a description
+or the list of details spans several pages.
 
 On eligible game pages, choose **Support developer** to show a separate
 QR code. Check the domain beside the code before opening the link on your
@@ -147,7 +152,7 @@ the developer withdraws a release. Choose Update in Options to install it.
 The console starts checking after one minute, spaces background requests ten
 minutes apart, and checks the oldest due game first. A single request checks
 all due games in the same repository. Each game becomes due again after
-eight hours. Game info can check sooner.
+eight hours. **Game info → Details → Check for update** checks sooner.
 
 A on an installed Home or Library tile starts the game. Options (+, Menu,
 Options or Start on the controller) opens the tile menu, which includes
@@ -268,8 +273,8 @@ separately before you choose games.
   confirm or B to cancel. Internet starts off even if the game requests
   it. The choice applies to all players, including after edits and while
   restrictions are lifted. With parental controls off, you can also
-  change the same setting in **Game info**. Projects outside this list
-  use their normal **Game info** internet setting.
+  change the same setting in **Game info → Details**. Projects outside
+  this list use their normal **Game info → Details** internet setting.
 - **Play once** allows one offline session with the active player’s saves.
   Home pauses and resumes the game. Quitting, changing profiles, sleep or
   restarting ends the exception. The console can’t tell who holds the
@@ -458,7 +463,7 @@ that wake while Home is open wait until you select **Players** or **Resume**.
 Reconnecting controllers keep their places. Restart the game to change an
 existing player’s profile.
 
-In **Game info**, **Clear save data** affects the active profile only.
+In **Game info → Details**, **Clear save data** affects the active profile only.
 **Clear shared data** removes the game’s shared records for everyone,
 including names the game may keep on leaderboards after a profile is
 deleted. Uninstalling the game preserves both kinds of save data.

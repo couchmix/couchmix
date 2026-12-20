@@ -8,11 +8,12 @@ Item {
     id: jacket
     property string source: ""
     property bool hasArtwork: false
+    property bool artOnly: false
     property bool shadeTitle: false
     property real detailOpacity: 1
     property int coverTick: 0
-    // Quantize raster size so Home (258), Library (266) and Game info (200)
-    // share one cached texture per game at 1080p and 720p.
+    // Home and Library share a texture. Only the selected game's large
+    // jacket needs a higher resolution in Game info.
     readonly property int rasterSide: width <= 0 ? 0
         : width <= 266 ? 266
         : width <= 400 ? 400
@@ -24,6 +25,8 @@ Item {
         return backend.coverSource(source, rasterSide)
     }
     readonly property bool artworkReady: hasArtwork && resolvedSource === source && img.status === Image.Ready
+    readonly property real paintedWidth: img.paintedWidth
+    readonly property real paintedHeight: img.paintedHeight
 
     Connections {
         target: backend
@@ -35,11 +38,12 @@ Item {
         id: img
         anchors.fill: parent
         source: jacket.resolvedSource
-        sourceSize: jacket.rasterSide > 0 ? Qt.size(jacket.rasterSide, jacket.rasterSide) : Qt.size(0, 0)
+        sourceSize: Qt.size(jacket.rasterSide, jacket.artOnly && !jacket.hasArtwork
+                            ? jacket.rasterSide * .75 : jacket.rasterSide)
         asynchronous: false
         cache: true
         smooth: true
-        fillMode: Image.Stretch
+        fillMode: Image.PreserveAspectFit
         visible: jacket.resolvedSource !== ""
     }
 

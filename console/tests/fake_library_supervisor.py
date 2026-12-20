@@ -86,6 +86,16 @@ def seed(kind):
     # "channels": the demo games and two with GitHub pre-releases.
     extra = [("comet", "Comet Dash", "installed"), ("sprout", "Sprout", "not_installed")] if kind == "channels" else []
     out = {}
+    descriptions = {
+        "probe": ("Pilot a tiny probe through a maze of planets. Use their gravity to slingshot past "
+                  "hazards and bring your samples home."),
+        "blocks": ("Build the tallest tower on the couch. Pass blocks to your teammates or race to "
+                   "knock down their towers before the buzzer."),
+        "comet": ("Race the sunrise across a crumbling comet. Chain jumps, skim the ice and find a "
+                  "faster route back to your ship."),
+        "lantern-keep": ("Light the lanterns of a sleeping castle. Each one reveals a secret passage, "
+                         "a hidden room or a ghost with a story to tell."),
+    }
     for i, (slug, name, state) in enumerate([
         ("probe", "Probe", "installed"), ("blocks", "Blocks Party", "installed"),
         ("hello-gl", "Hello GL", "installed"), ("starfield", "Starfield Racer", "downloading"),
@@ -97,6 +107,8 @@ def seed(kind):
         g = tile("example/" + slug, state)
         g.update(name=name, size=(i+1)*1_000_000, added=now-86400*(i+1),
                  players=4 if slug == "blocks" else 1)
+        if slug in descriptions:
+            g["description"] = descriptions[slug]
         if slug in ("probe", "hello-gl", "lantern-keep"):
             g.update(last_played=now-(i+1)*3600, playtime_s=12030)
             g["save"] = {"state": "saved", "last_saved": now-1200, "bytes": 4096}
@@ -179,7 +191,7 @@ class Fake:
 
     def summary(self, g):
         keep = ("id", "url", "repo", "source", "installable", "name", "version", "state", "size", "added", "players", "error", "unplayable",
-                "partial", "update_needed", "cover_file")
+                "partial", "update_needed", "cover_file", "description")
         out = {k: g[k] for k in keep if k in g}
         out.update({k: v for k, v in self.channel_fields(g).items() if k not in ("update", "releases")})
         p = self.mine(g)

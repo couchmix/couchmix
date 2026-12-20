@@ -297,17 +297,24 @@ class Headless(Driver, unittest.TestCase):
         finally:
             self.backend.refresh = orig_refresh
 
-        # Open a game page and return to Home: shelf delegates and cover textures stay intact.
+        # Game info loads just the selected game's larger jacket. Changing
+        # focus and returning to Home reuse the existing textures.
         self.tap("start")
         self.tap("b")
         la.open_game(la.games[0]["id"])
         self.assertTrue(self.pump(lambda: la.screen == "game"))
         self.draw()
+        self.assertGreaterEqual(self.item("pageCover").property("rasterSide"), self.item("pageCover").width())
+        page_requests = prov.requests
+        self.assertLessEqual(page_requests, base_requests + 1)
+        self.tap("down")
+        self.draw()
+        self.assertEqual(prov.requests, page_requests)
         self.tap("b")
         self.assertTrue(self.pump(lambda: la.screen == "home"))
         self.draw()
         self.assertEqual(self.continue_playing_tiles(), before)
-        self.assertEqual(prov.requests, base_requests)
+        self.assertEqual(prov.requests, page_requests)
 
     def test_settings_reuses_delegates_and_download_tick_keeps_discover_cover(self):
         la = self.ready()
@@ -1198,19 +1205,21 @@ Canvas {
             notes=[long + " " + long + " " + long, "players is 9 in the manifest"],
             has_save=True, save={"state": "saved", "last_saved": time.time()})
         on_screen("about")
+        self.open_details()
+        on_screen("about")
         details = on_screen("details")
         self.assertIn("Latest release", [it.property("text") for it, _ in details], "the facts are still there")
 
         la.page_rec = dict(la.page_rec, state="installed", error=None, internet=True, has_data=True)
         la.blocked.add(la.page)
-        self.assertEqual(len(la.page_actions()), 6)
-        la.page_idx, la.page_sel = 5, None
+        self.assertEqual(len(la.page_actions()), 5)
+        la.page_idx, la.page_sel = 4, None
         buttons = on_screen("buttons")
         labels = [it.property("text") for it, _ in buttons if it.property("text")]
         self.assertEqual(labels, [a[0] for a in la.page_actions()])
         boxes = sorted((self.box(it) for it in self.item("buttons").childItems()
                         if it.objectName() == "pageButton"), key=lambda b: b[1])
-        self.assertEqual(len(boxes), 6)
+        self.assertEqual(len(boxes), 5)
         self.assertTrue(all(a[3] <= b[1] for a, b in zip(boxes, boxes[1:])), f"buttons overlap: {boxes}")
         self.shot("game-most-buttons")
 

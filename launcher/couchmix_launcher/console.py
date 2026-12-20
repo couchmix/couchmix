@@ -224,6 +224,8 @@ SECTIONS = [("display", "Display"), ("sound", "Sound"), ("controllers", "Control
 # Rows in view at once, where a list can run long: it scrolls past them.
 PICKER_SHOWN = 7  # the TV's modes, in their picker (a TV can offer 44)
 GAME_PICKERS = ("channel", "version")  # the lists over Game info
+GAME_MANAGEMENT = {"check_update", "update", "itch_update", "channel", "version", "set_internet",
+                   "clear_save", "clear_shared_save", "clear_data", "remove"}
 PADS_SHOWN = 4  # the pads in Controllers, under Pair a controller and Change player order
 POWER_MENU = [("Restart", "reboot"), ("Shut down", "poweroff"), ("Cancel", "cancel")]
 POWER_CANCEL = 2  # the menu opens on Cancel
@@ -613,6 +615,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.support_timer = False
         self.page_sel = None  # the focused action, stable when its label changes
         self.page_idx = 0
+        self.page_details = False
+        self.detail_page = 0
         self.page_from = "home"  # where B on Game info goes
         self.background = "auto"
         self.wallpaper = DEFAULT_WALLPAPER
@@ -1785,6 +1789,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.page, self.page_rec = gid, dict(rec)
         self.page_identity = catalog_identity
         self.page_sel, self.page_idx = None, 0
+        self.page_details = False
+        self.detail_page = 0
         self.set_screen("game")
         if not self.send_game_cmd("game", gid):
             self.say(NOT_ANSWERING)
@@ -1838,13 +1844,13 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.support_timer = False
         self.check_support()
 
-    def page_actions(self):
+    def game_actions(self):
         rec = self.page_rec or {}
         extra = [("Content information", "content")] if "content_notes" in rec else []
         if ("game", self.page) == self.paused_key() and not self.resume_locked:
             if self.session_state and len(self.profiles) >= 2:
                 extra.insert(0, ("Players", "players"))
-            return [] if self.quitting() else [("Resume", "resume")] + extra
+            return [("Resume", "resume")] + extra
         acts = lib.actions(rec, self.downloads.get(self.page), support=bool(self.page_support))
         if not self.itch_pilot and self.page and self.page.startswith("itch:"):
             acts = [act for act in acts if not act[1].startswith("itch_") and act[1] != "check_update"]
@@ -1858,6 +1864,20 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             acts = [("Play anyway", "play") if cmd == "play" else (label, cmd) for label, cmd in acts]
         return acts
 
+    def page_actions(self):
+        """Only the visible actions can receive focus or be activated."""
+        if self.quitting() and self.paused_key() == ("game", self.page):
+            return []
+        acts = self.game_actions()
+        if self.page_details:
+            # Keep Install alongside the release controls so the selected
+            # channel and version are visible when installing a pre-release.
+            return [a for a in acts if a[1] in GAME_MANAGEMENT or a[1] == "download"]
+        main = [a for a in acts if a[1] not in GAME_MANAGEMENT]
+        # Keep the top pair in place as optional actions arrive.
+        main.insert(1, ("Details", "details"))
+        return main
+
     def page_index(self, acts=None):
         """The focused button. When it goes away (Clear save data, once
         cleared), focus stays where it was."""
@@ -1869,16 +1889,33 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         return self.page_idx
 
     def press_game(self, action):
-        """A column of buttons, as Settings' rows: up and down, no wrap."""
-        acts = self.page_actions()
+        """The overview has two columns. Details has one scrolling list."""
         if action == "back":
+            if self.page_details:
+                self.page_details = False
+                self.page_sel, self.page_idx = "details", 0
+                self.detail_page = 0
+                return
             return self.close_game()
+        if action in ("lb", "rb"):
+            # Only the layout knows how many lines or facts fit on screen.
+            self.detail_page += 1 if action == "rb" else -1
+            return
+        acts = self.page_actions()
         if not acts:
             return
         i = self.page_index(acts)
-        if action in ("up", "down"):
-            j = max(0, min(len(acts) - 1, i + (1 if action == "down" else -1)))
-            if j != i:
+        if action in ("up", "down", "left", "right"):
+            if action in ("left", "right"):
+                j = i + (1 if action == "right" else -1)
+                if self.page_details or j // 2 != i // 2:
+                    return
+            else:
+                step = 1 if self.page_details or len(acts) <= 2 else 2
+                j = i + (step if action == "down" else -step)
+                if j == len(acts) and i < len(acts) - 1:
+                    j -= 1  # The last row has only a left button.
+            if 0 <= j < len(acts):
                 self.page_sel, self.page_idx = acts[j][1], j
                 self.log("focus_moved", screen="game", **{"from": i, "to": j})
         elif action == "confirm":
@@ -1887,7 +1924,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def game_action(self, cmd):
         gid = self.page
-        if cmd.startswith("itch_"):
+        if cmd == "details":
+            self.page_details = True
+            self.page_sel, self.page_idx = None, 0
+            self.detail_page = 0
+        elif cmd.startswith("itch_"):
             self.start_itch(cmd[5:])
         elif cmd == "content":
             self.open_review("info", game=self.page_rec)
@@ -3407,7 +3448,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             text = f"{self.title_of(msg)} {REASONS.get(reason, reason or 'stopped')}."
         if reason not in QUIET_ENDS and not self.report_failure(msg, text):
             if reason == "data_too_large" and msg.get("game"):
-                text += " Choose Clear downloaded data in Game info to free space."
+                text += " Open Details in Game info and choose Clear downloaded data to free space."
             if msg.get("detail") and reason not in ("web_runtime_offline", "repeated_failures"):
                 text += f" ({safe(msg['detail'], 120)})"
             self.say(text)
@@ -3810,6 +3851,19 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return {"tone": "bad", "status": "It kept failing, so it was blocked. Play anyway tries again.",
                     "icon": "bad", "detail": "", "progress": -2.0}
         tone, sentence, detail, frac = lib.status(rec, dl)
+        if not self.page_details:
+            # The primary button already says Play or Install. Keep problems
+            # and live progress here, with diagnostic text in Details.
+            detail = None
+            if tone == "ok" or (tone == "dim" and rec.get("installable") is not False):
+                sentence = ""
+            elif st == "downloading" and dl:
+                sentence = "Getting ready to play…" if dl.get("state") == "web_runtime" else lib.row_status(dl)
+            elif tone == "accent":
+                older = lib.downgrade_words(rec, lib.update_info(rec))
+                sentence = "Older release available in Details." if older else "Update available in Details."
+            elif tone == "dim" and rec.get("latest_prerelease_tag") and rec.get("release_status") != "unsupported_arch":
+                sentence = "Only a pre-release is available. See Details."
         if not self.restricted and self.page.startswith("itch:") and rec.get("itch_note") and frac is None:
             detail = rec["itch_note"]
         icon = {"busy": "busy", "bad": "bad"}.get(tone, "")
@@ -3841,19 +3895,24 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                  ("Size", lib.size_text(rec, dl)), ("Players", lib.players_text(rec)),
                  ("Played", lib.playtime_text(rec)), ("Last played", lib.last_played_text(rec)),
                  ("Save data", lib.save_fact(rec))]
+        listing = ""
         if self.page.startswith("itch:"):
             project = rec.get("project")
             url = destination(project)
             prefix = "itch.io · Unlisted project" if rec.get("direct") else "itch.io"
             subtitle = f"{prefix} · {url[8:]}" if url else prefix
+            listing = subtitle if not self.restricted else ""
             if installed:
                 edition = "Demo" if rec.get("edition") == "demo" else "Full game"
                 facts.insert(0, ("Installed edition", edition))
                 facts.insert(1, ("Platform", rec.get("target")))
             elif rec.get("price") and "buy" in rec.get("itch_actions", []):
                 facts.insert(0, ("itch.io price", rec["price"]))
+                if listing:
+                    listing += f" · {rec['price']}"
             if rec.get("direct") and not self.restricted:
                 facts.insert(0, ("Project", "Unlisted · Check the creator before continuing."))
+                listing += " · Check the creator before continuing."
         if self.restricted:
             if not rec.get("shared_dev"):
                 repo = subtitle = ""
@@ -3869,14 +3928,26 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             facts.append(("Downloads", lib.fmt_size(rec["data_bytes"])))
         acts = self.page_actions()
         page_notes = [safe(n, 300) for n in lib.notes(rec, include_hardware=False)]
+        # Mark the short facts shown alongside the title. Keep their display
+        # strings here along with the other rows, independent of the layout.
+        highlights = {"Size": "storage", "Players": "pad", "Played": "clock"}
+        rows = []
+        for label, value in facts:
+            if value not in missing:
+                row = {"label": label, "value": safe(value, 300)}
+                if label in highlights:
+                    row["icon"] = highlights[label]
+                rows.append(row)
         return {
             "name": safe(lib.display_name(rec), 200), "cover": cover_view(self.page, rec.get("cover_file")),
             "subtitle": safe(subtitle), "disclosure": ONLINE_NOTE if online and rec.get("multi_profile") else "",
-            "qr": repo_qr(repo) if repo and repo.isascii() and len(repo) <= 140 else {},
-            "description": safe(rec.get("description") or "", 300),
-            "facts": [{"label": k, "value": safe(v, 300)} for k, v in facts if v not in missing],
+            "qr": repo_qr(repo) if self.page_details and repo and repo.isascii() and len(repo) <= 140 else {},
+            "description": safe(rec.get("description") or "", 2000).strip(),
+            "listing": safe(listing), "details": self.page_details, "back": self.glyph("B"),
+            "facts": rows,
+            "detailPage": self.detail_page, "previous": self.glyph("LB"), "next": self.glyph("RB"),
             "notes": page_notes, "hardwareNote": safe(" ".join(lib.hardware_warnings(rec)), 300),
-            "actions": [a[0] for a in acts], "focus": self.page_index(acts),
+            "actions": [a[0] for a in acts], "commands": [a[1] for a in acts], "focus": self.page_index(acts),
         }
 
     @staticmethod

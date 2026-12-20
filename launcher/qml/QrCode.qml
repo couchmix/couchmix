@@ -25,8 +25,8 @@ Rectangle {
         onPaint: {
             const ctx = getContext("2d")
             ctx.reset()
-            ctx.fillStyle = "#ffffff"
-            ctx.fillRect(0, 0, width, height)
+            // The backing rectangle supplies the white quiet zone and corners.
+            ctx.clearRect(0, 0, width, height)
             const n = box.count
             const mods = box.modules
             if (!n || !mods || mods.length < n * n) return

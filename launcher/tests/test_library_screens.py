@@ -306,24 +306,25 @@ class GameInfo(Base, unittest.TestCase):
             self.fake.support[gid] = {"host": host, "url": url, "expires_at": int(time.time()) + 600}
         self.open("Comet Dash")
         self.assertTrue(self.pump(lambda: la.page_support))
-        self.assertEqual(la.page_actions()[:2], [("Play", "play"), ("Support developer", "support")])
+        self.assertEqual(la.page_actions(), [("Play", "play"), ("Details", "details"),
+                                             ("Support developer", "support")])
         self.assertEqual(la.page_index(), 0)
         self.draw()
-        self.assertTrue(self.item("repoQr").isVisible())
+        self.assertFalse(self.item("repoQr").isVisible())
         self.on_screen("buttons")
         self.both("game-info-support")
-        width = self.item("details").width()
+        width = self.item("buttons").width()
         self.tap_to("Support developer")
         self.tap("a")
         self.assertFalse(self.item("repoQr").isVisible())
-        self.assertEqual(self.item("details").width(), width)
+        self.assertEqual(self.item("buttons").width(), width)
         self.assertTrue(self.item("supportQr").isVisible())
         self.assertEqual(self.item("supportHost").property("text"), host)
         self.assertEqual(self.item("supportGame").property("text"), "Comet Dash")
         self.assertEqual(self.backend.views["dialog"]["qr"], console.qr.encode(url))
         self.both("support-developer")
         self.tap("b")
-        self.assertTrue(self.item("repoQr").isVisible())
+        self.assertFalse(self.item("repoQr").isVisible())
         self.assertEqual(la.page_actions()[la.page_index()][1], "support")
         with self.fake.lock:
             host = ".".join(["w" * 62] * 4)
@@ -347,7 +348,7 @@ class GameInfo(Base, unittest.TestCase):
             self.fake.broadcast({"event": "catalog_changed", "catalog_generation": self.fake.catalog_generation})
         self.assertTrue(self.pump(lambda: not la.support_open and not la.pending["game"]))
         self.assertEqual(la.page_index(), 0)
-        self.assertTrue(self.item("repoQr").isVisible())
+        self.assertFalse(self.item("repoQr").isVisible())
         self.assertNotIn("Support developer", self.backend.views["page"]["actions"])
 
     def test_hardware_note_stays_visible_on_a_full_game_page(self):
@@ -361,30 +362,132 @@ class GameInfo(Base, unittest.TestCase):
         self.assertEqual(drawn[0][0].property("text"), warning)
         self.assertIn("Play", self.backend.views["page"]["actions"])
 
-    def test_header_cover_and_actions_share_a_left_edge(self):
-        self.start(seed="design")
-        self.open("Mansion")
-        self.look("light")
-        for height in (720, 1080):
-            self.view.resize(height * 16 // 9, height)
-            for action in ("up", "down"):
+    def test_overview_prioritizes_the_game_and_keeps_management_in_details(self):
+        la = self.start()
+        self.open("Blocks Party")
+        for width, height in ((1280, 720), (1920, 1080)):
+            self.view.resize(width, height)
+            self.draw()
+            self.assertEqual(la.page_view()["actions"], ["Play", "Details"])
+            self.assertFalse(self.item("repoQr").isVisible())
+            self.assertFalse(self.item("pageSubtitle").isVisible())
+            self.assertFalse(self.item("details").isVisible())
+            self.assertFalse(self.item("backToGame").isVisible())
+            self.assertFalse(self.item("pageState").isVisible())
+            labels = [it.property("text") for it, _ in self.on_screen("about", (width, height))]
+            self.assertIn("Up to 4 players", labels)
+            self.assertIn(la.page_rec["description"], labels)
+            self.assertNotIn(lib.size_text(la.page_rec), labels)
+            cover = self.item("pageCover")
+            self.assertGreater(cover.property("paintedWidth"), width * .40)
+            self.assertLess(self.box(cover)[2], self.box(self.item("pageName"))[0])
+            self.assertLess(self.box(self.item("gameDescription"))[3], self.box(self.item("buttons"))[1])
+            first, second = self.under("buttons", "pageButton")
+            self.assertLess(self.box(first)[2], self.box(second)[0])
+            self.open_details()
+            self.draw()
+            self.assertTrue(self.item("details").isVisible())
+            self.assertFalse(self.item("gameDescription").isVisible())
+            hint = self.item("backToGame")
+            self.assertTrue(hint.isVisible())
+            _, top, right, bottom = self.box(hint)
+            self.assertAlmostEqual(right, self.box(self.item("pageName"))[2], delta=1)
+            self.assertTrue(height * .9 < bottom < height)
+            for section in ("buttons", "details"):
+                self.assertLess(self.box(self.item(section))[3], top)
+            self.assertIn("Uninstall", la.page_view()["actions"])
+            self.tap("b")
+            self.assertEqual(la.page_actions()[la.page_index()][1], "details")
+            self.tap("left")
+
+    def test_long_description_pages_in_whole_lines_without_moving_focus(self):
+        la = self.start()
+        self.open("Probe")
+        la.page_rec.update(description="A surprisingly long game description. " * 48 + "The end.")
+        self.view.resize(1280, 720)
+        self.on_screen("about", (1280, 720))
+        pager, text = self.item("descriptionPager"), self.item("gameDescription")
+        self.assertTrue(pager.isVisible())
+        self.assertTrue(text.property("text").endswith("The end."))
+        self.assertGreater(pager.property("pages"), 1)
+        self.tap("rb")
+        self.draw()
+        self.assertEqual(pager.property("current"), 1)
+        self.assertLess(text.y(), 0)
+        self.assertAlmostEqual(text.y() % text.property("lineHeight"), 0)
+        self.tap("lb", 2)
+        self.draw()
+        self.assertEqual(pager.property("current"), pager.property("pages") - 1)
+        self.assertLessEqual(self.box(text)[3], self.box(pager)[1])
+        self.assertEqual(la.page_index(), 0)
+        self.open_details()
+        self.assertEqual(la.detail_page, 0)
+
+    def test_game_jacket_and_action_columns_at_both_tv_sizes(self):
+        la = self.start()
+        self.open("Probe")
+        la.page_rec.update(players=8, playtime_s=30, size=3_000_000_000_000)
+        self.open_details()
+        for width, height in ((1280, 720), (1920, 1080)):
+            self.view.resize(width, height)
+            for action in ("down", "up"):
                 self.tap(action)
-                frame = self.draw()
-                cover_left = round(self.box(self.item("pageCover"))[0])
-                self.assertEqual(cover_left, frame.width() // 16)
-                buttons = self.under("buttons", "pageButton")
-                self.assertEqual(len(buttons), 4)
-                self.assertEqual(round(self.box(self.item("wordmark"))[0]), cover_left)
-                for item in buttons:
-                    _, top, _, bottom = self.box(item)
-                    # Scan nearby columns for the first visible stroke, including
-                    # the side bearing of the glyph and the live focus transform.
-                    ink = item.property("labelColor").red()
-                    first_ink = next((x for x in range(cover_left - 15, cover_left + 40)
-                                      if any(abs(frame.pixelColor(x, y).red() - ink) < 8
-                                             for y in range(round(top) + 2, round(bottom) - 1))), None)
-                    self.assertIsNotNone(first_ink, item.objectName())
-                    self.assertAlmostEqual(first_ink, cover_left, delta=1, msg=item.objectName())
+                self.draw()
+                left, _, right, bottom = self.box(self.item("pageCover"))
+                self.assertEqual(round(left), width // 16)
+                self.assertEqual(round(self.box(self.item("wordmark"))[0]), round(left))
+                self.assertGreaterEqual(right - left, width * .3)
+                qr = self.box(self.item("repoQr"))
+                self.assertTrue(left < qr[0] < qr[2] <= right and bottom < qr[1] < qr[3] < height)
+                title = self.box(self.item("pageName"))
+                self.assertGreater(title[0], right)
+                self.assertLessEqual(self.box(self.item("gameHighlights"))[2], title[2] + 1)
+                self.assertEqual(self.box(self.item("buttons"))[0], title[0])
+                labels = self.under("buttons", "pageActionLabel")
+                self.assertEqual(len(labels), 4)
+                for label in labels:
+                    self.assertAlmostEqual(self.box(label)[0], self.box(labels[0])[0], delta=1)
+                self.assertLess(max(self.box(b)[2] for b in self.under("buttons", "pageButton")),
+                                self.box(self.item("details"))[0])
+            self.assert_qr("https://github.com/example/probe")
+
+    def test_long_action_list_and_fact_pages_are_independently_reachable(self):
+        la = self.start(seed="channels")
+        self.open("Comet Dash")
+        la.page_rec.update(
+            description="Jump to the next planet. " * 6, has_shared_save=True, has_data=True, data_bytes=999,
+            save={"state": "saved"}, content_notes=[], internet=True, multi_profile=True,
+            hardware_compat={"status": "warn", "warnings": ["Made for faster consoles."]},
+            notes=["First note.", "Last note."])
+        self.open_details()
+        self.view.resize(1280, 720)
+        self.draw()
+        actions = la.page_actions()
+        self.assertGreater(len(actions), self.item("buttons").property("capacity"))
+        for index, (label, _) in enumerate(actions):
+            if index:
+                self.tap("down")
+            buttons = [b for b in self.under("buttons", "pageButton") if b.isVisible()]
+            focused = [b for b in buttons if b.property("focused")]
+            self.assertEqual([b.property("index") for b in focused], [index], label)
+            self.assertGreaterEqual(focused[0].height(), 40)
+        self.on_screen("buttons", (1280, 720))
+        self.assertTrue(self.item("detailPager").isVisible())
+        pager, back = self.box(self.item("detailPager")), self.box(self.item("backToGame"))
+        self.assertLess(pager[2], back[0])
+        self.assertAlmostEqual(pager[3], back[3], delta=1)
+        seen = set()
+        for _ in range(self.item("details").property("pages")):
+            seen.update(it.property("text") for it, _ in self.on_screen("details", (1280, 720)))
+            self.tap("rb")
+        self.assertTrue({"Installed release", "Downloads", "Last note."} <= seen)
+        self.assertEqual(self.item("details").property("current"), 0)
+        self.tap("lb")
+        self.assertEqual(self.item("details").property("current"), self.item("details").property("pages") - 1)
+        self.assertEqual(la.page_index(), len(actions) - 1)
+        self.tap("b", 2)
+        self.open("Comet Dash")
+        self.assertEqual(la.detail_page, 0)
 
     def test_game_page_shares_the_home_background_and_flat_is_solid(self):
         la = self.start(seed="design")
@@ -413,18 +516,27 @@ class GameInfo(Base, unittest.TestCase):
             values = [f["value"] for f in v["facts"]]
             self.assertFalse({"Creator", "Description", "Details"} & {f["label"] for f in v["facts"]}, name)
             self.assertFalse({lib.NOT_PROVIDED, lib.NOT_KNOWN} & set(values), name)
+            self.assertNotIn("Uninstall", v["actions"], name)
+            self.on_screen("about")
+            self.on_screen("buttons")
+            self.both("game-info-" + name.split()[0].lower())
+            self.open_details()
+            v = self.backend.views["page"]
             if la.page_rec["state"] in ("installed", "unplayable"):
                 self.assertIn("Uninstall", v["actions"], name)
-            for part in ("about", "details", *(("buttons",) if v["actions"] else ())):
-                self.on_screen(part)
+            self.on_screen("about")
+            self.on_screen("details")
+            if v["actions"]:
+                self.on_screen("buttons")
             drawn = [it.property("text") for it, _ in self.drawn(self.item("buttons")) if it.property("text")]
             self.assertEqual(drawn, v["actions"], name)
-            self.both("game-info-" + name.split()[0].lower())
+            self.both("game-details-" + name.split()[0].lower())
             la.close_game()
-        # Installed, with a save: Play first, its save's age.
         self.open("Probe")
+        self.assertEqual(self.backend.views["page"]["actions"], ["Play", "Details"])
+        self.open_details()
         self.assertEqual(self.backend.views["page"]["actions"],
-                         ["Play", "Check for update", "Block internet", "Clear save data", "Uninstall"])
+                         ["Check for update", "Block internet", "Clear save data", "Uninstall"])
         facts = {f["label"]: f["value"] for f in self.backend.views["page"]["facts"]}
         self.assertEqual(facts["Save data"], "Last written 20 minutes ago")
 
@@ -435,6 +547,7 @@ class GameInfo(Base, unittest.TestCase):
             self.fake.games[gid]["data_bytes"] = 2_000_000
         self.fake.changed()
         self.assertTrue(self.pump(lambda: la.page_rec.get("has_data")))
+        self.open_details()
         self.tap_to("Block internet")
         self.tap("a")
         self.assertTrue(self.pump(lambda: la.page_rec.get("internet") is False))
@@ -466,7 +579,7 @@ class GameInfo(Base, unittest.TestCase):
         self.open("Lantern Keep")
         self.tap("a")  # Install
         self.assertTrue(self.pump(lambda: (la.downloads.get(la.page) or {}).get("state") == "downloading"))
-        self.assertEqual(la.page_actions(), [])
+        self.assertEqual(la.page_actions(), [("Details", "details")])
         self.assertEqual(self.backend.views["pageStatus"]["icon"], "busy")
         self.both("game-info-downloading")
         self.assertTrue(self.pump(lambda: la.page_rec.get("state") == "installed", timeout=15))
@@ -504,13 +617,18 @@ class At720p(Base, unittest.TestCase):
         la = self.start()
         self.view.resize(1280, 720)
         la.open_all()
+        self.assertTrue(self.pump(lambda: self.drawn(self.item("allView"))))
         self.on_screen("allView", (1280, 720))
         self.shot("all-games-1280x720")
         la.open_game(next(g["id"] for g in la.games if g.get("name") == "Blocks Party"))
         self.assertTrue(self.pump(lambda: "save" in (la.page_rec or {})))
-        for part in ("about", "buttons", "details"):
+        for part in ("about", "buttons"):
             self.on_screen(part, (1280, 720))
         self.shot("game-info-1280x720")
+        self.open_details()
+        for part in ("about", "buttons", "details"):
+            self.on_screen(part, (1280, 720))
+        self.shot("game-details-1280x720")
         la.close_game()
         la.start_search(repo=True)
         self.draw()
@@ -596,6 +714,32 @@ class CoverArt(Base, unittest.TestCase):
         self.pump(timeout=.35)
         tile = next(it for it in self.under("homeShelfFeed", "shelfTile") if it.property("name") == "Orbit")
         self.assertTrue(self.art_on(tile))
+
+    def test_wide_art_is_fitted_only_on_the_game_page(self):
+        from PySide6.QtGui import QColor, QImage
+
+        la = self.start("design")
+        path = os.path.join(self.tmp, "wide.png")
+        wide = QImage(200, 100, QImage.Format.Format_RGB32)
+        wide.fill(QColor(self.ART))
+        self.assertTrue(wide.save(path))
+        self.fake_call({"cmd": "fake", "op": "cover", "id": "breakout", "file": path})
+        self.assertTrue(self.pump(lambda: la.game_rec("breakout").get("cover_file") == path))
+        tile = self.tile_named("Breakout")
+        self.assertTrue(self.art_on(tile))
+
+        # At this size both images use the same 266 px raster bucket.
+        # A cached square tile must not replace the uncropped 2:1 cover.
+        self.view.resize(624, 351)
+        la.open_game("breakout")
+        cover = self.item("pageCover")
+        self.assertTrue(self.pump(lambda: cover.property("artworkReady")))
+        frame = self.draw()
+        left, top, right, bottom = self.box(cover)
+        mid = round((left + right) / 2)
+        for fraction in (.2, .3, .7, .8):
+            pixel = frame.pixelColor(mid, round(top + (bottom - top) * fraction))
+            self.assertEqual(pixel.name() == self.ART, .25 < fraction < .75)
 
     def test_a_library_games_cover_on_its_tile_its_page_and_the_starting_screen(self):
         la = self.start("design")

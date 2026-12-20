@@ -173,6 +173,8 @@ class LauncherMenus(Console):
                 self.cover_pending.discard(key)
                 # Missing artwork is also cached; don't retry it on every repaint.
                 self.cover_cache[key] = (msg.get("cover_file") if msg.get("ok") else None, self.clock())
+                if self.page_rec and key == (self.page, self.page_rec.get("cover_ref")):
+                    self.page_rec = self.with_cover(self.page_rec)
                 while len(self.cover_cache) > 128:
                     self.cover_cache.popitem(last=False)
             return
@@ -243,7 +245,8 @@ class LauncherMenus(Console):
         rec = super().game_rec(gid)
         if rec:
             return rec
-        return next((g for group in (self.search_results, self.discover) for g in group if g["id"] == gid), None)
+        listing = next((g for group in (self.search_results, self.discover) for g in group if g["id"] == gid), None)
+        return self.with_cover(listing)
 
     def press_bar(self, action):
         if action in ("left", "right"):
@@ -341,20 +344,22 @@ class LauncherMenus(Console):
             return ""
         return self.safe_text(f"{source} · {creator}" if creator else source, 100)
 
+    def with_cover(self, rec, *, request=False):
+        """Use the same cached artwork on the shelf and its game page."""
+        if not rec or rec.get("cover_file") or not isinstance(rec.get("cover_ref"), str):
+            return rec
+        cover = rec["id"], rec["cover_ref"]
+        cached = self.cover_cache.get(cover)
+        if cached and self.clock() - cached[1] < 600:
+            self.cover_cache.move_to_end(cover)
+            return {**rec, "cover_file": cached[0]}
+        if (request and not self.restricted and self.sup.up and len(self.cover_pending) < 4
+                and cover not in self.cover_pending and self.sup.send(cmd="github_cover", id=cover[0], ref=cover[1])):
+            self.cover_pending.add(cover)
+        return rec
+
     def cards(self, entries, covers_visible=False):
-        cards = []
-        for key, rec in entries:
-            if rec and not rec.get("cover_file") and isinstance(rec.get("cover_ref"), str):
-                cover = rec["id"], rec["cover_ref"]
-                cached = self.cover_cache.get(cover)
-                if cached and self.clock() - cached[1] < 600:
-                    self.cover_cache.move_to_end(cover)
-                    rec = {**rec, "cover_file": cached[0]}
-                elif (not self.restricted and covers_visible and self.sup.up and len(self.cover_pending) < 4 and cover not in self.cover_pending
-                      and self.sup.send(cmd="github_cover", id=cover[0], ref=cover[1])):
-                    self.cover_pending.add(cover)
-            cards.append(self.tile(key, rec))
-        return cards
+        return [self.tile(key, self.with_cover(rec, request=covers_visible)) for key, rec in entries]
 
     def shelf_hint(self, title, entry, card):
         """Describe what confirm and Start do on this shelf for the active pad."""

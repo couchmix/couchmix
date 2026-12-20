@@ -17,18 +17,23 @@ class GitHubGame(Base, unittest.TestCase):
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.page == gid and c.page_rec.get("latest_tag")))
         self.draw()
+        self.assertFalse(self.item("repoQr").isVisible())
+        self.open_details()
         self.assertTrue(self.item("repoQr").isVisible())
         self.assertEqual(self.item("pageSubtitle").property("text"), "studio/asteroids")
         self.assertEqual(c.page_actions(), [("Install", "download")])
+        self.tap("b")
+        self.tap_to("Install")
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.page_rec.get("state") == "installed", timeout=10))
+        self.open_details()
         self.tap_to("Check for update")
         self.tap("a")
         self.assertTrue(self.pump(lambda: ("Update", "update") in c.page_actions()))
         self.tap_to("Update")
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.page_rec.get("tag") == "1.1", timeout=10))
-        self.tap("b")
+        self.tap("b", 2)
         self.assertEqual(c.screen, "search")
 
 
@@ -174,7 +179,8 @@ class NativeLibrary(Base, unittest.TestCase):
             self.assertEqual(self.backend.views["dialog"]["qr"], qr.encode(url))
             self.assert_qr(url)
 
-        actions = [("Install", "download"), ("Support developer", "support"), ("Content information", "content")]
+        actions = [("Install", "download"), ("Details", "details"),
+                   ("Support developer", "support"), ("Content information", "content")]
         self.assertEqual(c.page_actions(), actions)
         self.tap("down")
         self.tap("a")
@@ -200,8 +206,11 @@ class NativeLibrary(Base, unittest.TestCase):
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.page == gid and c.page_rec.get("latest_tag") == "v1"))
         self.draw()
+        self.open_details()
         self.assertEqual(self.item("pageSubtitle").property("text"), "studio/arcade/hop")
         self.assertTrue(self.item("repoQr").isVisible())
+        self.tap("b")
+        self.tap_to("Install")
         self.assertEqual(c.page_actions(), actions)
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.page_rec.get("state") == "installed" and c.known(gid), timeout=10))

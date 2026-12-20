@@ -194,6 +194,7 @@ class Players(Base):
         self.assertFalse(c.page_rec.get("has_save") or c.page_rec.get("has_shared_save"))
         c.on_sup(dict(event="saved", game=GAME["id"], profiles=[], shared=True))
         self.assertFalse(c.page_rec.get("has_save"))
+        self.open_details()
         self.assertIn(("Clear shared data", "clear_shared_save"), c.page_actions())
         c.on_sup(dict(event="saved", game=GAME["id"], profiles=["sam"], shared=False))
         c.game_action("clear_shared_save")

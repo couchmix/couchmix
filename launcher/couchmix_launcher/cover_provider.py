@@ -75,7 +75,8 @@ def render_procedural_cover(gid, width, height):
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.fillRect(0, 0, w, h, QColor(spec["bg"]))
     painter.save()
-    painter.scale(w / 400.0, h / 400.0)
+    # The overview uses just the three illustrated rows of the square tile.
+    painter.scale(w / 400.0, h / (300.0 if h < w else 400.0))
     for shape in spec["shapes"]:
         _draw_shape(painter, shape)
     painter.restore()
@@ -91,7 +92,7 @@ def sample_corners(src):
     return tiny.pixelColor(0, 0).name(), tiny.pixelColor(1, 1).name()
 
 
-def render_file_cover(path, width, height):
+def render_file_cover(path, width, height, *, jacket=False):
     """Load, scale, and round a local cover file. Returns (QImage, corners) or (None, None)."""
     src = QImage(path)
     if src.isNull():
@@ -99,14 +100,15 @@ def render_file_cover(path, width, height):
     corners = sample_corners(src)
     w = max(1, int(width))
     h = max(1, int(height))
+    aspect = Qt.AspectRatioMode.KeepAspectRatio if jacket else Qt.AspectRatioMode.IgnoreAspectRatio
+    scaled = src.scaled(w, h, aspect, Qt.TransformationMode.SmoothTransformation)
+    w, h = scaled.width(), scaled.height()
     img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     img.fill(Qt.GlobalColor.transparent)
     painter = QPainter(img)
     painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
     painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
     painter.fillRect(0, 0, w, h, QColor("#161820"))
-    scaled = src.scaled(w, h, Qt.AspectRatioMode.IgnoreAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation)
     painter.drawImage(0, 0, scaled)
     _clip_rounded_corners(painter, w, h)
     painter.end()
@@ -122,10 +124,10 @@ class CoverLoader(QObject):
         super().__init__(parent)
         self._max_cached = max_cached
         self._lock = threading.Lock()
-        self._ready = OrderedDict()  # (path, mtime_ns, side) -> QImage
+        self._ready = OrderedDict()  # (path, mtime_ns, side, jacket) -> QImage
         self._corners = OrderedDict()  # (path, mtime_ns) -> (first_hex, second_hex)
         self._failed = set()  # (path, mtime_ns)
-        self._pending = set()  # (path, mtime_ns, side)
+        self._pending = set()  # (path, mtime_ns, side, jacket)
         self._queue = queue.Queue()
         self._closed = False
         self._worker = None
@@ -140,13 +142,13 @@ class CoverLoader(QObject):
             job = self._queue.get()
             if job is None:
                 return
-            path, mtime_ns, side = job
+            path, mtime_ns, side, jacket = job
             if side == 0:
                 src = QImage(path)
                 img = None
                 corners = sample_corners(src) if not src.isNull() else None
             else:
-                img, corners = render_file_cover(path, side, side)
+                img, corners = render_file_cover(path, side, side, jacket=jacket)
             notify = False
             with self._lock:
                 self._pending.discard(job)
@@ -173,13 +175,13 @@ class CoverLoader(QObject):
 
     def resolve_source(self, source, side):
         """Return source if ready (or procedural); otherwise enqueue decode and return fallback."""
-        if not source or not source.startswith("image://cover/file/"):
+        if not source or not source.startswith(("image://cover/file/", "image://cover/jacket/")):
             return source
         img_id = source[len("image://cover/"):]
-        _, gid, path, mtime_ns = covers.parse_cover_id(img_id)
+        kind, gid, path, mtime_ns = covers.parse_cover_id(img_id)
         if not path:
             return covers.gen_cover_uri(gid)
-        key = (path, mtime_ns, int(side))
+        key = (path, mtime_ns, int(side), kind == "jacket")
         with self._lock:
             if key in self._ready:
                 self._ready.move_to_end(key)
@@ -192,8 +194,8 @@ class CoverLoader(QObject):
                 self._queue.put(key)
         return covers.gen_cover_uri(gid)
 
-    def get_ready(self, path, mtime_ns, side):
-        key = (path, mtime_ns, int(side))
+    def get_ready(self, path, mtime_ns, side, *, jacket=False):
+        key = (path, mtime_ns, int(side), jacket)
         with self._lock:
             img = self._ready.get(key)
             if img is not None:
@@ -202,7 +204,7 @@ class CoverLoader(QObject):
 
     def get_corners(self, path, mtime_ns):
         ckey = (path, mtime_ns)
-        job = (path, mtime_ns, 0)
+        job = (path, mtime_ns, 0, False)
         with self._lock:
             hit = self._corners.get(ckey)
             if hit is not None:
@@ -242,11 +244,11 @@ class CoverImageProvider(QQuickImageProvider):
         h = requestedSize.height() if requestedSize.height() > 0 else w
         kind, gid, path, mtime_ns = covers.parse_cover_id(img_id)
         img = None
-        if kind == "file" and path:
+        if kind in ("file", "jacket") and path:
             if self.loader is not None and w == h:
-                img = self.loader.get_ready(path, mtime_ns, w)
+                img = self.loader.get_ready(path, mtime_ns, w, jacket=kind == "jacket")
             if img is None:
-                img, _ = render_file_cover(path, w, h)
+                img, _ = render_file_cover(path, w, h, jacket=kind == "jacket")
         if img is None:
             img = render_procedural_cover(gid, w, h)
         if size is not None:

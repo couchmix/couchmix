@@ -180,9 +180,10 @@ def gen_cover_uri(gid):
     return "image://cover/gen/" + quote(str(gid), safe="")
 
 
-def file_cover_uri(gid, path, mtime_ns=0):
+def file_cover_uri(gid, path, mtime_ns=0, *, jacket=False):
     """QQuickImageProvider URI for local artwork with mtime cache-busting and fallback gid."""
-    return f"image://cover/file/{int(mtime_ns)}/{quote(path, safe='')}?gid={quote(str(gid), safe='')}"
+    kind = "jacket" if jacket else "file"
+    return f"image://cover/{kind}/{int(mtime_ns)}/{quote(path, safe='')}?gid={quote(str(gid), safe='')}"
 
 
 def parse_cover_id(img_id):
@@ -190,8 +191,8 @@ def parse_cover_id(img_id):
     body, _, query = img_id.partition("?")
     if body.startswith("gen/"):
         return "gen", unquote(body[4:]), None, 0
-    if body.startswith("file/"):
-        rest = body[5:]
+    if body.startswith(("file/", "jacket/")):
+        kind, _, rest = body.partition("/")
         mtime_s, sep, enc_path = rest.partition("/")
         if sep:
             gid = parse_qs(query).get("gid", [""])[0]
@@ -199,7 +200,7 @@ def parse_cover_id(img_id):
                 mtime_ns = int(mtime_s)
             except ValueError:
                 mtime_ns = 0
-            return "file", gid, unquote(enc_path), mtime_ns
+            return kind, gid, unquote(enc_path), mtime_ns
     return "gen", unquote(body), None, 0
 
 

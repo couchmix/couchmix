@@ -138,13 +138,21 @@ class Driver:
             self.button(action)
 
     def tap_to(self, label):
-        """Move along Game info's buttons to label (up or down: they don't
-        wrap)."""
+        """Move through the Game info grid or the list in Details."""
         acts = self.la.page_actions()
         labels = [a[0] for a in acts]
-        d = labels.index(label) - self.la.page_index(acts)
+        target, current = labels.index(label), self.la.page_index(acts)
+        columns = 1 if self.la.page_details else 2
+        d = target // columns - current // columns
         self.tap("down" if d > 0 else "up", abs(d))
+        if columns == 2 and target != self.la.page_index():
+            self.tap("right" if target % 2 else "left")
         self.assertEqual(self.la.page_actions()[self.la.page_index()][0], label)
+
+    def open_details(self):
+        self.tap_to("Details")
+        self.tap("a")
+        self.assertTrue(self.la.page_details)
 
     def key(self, key, text="", mods=None, repeat=False):
         """A key on a real keyboard, through the window's event filter;

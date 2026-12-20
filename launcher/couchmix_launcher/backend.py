@@ -79,14 +79,15 @@ def _file_mtime_ns(path, cache=None):
     return mtime
 
 
-def _qml_cover(cover, gid, mtime_cache=None):
+def _qml_cover(cover, gid, mtime_cache=None, *, jacket=False):
     """Compact QML cover metadata (no procedural shapes array)."""
     if not isinstance(cover, dict) or not cover:
         return {}
     image = cover.get("image")
     if isinstance(image, str) and image.startswith("file:"):
         path = _uri_to_path(image)
-        url = covers.file_cover_uri(gid, path, _file_mtime_ns(path, mtime_cache)) if path else covers.gen_cover_uri(gid)
+        url = (covers.file_cover_uri(gid, path, _file_mtime_ns(path, mtime_cache), jacket=jacket)
+               if path else covers.gen_cover_uri(gid))
         return {"url": url, "image": image, "bg": cover.get("bg", "#161820"),
                 "title": cover.get("title", "#ffffff"), "second": "#aa90ff", "hasArtwork": True}
     if "bg" in cover:
@@ -742,7 +743,7 @@ class Backend(QObject):
 
     def _prepare_view(self, name, v, c):
         if name == "page" and isinstance(v, dict) and "cover" in v:
-            return {**v, "cover": _qml_cover(v["cover"], c.page or "", self._cover_mtimes)}
+            return {**v, "cover": _qml_cover(v["cover"], c.page or "", self._cover_mtimes, jacket=True)}
         if name == "launch" and isinstance(v, dict) and "cover" in v:
             gid = (c.starting or {}).get("game") or ""
             return {**v, "cover": _qml_cover(v["cover"], gid, self._cover_mtimes)}
