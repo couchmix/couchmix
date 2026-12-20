@@ -43,7 +43,7 @@ from test_sound import HDMI0, HDMI1, FakeAudio  # noqa: E402
 
 if qt:
     from couchmix_launcher import console
-    from couchmix_launcher.console import SECTIONS, read_place
+    from couchmix_launcher.console import read_place
 
 
 class System:
@@ -137,7 +137,7 @@ class Headless(Driver, unittest.TestCase):
         la = self.la
         if la.pane:
             self.tap("b")
-        step = [s for s, _ in SECTIONS].index(section) - la.set_sel
+        step = [s for s, _ in la.sections()].index(section) - la.set_sel
         if step:
             self.tap("down" if step > 0 else "up", abs(step))
         self.assertEqual(la.section(), section)
@@ -160,11 +160,11 @@ class Headless(Driver, unittest.TestCase):
         self.tap("a")
         self.shot("settings-tab")
         auto = la.settings_view()["groups"][0]["rows"][0]
-        self.assertEqual((auto["label"], auto["detail"]), ("Automatic", "1920 × 1080 at 60 Hz"),
+        self.assertEqual((auto["label"], auto["detail"]), ("TV mode", "Automatic · 1920 × 1080 at 60 Hz"),
                          "couchmix-system put the 4K30 TV in 1080p60")
         self.shot("settings-display")
         self.on_screen("setPane")
-        for section in ("sound", "controllers", "storage", "about", "power"):
+        for section, _ in la.sections()[1:]:
             self.to(section)
             self.pump(timeout=0.1)
             self.shot("settings-" + section)
@@ -173,8 +173,13 @@ class Headless(Driver, unittest.TestCase):
         self.to("about")
         # The facts start with how a computer finds the console:
         # couchmix-system's identity.
-        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][1]["rows"]}
-        self.assertEqual(list(facts)[:4], ["Name", "Address", "Console ID", "Launcher"])
+        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        self.assertEqual(list(facts)[:3], ["Name", "Address", "Console ID"])
+        self.tap("a")
+        self.tap("down")
+        self.tap("a")
+        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        self.assertIn("Launcher", facts)
         self.assertEqual((facts["labwc"], facts["Throttled"]), ("0.8.4", "No"))
 
     def test_volume_and_mute_through_couchmix_system(self):
@@ -378,8 +383,9 @@ class Headless(Driver, unittest.TestCase):
     def test_restart_from_settings_is_a_dry_run_here(self):
         la = self.ready()
         self.open_settings()
-        self.to("power")
-        self.tap("a")  # among Power's, on Restart
+        self.to("system")
+        self.tap("a")
+        self.tap("down", la.setting_acts().index(("power", "reboot")))
         self.tap("a")
         self.assertEqual(self.backend.views["dialog"]["title"], "Restart the console?")
         self.assertEqual(self.backend.views["dialog"]["focus"], "no", "on Cancel")
@@ -471,7 +477,7 @@ class Headless(Driver, unittest.TestCase):
         self.tap("a")
         self.to("storage")
         # Settings asked the (fake) supervisor again, and it has room: low
-        # again, with every row Storage can show, and Pre-releases under
+        # again, with every row Storage can show, and Manage games under
         # them still on screen.
         self.pump(timeout=0.2)
         self.sup_msg({"reply_to": "storage", "ok": True, "free": 700_000_000, "total": 30_000_000_000,
@@ -480,9 +486,10 @@ class Headless(Driver, unittest.TestCase):
         self.pump(timeout=0.1)
         self.shot("settings-storage-low")
         self.assertEqual(la.settings_view()["groups"][0]["note"],
-                         "Storage is almost full. Delete a game to make room.")
-        self.assertEqual(len(la.settings_view()["groups"][0]["rows"]), 7)
+                         "Low storage. Delete a game to free space.")
+        self.assertEqual(len(la.settings_view()["groups"][0]["rows"]), 8)
         self.on_screen("setPane")
+        self.check_note(warning=True)
 
     def test_without_couchmix_system(self):
         la = self.ready(system=False)
@@ -523,6 +530,110 @@ class Headless(Driver, unittest.TestCase):
             self.on_screen("setPane")
             self.tap("b")
         self.view.resize(1920, 1080)
+
+    def check_note(self, *, warning):
+        drawn = self.drawn(self.item("setPane"))
+        (note, bounds), = [(it, box) for it, box in drawn if it.objectName() == "setNote"]
+        self.assertEqual(self.box(note), bounds)
+        self.assertFalse(note.property("truncated"))
+        self.assertEqual(note.property("color").name(), self.backend.views["theme"]["coral" if warning else "muted"].lower())
+        label = next(it for it, _ in drawn if it.objectName() == "setRowLabel")
+        self.assertAlmostEqual(bounds[0] + note.property("leftPadding"), self.box(label)[0], delta=1)
+        return note
+
+    def test_system_hints_keep_power_rows_together_as_focus_moves(self):
+        la = self.ready()
+        self.open_settings()
+        la.sys["device"].update(internal_panel=True, can_suspend=True, can_firmware_setup=False)
+        la.tz = dict(zone="America/Argentina/Catamarca", city="San Fernando del Valle de Catamarca",
+                     country="Argentina", auto=False, how="looked_up")
+        self.backend.wrap(la.select_section)("system")
+
+        def check(expected):
+            frame = self.draw()
+            drawn = self.drawn(self.item("setPane"))
+            hints = [it for it, _ in drawn if it.objectName() == "setRowHint"]
+            self.assertEqual([it.property("text") for it in hints], [expected] if expected else [])
+            rows = {it.property("text"): it.parentItem().parentItem()
+                    for it, _ in drawn if it.objectName() == "setRowLabel"}
+            power = [rows[key] for key in ("Auto shut down", "Sleep", "Restart", "Shut down")]
+            for above, below in zip(power, power[1:]):
+                self.assertTrue(above.property("joinedBelow") and below.property("joinedAbove"))
+                self.assertAlmostEqual(above.height(), below.height())
+                self.assertAlmostEqual(above.y() + above.height(), below.y())
+            if hints:
+                row = next(row for row in rows.values() if row.property("focused"))
+                hint = self.box(hints[0])
+                self.assertLessEqual(hint[3], self.box(row)[3])
+                parts = {it.objectName(): box for it, box in self.drawn(row)}
+                self.assertGreaterEqual(hint[1] - parts["setRowLabel"][3], 10 * row.property("u"))
+                detail = parts["setRowDetail"]
+                self.assertTrue(hint[2] < detail[0] or hint[1] > detail[3])
+                # Compare visible letters, since centered font boxes can still
+                # leave the hint crowded against the bottom of the highlight.
+                _, top, _, bottom = map(round, parts["ringFill"])
+                ink = row.property("labelColor").lightness()
+                xs = range(round(hint[0]), round(min(hint[2], detail[0])))
+                ys = [y for y in range(top, bottom) if any(
+                    abs(frame.pixelColor(x, y).lightness() - ink) < 35 for x in xs)]
+                self.assertTrue(ys)
+                above, below = ys[0] - top, bottom - ys[-1] - 1
+                self.assertGreaterEqual(min(above, below), 20 * row.property("u"))
+                self.assertAlmostEqual(above, below, delta=2)
+            # The highlight scales around the row's vertical center.
+            return {key: round(sum(self.box(row)[1::2]) / 2) for key, row in rows.items()}
+
+        centers = check("")
+        self.tap("right")
+        self.assertEqual(check("Detected from your internet connection."), centers)
+        self.tap("down")
+        docked_hint = "Auto sleep pauses when docked so wireless controllers can wake the TV."
+        self.assertEqual(check(docked_hint), centers)
+        self.tap("down")
+        self.assertEqual(check(""), centers)
+        self.tap("up")
+        self.assertEqual(check(docked_hint), centers)
+        # Change the display mode with the same hint still visible.
+        self.view.resize(1280, 720)
+        centers = check(docked_hint)
+        self.tap("down")
+        self.assertEqual(check(""), centers)
+
+    def test_restrictions_note_fits_below_all_seven_actions(self):
+        la = self.ready()
+        la.controls = True
+        self.backend.wrap(la.open_settings)("parent")
+        for size, mode in (((1920, 1080), "light"), ((1280, 720), "dark")):
+            self.look(mode)
+            self.view.resize(*size)
+            self.draw()
+            self.assertEqual(len(la.setting_acts()), 7)
+            note = self.check_note(warning=False)
+            self.assertIn("offline", note.property("text"))
+            self.assertEqual(note.property("lineCount"), 1, size)
+
+    def test_system_scroll_keeps_the_focused_control_in_view(self):
+        la = self.ready()
+        self.view.resize(1280, 720)
+        self.open_settings()
+        self.to("system")
+        # A docked handheld adds Sleep, a power notice and a firmware action.
+        la.sys["device"].update(internal_panel=True, can_suspend=True, can_firmware_setup=True)
+        self.assertTrue(la.is_docked())
+        self.tap("right")
+        moves = len(la.setting_acts()) - 1
+        for direction in ("down", "up"):
+            self.tap(direction, moves)
+            if direction == "down":
+                self.assertEqual(la.pane_key, ("development",))
+            self.shot(f"settings-system-{direction}-720p")
+            self.on_screen("setHints")
+            label = next(row["label"] for g in la.settings_view()["groups"] for row in g["rows"] if row["focused"])
+            boxes = [(self.box(it), bounds) for it, bounds in self.drawn(self.item("setPane"))
+                     if it.objectName() == "setRowLabel" and it.property("text") == label]
+            self.assertEqual(len(boxes), 1, label)
+            full, visible = boxes[0]
+            self.assertEqual(full, visible, label)
 
     def test_stick_lights_settings_and_picker_render_on_screen(self):
         """Settings > Controllers renders Stick lights swatches, slider, and picker

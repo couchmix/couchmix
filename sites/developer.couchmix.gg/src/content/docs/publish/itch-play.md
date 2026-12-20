@@ -16,7 +16,7 @@ update games they can access.
 
 ## Connect a profile
 
-Use the Couchmix profile you want to link. Go to **Settings → itch.io**
+Use the Couchmix profile you want to link. Go to **Settings → Accounts → itch.io**
 or choose the connect action on the game's page.
 
 1. Scan the **Connect** QR code on the TV with your phone. You can use
@@ -68,7 +68,7 @@ Choose **I already bought it** and check the linked username. Use
 [the itch.io receipt](https://itch.io/docs/creators/how-buying-works)
 to claim a guest or gift purchase. A bundle may require claiming the
 individual game. To switch accounts, leave checkout and open
-**Settings → itch.io**. Choose **Check again** after claiming or signing in.
+**Settings → Accounts → itch.io**. Choose **Check again** after claiming or signing in.
 A new build may still be processing, or the creator may need to correct file
 access. Keep the receipt and contact the creator if necessary.
 **Don't pay a second time.**
@@ -80,7 +80,7 @@ Updates and reinstalls require current download access. Anyone allowed
 to play can still launch the installed game offline. A game's own online
 features may need a connection.
 
-**Settings → itch.io → Disconnect from this profile** removes this profile's connection
+**Settings → Accounts → itch.io → Disconnect from this profile** removes this profile's connection
 even offline. Other profiles, installations and saves remain. To revoke
 Couchmix access at itch.io, open [Settings → API keys](https://itch.io/user/settings/api-keys).
 Revocation can affect other profiles and consoles using the same authorization.

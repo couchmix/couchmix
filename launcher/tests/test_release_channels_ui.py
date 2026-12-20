@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Release channels and versions in the launcher, headless, against the
-fake library supervisor: Storage's Pre-releases, a pre-release-only game
+fake library supervisor: Updates' Pre-releases, a pre-release-only game
 installed from its page, and another release of an installed game.
 
 Needs PySide6. With COUCHMIX_SCREENS=<dir> it saves what it renders there.
@@ -118,10 +118,10 @@ class ReleaseChannels(Base, unittest.TestCase):
         self.tap("b")
         self.assertEqual(la.screen, "home")
 
-    def test_storage_pre_releases(self):
+    def test_updates_pre_releases(self):
         la = self.start(seed="channels")
-        la.open_settings("storage")
-        self.assertTrue(self.pump(lambda: la.section() == "storage" and la.storage))
+        la.open_settings("updates")
+        self.assertTrue(self.pump(lambda: la.section() == "updates" and la.has_library))
         self.tap("a")
         self.assertEqual(la.pane_key, ("channel_default",))
         self.tap("a")
@@ -129,7 +129,7 @@ class ReleaseChannels(Base, unittest.TestCase):
         self.assertEqual((v["title"], [r["label"] for r in v["rows"]]),
                          ("Pre-releases", ["Stable only", "Include pre-releases"]))
         self.on_screen("picker")
-        self.both("settings-storage-pre-releases")
+        self.both("settings-updates-pre-releases")
         self.choose("Include pre-releases")
         self.assertTrue(self.pump(lambda: la.default_channel == "prerelease"))
         self.assertEqual(self.fake.default_channel, "prerelease")

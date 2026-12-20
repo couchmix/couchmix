@@ -36,10 +36,10 @@ session. Run the command again to start a new one. A dropped connection
 also ends the watch. The laptop keeps its approval.
 
 Internet starts off even for games that request it. A parent can change
-**Settings → Parental controls → Local Dev internet access** for each
+**Settings → System → Game development → Local Dev internet access** for each
 game. The choice applies across edits and during a temporary unlock.
 Turning off parental controls keeps the shared project's internet setting.
-You can then change it from **Game info** too.
+You can then change it from **Game info → Details** too.
 A GitHub release of the same game needs its own approval.
 
 ## Control the session

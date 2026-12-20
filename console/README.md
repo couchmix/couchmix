@@ -367,8 +367,9 @@ kit command again on an approved laptop to start another. Turning off the
 display alone keeps both Local Dev and Play once sessions alive. Before
 sleep, the system gives a closing playtest time to save.
 
-Revoke a development laptop in **Settings → Parental controls** to stop its
-watches, transfers and playtests. Projects and saves stay on the console.
+Open **Settings → System → Game development** and select **Game development
+laptops**. Revoking a laptop stops its watches, transfers and playtests.
+Projects and saves stay on the console.
 Revoking a full console key disconnects all active SSH sessions for the
 console user. Other approved computers can reconnect.
 

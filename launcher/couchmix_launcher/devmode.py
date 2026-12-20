@@ -57,8 +57,7 @@ import re
 
 CONFIRM_SETTLE_S = 0.6  # A on a pairing prompt that's just come up isn't taken before this
 TITLE = "Developer mode"
-OFF_LINE = ("Developer mode turns on SSH for computers on this network that you allow, so they can send games "
-            "here and run them on the TV. It's for making games.")
+OFF_LINE = "Let approved computers on this network send and run games over SSH."
 READY_LINE = "Ready. On a computer on this network, run:"
 READY_COMMAND = "couchmix pair"
 PAIR_TITLE = "Allow this computer?"

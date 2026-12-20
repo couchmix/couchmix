@@ -18,7 +18,7 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/itch_ui.py`, `qml/ItchDialog.qml` | Profile linking, account replacement, purchase QR, recovery and operation cancellation. |
 | `couchmix_launcher/report_ui.py`, `qml/ReportDialog.qml` | Failure prompts, manual reports, delivery status and optional QR follow-up. |
 | `couchmix_launcher/devmode.py` | Developer mode: Settings > About's row, its screen, and Turn off's question, mixed into the Console. |
-| `couchmix_launcher/timezone.py` | Settings > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
+| `couchmix_launcher/timezone.py` | Settings > System > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
 | `couchmix_launcher/theme.py`, `covers.py` | Soft white and Midnight palettes and deterministic procedural game covers. |
 | `assets/brand/` | The Couchmix wordmarks and first-run illustrations, bundled as PNGs for offline use. |
 | `qml/` | The screens: Home shelves, Library (`AllGames.qml`), Search, Game info with repository and support QR codes, Settings and its pickers, pairing, Change player order, the controller test, the Options menu, the power menu, dialogs, toasts, the starting screen and the veil a sleeping screen dims under. `Theme.qml` has the colours and type. |
@@ -49,7 +49,7 @@ requires reopening the project. An installed game remains playable.
 
 The supervisor advertises provider support in the library reply. Older
 supervisors continue to use GitHub search. With the pilot enabled, the
-player can connect from Settings → itch.io or from a game. Scan the
+player can connect from Settings → Accounts → itch.io or from a game. Scan the
 pairing QR on any network and compare the code on itch.io with the TV
 before approving access. Purchases have a separate QR for the creator's
 page. B cancels the active request.
@@ -185,13 +185,26 @@ presses the focused one, B cancels. The focus starts on the action, except
 where it can't be taken back (Delete, Clear save data, Forget, Restart,
 Shut down), which start on Cancel.
 
-Settings has its sections at the left (Display, Sound, Controllers,
-Network, Storage, Time zone, Updates, About, Power, Parental controls) and the focused one's settings
-at the right; A or
-right goes in among them, B or left comes back out. Display has the TV
-mode, one row saying what's in use ("Automatic  1920 × 1080 at 60 Hz"),
-whose A opens a picker with every mode the TV offers (Automatic first,
-seven at a time). The launcher saves Appearance in `background` and the
+In Settings, choose a section on the left. Press A or Right to move into
+its controls. Press B to return to the sections. Left and Right adjust a
+slider. The bottom of the screen shows what the controller buttons do on
+the focused row.
+
+- **Display → TV mode** shows the current mode. Press A to choose from
+  the modes the TV offers, with Automatic first and seven modes per page.
+- **Storage → Manage games** opens the installed games in Library.
+  Press B to return to Storage and restore the previous Library filter.
+- **Accounts** shows the current profile’s itch.io connection when available.
+- **Restrictions** manages the shared PIN, game approvals and internet access.
+- **System** includes the time zone, power actions and idle timers. Open
+  **Game development** to manage laptop and Local Dev permissions.
+- **Updates** separates the console update channel from the default
+  **Pre-releases** setting for games.
+- **About** shows the console identity, version and model. Open
+  **Technical details** for component versions, the active system slot,
+  hardware warnings and sensor readings.
+
+The launcher saves Appearance in `background` and the
 background pattern and strength in `wallpaper` and `wallpaper_strength`
 in `launcher-state.json` alongside home's place. On upgrade, pinned Dawn,
 Midday and Golden hour become Soft white. Dusk and Late night become
@@ -212,11 +225,9 @@ when docked and starts at 50% volume. Volume and mute are saved separately
 for Bluetooth. If the headphones disconnect, audio returns to the display
 or local output at its previous level.
 
-Time zone is one row, the zone in use ("Los Angeles
-United States"), and under it how it came to be: on a console from the
-image couchmix-system looks it up the first time it's online (connectivity
-full), and says so after a restart too; if it couldn't, choose it here. A
-console set up from a computer says nothing there. A opens the
+**System → Time zone** shows the current city and country. On a console
+installed from an image, couchmix-system looks up the zone the first time
+it connects to the internet. You can also choose the zone here. A opens the
 regions as tzdata names them (Americas, Europe, ...), and A on one its
 cities, each with its country, seven at a time, LB and RB a letter at a
 time, the zone in use ticked; B goes back a level. A city chosen is set
@@ -234,8 +245,8 @@ node as the runner does).
 
 ## Parental controls
 
-Go to **Settings → Parental controls** to set one PIN for everyone. Controls
-start off. Turning them on leaves the games installed and starts with an
+Go to **Settings → Restrictions → Turn on restrictions** to set one PIN for
+everyone. Turning on restrictions leaves the games installed and starts with an
 empty approved library. Profiles keep separate saves and history. Anyone
 can choose any avatar and use that player’s saves.
 
@@ -263,18 +274,6 @@ separately before you choose games.
 - **Approved games and internet access** lets you revoke approval or change
   shared internet access. These choices leave normal game settings intact.
   Previously downloaded data stays available to all players, even offline.
-- **Game development laptops** lists the name and key fingerprint of each
-  laptop approved for playtesting. Select one with A and press A again to
-  revoke it. Its playtests and watches stop. Other laptops keep their
-  approvals, and projects and saves stay on the console. A computer can
-  have both types of access. Revoke its full access separately.
-- **Local Dev internet access** lists shared projects by name and
-  `dev:<slug>`. Press A to change a project’s internet access, then A to
-  confirm or B to cancel. Internet starts off even if the game requests
-  it. The choice applies to all players, including after edits and while
-  restrictions are lifted. With parental controls off, you can also
-  change the same setting in **Game info → Details**. Projects outside
-  this list use their normal **Game info → Details** internet setting.
 - **Play once** allows one offline session with the active player’s saves.
   Home pauses and resumes the game. Quitting, changing profiles, sleep or
   restarting ends the exception. The console can’t tell who holds the
@@ -292,6 +291,22 @@ A PIN for a single task keeps restrictions in place. Wi-Fi changes and
 stable system updates need no PIN. The console asks before time zone
 changes, firmware setup, Beta channel selection, installing a beta system
 update, manual rollback or granting a computer full access.
+
+Under **Settings → System → Game development**, both actions require the
+PIN when restrictions are active.
+
+- **Game development laptops** lists the name and key fingerprint of each
+  laptop approved for playtesting. Select one with A and press A again to
+  revoke it. Its playtests and watches stop. Other laptops keep their
+  approvals, and projects and saves stay on the console. A computer can
+  have both types of access. Revoke its full access separately.
+- **Local Dev internet access** lists shared projects by name and
+  `dev:<slug>`. Press A to change a project’s internet access, then A to
+  confirm or B to cancel. Internet starts off even if the game requests
+  it. The choice applies to all players, including after edits and while
+  restrictions are lifted. With parental controls off, you can also
+  change the same setting in **Game info → Details**. Projects outside
+  this list use their normal **Game info → Details** internet setting.
 
 ## Developer mode
 
@@ -350,9 +365,8 @@ to the console. Nothing is asked on the TV: a toast says "Chris's
 MacBook is paired, from the card.", and About's Developer mode screen
 says the same under Last pairing.
 
-Settings > About's first row, Developer mode (saying On or Off), opens
-its screen; so does Home's Get started on a console with nothing
-installed. The Developer mode screen, laid out as the pairing screen:
+Open **Settings → About → Developer mode** to see its status. On a console
+with no games installed, you can also use **Get started** on Home.
 
 - **Off:** what it does, Turn on and Cancel, the focus on Cancel (so the
   press that got there doesn't turn it on). Turning on shows the pairing
@@ -367,15 +381,14 @@ installed. The Developer mode screen, laid out as the pairing screen:
   (couchmix-system says system access is on there). Computers pair with
   it all the same.
 
-With it on, Settings says so beside About ("Developer mode on"). About's
-facts start with how a computer finds the console: its Name on the
+About shows how a computer finds the console. It shows the Name on the
 network (avahi's, such as `couchmix.local`), its Address (the first one,
 IPv4 first, or Not connected) and its Console ID, the same 12 hex digits
 `couchmix find` shows. couchmix-system does the work (its
 `devmode.py`, and the identity in its state). About also shows the
 board's `Model` (from `/proc/device-tree/model`, such as Raspberry Pi 5 or
-Radxa ROCK 5C) when known, along with uptime, temperature, and throttling
-on boards that report it.
+Radxa ROCK 5C) when known. Technical details shows uptime, temperature
+and throttling on boards that report them.
 
 ## Wi-Fi and the first-time setup
 

@@ -90,6 +90,7 @@ class ItchScreens:
     def itch_settings(self):
         R, G = self.setting_row, self.setting_group
         profile = (self.current() or {}).get("name", "This profile")
+        profile = "itch.io · " + profile
         state = self.itch_account
         if not state:
             return [G(profile, [R("action", "Check account", "", ("itch_account",))])]
@@ -100,15 +101,14 @@ class ItchScreens:
             rows.append(R("info", label, "@" + username))
         if state["enabled"]:
             label = "Switch account" if state["connected"] else "Reconnect" if username else "Connect itch.io"
-            rows.append(R("action", label, "", ("itch_connect",)))
+            rows.append(R("action", label, "", ("itch_connect",),
+                          hint="" if username else "Approve access on your phone to download games."))
         else:
             rows.append(R("info", "Account linking is unavailable on this console."))
         if username:
-            rows.append(R("action", "Disconnect from this profile", "", ("itch_disconnect",)))
-        note = ("Disconnecting removes access only for this profile. Installed games stay playable. "
-                "To revoke access everywhere, remove Couchmix in your itch.io account settings."
-                if username else "Connect to download your games. Sign in and approve on your phone.")
-        return [G(profile, rows, note=note)]
+            rows.append(R("action", "Disconnect from this profile", "", ("itch_disconnect",),
+                          hint="Installed games stay playable. Remove Couchmix in itch.io settings to revoke all access."))
+        return [G(profile, rows)]
 
     def ask_itch_account(self, *, disconnect=False):
         if self.restricted or self.lock_pending or not self.itch_enabled or self.itch_disconnecting:
@@ -151,7 +151,7 @@ class ItchScreens:
         """The supervisor discards page requests and account attempts on suspend."""
         if self.restricted or self.lock_pending or not self.itch_enabled or self.itch_flow:
             return
-        if self.screen == "settings" and self.section() == "itch":
+        if self.screen == "settings" and self.section() == "accounts":
             self.ask_itch_account()
         elif self.screen == "game" and self.page and self.page.startswith("itch:"):
             self.send_game_cmd("game", self.page)
@@ -181,7 +181,7 @@ class ItchScreens:
                 else:
                     self.say(OFFLINE)
                 return
-        elif self.screen != "settings" or self.section() != "itch" or action not in ("connect", "disconnect"):
+        elif self.screen != "settings" or self.section() != "accounts" or action not in ("connect", "disconnect"):
             return
         operation = secrets.token_hex(16)
         self.itch_flow = {"state": "waiting", "operation": operation, "profile": self.profile,
@@ -189,7 +189,7 @@ class ItchScreens:
                           "action": action}
         if action == "disconnect":
             self.itch_flow.update(state="disconnect", title="Disconnect itch.io?",
-                                  body="This removes the connection from this profile only. Installed games stay playable.",
+                                  body="Other profiles stay connected. Installed games stay playable.",
                                   button="Disconnect")
             return
         args = {}
@@ -283,7 +283,7 @@ class ItchScreens:
                         self.send_game_cmd("game", gid)
             elif gid:
                 self.send_game_cmd("game", gid)
-            if not gid and self.screen == "settings" and self.section() == "itch":
+            if not gid and self.screen == "settings" and self.section() == "accounts":
                 self.ask_itch_account()
             return
         self.itch_wait()
@@ -341,7 +341,7 @@ class ItchScreens:
             elif state == "recovery":
                 flow.update(title="Check your access", button="Check again",
                             body=f"Sign in as @{username}, or claim the game from your receipt. Check again without paying twice.",
-                            help="To change accounts, cancel and go to Settings → itch.io.")
+                            help="To change accounts, cancel and go to Settings → Accounts.")
                 expires = expires or self.wall_clock() + 300
             else:
                 return self.cancel_itch()

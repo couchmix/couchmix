@@ -140,7 +140,7 @@ class ReportControls(Base):
             c.system.up = up
             c.open_settings("about")
             self.assertIn("Sentry", str(c.about_groups()))
-            self.press("confirm", "down", "confirm")
+            self.press("confirm", "down", "down", "confirm")
             self.assertNotIn("game", self.reporter.last("report"))
             self.reply()
             self.assertTrue(c.dialog_view()["qr"])

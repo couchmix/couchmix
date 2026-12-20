@@ -12,7 +12,7 @@ DIGITS = ("rb", "up", "right", "down", "left", "confirm", "back", "x", "y", "lb"
 KEYPAD = "123456789‹0✓"
 ROWS, LINES = 6, 10
 UNAVAILABLE = "Content information unavailable"
-OFFLINE = "Previously downloaded data stays available to all players, even offline."
+OFFLINE = "Everyone can use downloaded data, even offline."
 NO_CONSOLE = "Lost contact with the console. Try again in a moment."
 KEY_MODES = {"keys": "devmode", "laptops": "development"}
 KEY_COMMANDS = tuple(f"{prefix}_{op}" for prefix in KEY_MODES.values() for op in ("keys", "revoke"))
@@ -50,19 +50,23 @@ class Parental:
     def parental_groups(self):
         R, G = self.setting_row, self.setting_group
         if not self.controls:
-            actions = [("setup", "Turn on parental controls"), *DEVELOPMENT_ACTIONS.items()]
-            note = ("Set one PIN and choose which games everyone can play. Anyone can choose any "
-                    "avatar and use its saves. The console can’t tell who holds the controller. "
-                    "Only a computer with full console access can clear a forgotten PIN.")
+            actions = [("setup", "Turn on restrictions")]
+            note = ("One PIN controls game access for everyone. Anyone can use any profile and its saves. "
+                    "Only a computer with full access can clear a forgotten PIN.")
         else:
             actions = ([("lock", "Restore restrictions")] if self.unlocked else
                        [("unlock", "Temporarily lift restrictions"), ("once", "Play once")])
             actions += [("approve", "Approve games"), ("shared", "Approved games and internet access"),
-                        ("keys", "Computers with full access"), *DEVELOPMENT_ACTIONS.items(),
-                        ("change", "Change PIN"), ("disable", "Turn off parental controls")]
-            note = "One PIN and the same rules for every player. " + OFFLINE
+                        ("keys", "Computers with full access"),
+                        ("change", "Change PIN"), ("disable", "Turn off restrictions")]
+            note = "The PIN and rules apply to all players. " + OFFLINE
         return [G("For everyone", rows=[R("action", label, act=("parent", op)) for op, label in actions],
                   note=note, window=7)]
+
+    def development_group(self):
+        return self.setting_group(rows=[
+            self.setting_row("action", label, act=("parent", op)) for op, label in DEVELOPMENT_ACTIONS.items()
+        ])
 
     def parent_action(self, op):
         if op == "lock":
@@ -185,7 +189,7 @@ class Parental:
 
     def pin_view(self):
         p = self.pin
-        title = {"setup": "Set the parent PIN", "disable": "Turn off parental controls",
+        title = {"setup": "Set the parent PIN", "disable": "Turn off restrictions",
                  "unlock": "Temporarily lift restrictions", "change": "Change PIN"}.get(p["op"], p.get("title"))
         hint = {"current": "Enter the current parent PIN", "new": "Choose a PIN of 4 to 8 digits",
                 "confirm": "Enter the new PIN again"}[p["step"]]
@@ -205,7 +209,7 @@ class Parental:
         return {"pin": True, "title": title, "note": hint, "mask": "● " * count + "○ " * (4 - count),
                 "keypad": p["keypad"], "buttons": list(KEYPAD) if p["keypad"] else labels,
                 "focus": p["pos"] if p["keypad"] else -1, "help": help_line,
-                "message": "Checking…" if p["busy"] else error}
+                "message": "Checking…" if p["busy"] else error, "warning": bool(error) and not p["busy"]}
 
     def control_names(self):
         return {"nintendo": ("+", "−"), "playstation": ("Options", "Share"),
@@ -242,7 +246,7 @@ class Parental:
             elif rt == "parental_change":
                 self.say("Parent PIN changed.")
             elif rt == "parental_disable":
-                self.say("Parental controls are off.")
+                self.say("Restrictions are off.")
             elif rt == "parental_unlock":
                 self.to_home()
         elif self.review:
@@ -384,7 +388,7 @@ class Parental:
         r = self.review
         r["busy"] = self.parent_send(self.system, KEY_MODES[r["mode"]] + "_keys", token=r["token"])
         if not r["busy"]:
-            r["error"] = "Couldn’t check access. Try again from Parental controls."
+            r["error"] = "Couldn’t check access. Close this list and try again."
 
     def keys_changed(self, state):
         revision = (state or {}).get("keys_revision") if isinstance(state, dict) else None
@@ -454,7 +458,7 @@ class Parental:
                 self.cancel_decision()
             reason = {"session_close_failed": "Access changed, but active sessions may still be open.",
                       "key_not_found": "That computer no longer has access.",
-                      "parent_required": "Access expired. Return to Parental controls and try again."}
+                      "parent_required": "Access expired. Go back and try again."}
             r["error"] = self.safe_text(reason.get(msg.get("error")) or msg.get("detail")
                                         or "Couldn’t complete the request. Try again.", 120)
             if rt in ("devmode_revoke", "development_revoke"):
@@ -608,15 +612,15 @@ class Parental:
         heading = "Developer-reported"
         if mode in KEY_MODES:
             if mode == "laptops":
-                note = ("Anyone using an approved laptop can build games for every player and see shared playtest "
-                        "logs and performance data. To add a laptop, run couchmix pair --development on it.")
+                note = ("Run couchmix pair --development to add a laptop. Anyone using it can build games "
+                        "for all players and view shared playtest logs and performance data.")
                 heading = "Game development"
                 lines = ["Revoking this key stops its playtests.", "Projects and saves stay on the console.",
                          "Revoke full console access separately."]
             else:
-                note = ("Write down your PIN and keep it somewhere safe. " if r["setup"] else "") + (
-                    "Anyone with full access can change console data and clear the PIN. Only a computer "
-                    "that already has access can recover a lost PIN.")
+                note = ("Write down your PIN and store it safely. " if r["setup"] else "") + (
+                    "Anyone with full access can change console data. Only a computer that already has "
+                    "full access can clear a forgotten PIN.")
                 heading = "Full console access"
                 lines = ["Revoking access may disconnect other computers.", "They can reconnect with their own keys."]
             for key in rows[first:first + ROWS]:
@@ -626,10 +630,9 @@ class Parental:
                 hints.append(f"{a}  {'Confirm revocation' if confirming else 'Revoke access'}")
                 if confirming:
                     title = "Revoke access?"
-            else:
-                empty = ("No laptops approved for game development." if mode == "laptops"
-                         else "No computers have full access.")
-                lines = [] if message else [empty]
+            elif not message:
+                message = ("No laptops approved for game development." if mode == "laptops"
+                           else "No computers have full access.")
             if r["setup"] and not confirming:
                 next_step = ("Review development laptops" if mode == "keys" and self.dev.get("development_keys")
                              else "Continue to game approval")
@@ -638,8 +641,8 @@ class Parental:
             if mode == "skipped":
                 note = "These games changed or were removed. Review their new releases before approving them."
             if mode == "projects":
-                note = ("Shared projects start offline. Your choice applies to everyone and future builds, "
-                        "even while restrictions are lifted. " + OFFLINE)
+                note = ("Projects start offline. Access applies to all players and future builds, "
+                        "even when restrictions are lifted. " + OFFLINE)
             if not rows and not message:
                 message = {"shared": "No games approved yet.", "projects": "No shared Local Dev projects yet."}.get(
                     mode, "No installed games need approval.")
@@ -705,4 +708,5 @@ class Parental:
         done = mode in KEY_MODES or mode == "projects"
         hints.append(f"{b}  Back" if confirming or mode == "info" else f"{b}  Done" if done else f"{b}  Cancel")
         return dict(title=title, note=note, rows=items, focus=i - first, heading=heading,
-                    lines=lines, help="       ".join(hints), message=message, count=len(rows), position=i + 1)
+                    lines=lines if rows else [], help="       ".join(hints), message=message,
+                    warning=bool(r["error"]) and not r["busy"], count=len(rows), position=i + 1)

@@ -61,7 +61,7 @@ About's Developer mode row opens its screen (devmode), About's Name,
 Address and Console ID say how a computer finds the console, and a
 computer asking to pair puts its prompt over every screen (the dialog
 kind "devpair"). And
-the time zone is timezone.py's: Settings > Time zone and
+the time zone is timezone.py's: Settings > System > Time zone and
 its region and city pickers.
 """
 
@@ -216,11 +216,12 @@ POWER_GIVE_UP_S = 60.0  # "Restarting..." and still here: it isn't happening
 # only from this long after the dialog came up (Go back always does).
 KEEP_AFTER_S = 2.0
 NO_SYSTEM = "The console's system service isn't running, so this isn't available right now."
-# Settings: these sections at the
-# left, the focused one's settings at the right.
+# Settings: the sections at the left, the focused one's settings at the right.
 SECTIONS = [("display", "Display"), ("sound", "Sound"), ("controllers", "Controllers"), ("network", "Network"),
-            ("storage", "Storage"), ("timezone", "Time zone"), ("updates", "Updates"), ("about", "About"),
-            ("power", "Power"), ("parent", "Parental controls")]
+            ("storage", "Storage"), ("accounts", "Accounts"), ("parent", "Restrictions"),
+            ("system", "System"), ("updates", "Updates"), ("about", "About")]
+SETTING_DETAILS = {"development": "Game development", "technical": "Technical details"}
+DETAILS_PER_PAGE = 11
 # Rows in view at once, where a list can run long: it scrolls past them.
 PICKER_SHOWN = 7  # the TV's modes, in their picker (a TV can offer 44)
 GAME_PICKERS = ("channel", "version")  # the lists over Game info
@@ -599,6 +600,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.bar = None  # the focused header tab (navigation.TABS), or None: the page has it
         self.browsing_tabs = False
         self.library_filter = "All games"
+        self.storage_filter = None  # restore the Library filter after Manage games
         self.library_sort = "Recently played"
         self.all_key = None  # All games' focused tile
         self.all_idx = 0
@@ -633,7 +635,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # A list over Settings while it's up: {"kind", "idx", "first"}, kind
         # "modes" (the TV's), "screen_off" (Screen off after) or "pad" (a
         # pad's Test and Forget, with its "address" and "key"),
-        # "channel_default" (Storage's Pre-releases). Over Game info, with
+        # "channel_default" (Updates' Pre-releases). Over Game info, with
         # the game's "id": "channel" (its release channel) or "version"
         # (a release to install).
         self.picker = None
@@ -656,11 +658,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # Settings: the focused section; whether its rows have the focus
         # (pane), and which (what it does, else its place); a long list's
         # first row in view (the TV's modes, the pads).
-        self.set_sel = 0
-        self.pane = False
-        self.pane_key = None
-        self.pane_idx = 0
-        self.rows_first = 0
+        self.select_section("display")
         self.trial_until = None  # a display mode on trial goes back by itself then
         self.trial_id = None
         self.trial_answered = None  # answered here: hidden until the service agrees
@@ -756,6 +754,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def set_screen(self, name):
         if name != self.screen:
+            if name in ("home", "settings", "whos") and self.storage_filter is not None:
+                self.library_filter, self.storage_filter = self.storage_filter, None
             self.picker = None
             self.cancel_itch()
             self.itch_notice = ""
@@ -1677,6 +1677,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.set_screen("all")
 
     def close_all(self):
+        if self.storage_filter is not None:
+            self.bar = "gear"
+            self.set_screen("settings")
+            self.section_shown()
+            return
         if self.bar == "library":
             return self.focus_tab("library")
         self.row_key = ("all",)
@@ -1745,7 +1750,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.page and not self.itch_flow:
             self.send_game_cmd("game", self.page)
         if (not self.itch_flow and self.sleep == "awake"
-                and (self.itch_notice or self.screen == "settings" and self.section() == "itch")):
+                and (self.itch_notice or self.screen == "settings" and self.section() == "accounts")):
             self.ask_itch_account()
 
     def send_game_cmd(self, cmd, gid, **args):
@@ -1857,7 +1862,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.restricted:
             acts = [act for act in acts if act[1] == "play"]
         elif self.controls and rec.get("shared_dev"):
-            # Manage the shared rule in Parental controls even during an unlock.
+            # Manage the shared rule in System > Game development even during an unlock.
             acts = [act for act in acts if act[1] != "set_internet"]
         acts += extra
         if self.page in self.blocked:
@@ -2174,7 +2179,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.page and self.page.startswith("itch:"):
             self.page_request += 1
             self.to_home()
-        if self.screen == "settings" and self.section() == "itch":
+        if self.screen == "settings" and self.section() == "accounts":
             self.ask_itch_account()
         new = self.profile
         if old in {p["id"] for p in self.profiles}:
@@ -4885,37 +4890,46 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     "focus": min(self.power_sel, len(items) - 1)}
         return {}
 
-    # Settings, from the top bar's gear: the
-    # sections at the left (Display, Sound, Controllers, Network, Storage,
-    # Time zone, About, Power), the focused one's settings at the right. A
+    # Settings, from the top bar's gear: the sections at the left,
+    # the focused one's settings at the right. A
     # or right goes in among them, B or left comes back out, and B from
     # the sections goes back to the gear.
     def sections(self):
         if self.itch_enabled and not self.restricted:
-            return SECTIONS + [("itch", "itch.io")]
-        return SECTIONS
+            return SECTIONS
+        return [s for s in SECTIONS if s[0] != "accounts"]
+
+    def select_section(self, section):
+        # Accounts can appear or disappear while another section has focus.
+        self.set_key = section
+        self.pane = False
+        self.pane_key, self.pane_idx, self.rows_first = None, 0, 0
+        self.settings_detail = None
+        self.technical_page = 0
+        self.tz_open = False
 
     def open_settings(self, section="display"):
-        self.set_sel = [s for s, _ in self.sections()].index(section)
-        self.pane = False
-        self.pane_key, self.pane_idx = None, 0
-        self.rows_first = 0
+        self.select_section(section)
         self.set_screen("settings")
         self.system.send(cmd="info")
         if self.has_library:
-            self.sup.send(cmd="storage")  # what's free is on Storage's row
-        if section in ("controllers", "updates", "itch", "sound"):
+            self.sup.send(cmd="storage")
+        if section in ("controllers", "updates", "accounts", "sound", "system", "network"):
             self.section_shown()
 
     def section(self):
-        sections = self.sections()
-        self.set_sel = min(self.set_sel, len(sections) - 1)
-        return sections[self.set_sel][0]
+        if self.set_key == "accounts" and (not self.itch_enabled or self.restricted):
+            self.select_section("parent")
+        return self.set_key
+
+    @property
+    def set_sel(self):
+        return [key for key, _ in self.sections()].index(self.section())
 
     def section_shown(self):
         """A section came into view: ask again for what it shows."""
         what = self.section()
-        if what == "itch":
+        if what == "accounts":
             self.ask_itch_account()
         elif what == "updates":
             self.sup.send(cmd="update_status")
@@ -4927,7 +4941,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.sup.send(cmd="storage")
         elif what == "network":
             self.scan_now()
-        elif what == "timezone":
+        elif what == "system":
             self.ask_zones()  # the pickers' list, before A asks for it
 
     def send_system(self, cmd, **kw):
@@ -4938,6 +4952,16 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         return True
 
     def press_settings(self, action):
+        if self.settings_detail and action in ("back", "left"):
+            self.pane_key = (self.settings_detail,)
+            self.settings_detail = None
+            return
+        if self.settings_detail == "technical":
+            if action in ("up", "lb"):
+                self.technical_page = max(0, self.technical_page - 1)
+            elif action in ("down", "rb"):
+                self.technical_page = min(self.technical_page + 1, (len(self.technical_rows()) - 1) // DETAILS_PER_PAGE)
+            return
         if action == "y" and self.section() == "updates" and self.rollback_report():
             return self.setting_do(("report_rollback",))
         acts = self.setting_acts()
@@ -4950,8 +4974,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if action in ("up", "down"):
             j = max(0, min(len(self.sections()) - 1, i + (1 if action == "down" else -1)))
             if j != i:
-                self.set_sel = j
-                self.pane_key, self.pane_idx, self.rows_first = None, 0, 0
+                self.select_section(self.sections()[j][0])
                 self.log("focus_moved", screen="settings", **{"from": i, "to": j})
                 self.section_shown()
         elif action in ("confirm", "right") and acts:
@@ -4973,6 +4996,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if action in ("up", "down"):
             j = max(0, min(len(acts) - 1, i + (1 if action == "down" else -1)))
             if j != i:
+                self.tz_open = False
                 self.pane_key, self.pane_idx = acts[j], j
                 self.log("focus_moved", screen="settings", **{"from": list(act), "to": list(acts[j])})
         elif action in ("left", "right") and act[0] == "volume":
@@ -4982,6 +5006,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         elif action in ("left", "right") and act[0] == "stick_lights_brightness":
             self.send_system("stick_lights", step=1 if action == "right" else -1)
         elif action in ("back", "left"):
+            self.tz_open = False
             self.pane = False
             self.log("focus_moved", screen="settings", **{"from": list(act), "to": self.set_sel})
         elif action == "confirm":
@@ -4989,7 +5014,18 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def setting_do(self, act):
         what = act[0]
-        if what == "report":
+        if what == "manage_games":
+            self.storage_filter = self.library_filter
+            self.library_filter = "Installed"
+            self.open_all()
+        elif what in SETTING_DETAILS:
+            self.settings_detail = what
+            if what == "technical":
+                self.technical_page = 0
+                self.system.send(cmd="info")
+            else:
+                self.pane_key, self.pane_idx = self.setting_acts()[0], 0
+        elif what == "report":
             self.send_report("manual")
         elif what == "report_rollback":
             if version := self.rollback_report():
@@ -5333,22 +5369,28 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.background = mode
             self.keep_place()
 
-    # A section's settings: groups of rows, each group under a label, as
-    # the TV mode and appearance. A row's act is what A (or left
+    # A section's settings: groups of rows with optional headings.
+    # A row's act is what A (or left
     # and right) does on it: a tuple, also how its focus is kept while the
     # rows change under it; None on a row that's only to read.
     @staticmethod
     def setting_row(kind, label, detail="", act=None, check=False, tone="", icon="", level=-1.0, player="",
-                    signal=-1, lock=False, swatch=""):
-        """kind: "choice" (a tick when it's the one chosen), "picker" (what's
+                    signal=-1, lock=False, swatch="", opens=False, hint=""):
+        """kind: "toggle" (on or off), "picker" (what's
         chosen; A opens the list to choose from), "action",
         "pad" (with its player after its name), "volume" (a bar at level,
         0 to 1), "bar" (the same, under the words), "info" (a label and
         its value, detail) or "net" (a network: its signal, 0 to 4 bars,
-        and a lock when it's secured)."""
+        and a lock when it's secured).
+        A hint follows focus. Group notes stay visible for status and warnings."""
+        if act:
+            opens = opens or kind == "picker" or act[0] in SETTING_DETAILS or act[0] in (
+                "manage_games", "devmode", "pair", "order", "padmenu", "test",
+                "audiopair", "btaudio", "netmenu", "itch_connect") or (act[0] == "parent" and act[1] != "lock")
         return {"kind": kind, "label": safe(label, 120), "player": player, "detail": safe(detail, 200), "act": act,
+                "opens": opens, "interactive": act is not None,
                 "check": check, "tone": tone, "icon": icon, "level": float(level), "signal": signal, "lock": lock,
-                "swatch": swatch}
+                "swatch": swatch, "hint": hint}
 
     @staticmethod
     def setting_group(label="", rows=(), note="", tone="muted", window=0):
@@ -5356,10 +5398,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         return {"label": label, "rows": list(rows), "note": safe(note, 400), "tone": tone, "window": window}
 
     def setting_groups(self):
-        return {"itch": self.itch_settings, "parent": self.parental_groups, "display": self.display_groups, "sound": self.sound_groups,
-                "controllers": self.controller_groups, "network": self.network_groups,
-                "storage": self.storage_groups, "timezone": self.tz_groups,
-                "updates": self.update_groups, "about": self.about_groups, "power": self.power_groups}[self.section()]()
+        if self.settings_detail == "development":
+            return [self.development_group()]
+        return {"display": self.display_groups, "sound": self.sound_groups, "controllers": self.controller_groups,
+                "network": self.network_groups, "storage": self.storage_groups, "system": self.system_groups,
+                "updates": self.update_groups, "about": self.about_groups, "parent": self.parental_groups,
+                "accounts": self.itch_settings}[self.section()]()
 
     def setting_acts(self):
         return [r["act"] for g in self.setting_groups() for r in g["rows"] if r["act"]]
@@ -5378,37 +5422,38 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         """Brightness (on handhelds with an internal panel), the display/TV mode
         picker, Screen off after, Appearance, and Background."""
         R, G = self.setting_row, self.setting_group
-        out = []
+        rows = []
         br = (self.sys.get("display") or {}).get("brightness")
         if br and br.get("percent") is not None:
             pct = br["percent"]
             writable = br.get("writable") is True
-            out.append(G(rows=[
-                R("volume", "Brightness", f"{pct}%", ("brightness",) if writable else None,
-                  level=pct / 100, tone="" if writable else "muted"),
-            ]))
-        mode_title = "Display mode" if br else "TV mode"
+            rows.append(R("volume", "Brightness", f"{pct}%", ("brightness",) if writable else None,
+                          level=pct / 100, tone="" if writable else "muted"))
+        note = ""
+        tone = "muted"
         o = self.output()
         if not self.system.up:
-            modes = G(mode_title, note=NO_SYSTEM, tone="bad")
+            note = NO_SYSTEM
+            tone = "bad"
         elif not o or not o["modes"]:
             err = (self.sys.get("display") or {}).get("error")
-            modes = G(mode_title, note=f"No display information: {err}" if err else "No display information yet.")
+            note = f"No display information: {err}" if err else "No display information yet."
+            if err:
+                tone = "bad"
         else:
-            mine, auto = o["override"], o["auto"]
-            if mine:
-                row = R("picker", mine["name"], "", ("modes",))
-            else:
-                row = R("picker", "Automatic", (auto or o["mode"] or {}).get("name") or "", ("modes",))
-            modes = G(mode_title, [row])
-        # Screen off after: one row saying what's chosen; A
-        # opens the choices. It dims a third of the way in.
+            mode = o["override"] or o["auto"] or o["mode"] or {}
+            title = "Display mode" if br else "TV mode"
+            value = mode.get("name", "")
+            if not o["override"]:
+                value = "Automatic" + (" · " + value if value else "")
+            rows.append(R("picker", title, value, ("modes",)))
         off = self.screen_setting()
         label = dict(SCREEN_OFF_CHOICES).get(off) or lib.plural(round(off / 60), "minute")
-        strength = "" if self.wallpaper == "flat" else f"{self.wallpaper_strength}%"
-        return [*out, modes, G("Screen off after", [R("picker", label, "", ("screen_off",))]),
-                G("Appearance", [R("picker", APPEARANCE[self.background], "", ("background",))]),
-                G("Background", [R("picker", WALLPAPERS[self.wallpaper], strength, ("wallpaper",))])]
+        strength = "" if self.wallpaper == "flat" else f" · {self.wallpaper_strength}%"
+        rows.extend([R("picker", "Screen off after", label, ("screen_off",)),
+                     R("picker", "Appearance", APPEARANCE[self.background], ("background",)),
+                     R("picker", "Background", WALLPAPERS[self.wallpaper] + strength, ("wallpaper",))])
+        return [G(rows=rows, note=note, tone=tone)]
 
     def sound_groups(self):
         R, G = self.setting_row, self.setting_group
@@ -5418,13 +5463,13 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         vol = s.get("volume")
         if vol is None:
             err = s.get("error")
-            return [G(note=f"No sound information: {err}" if err else "No sound information yet.")]
+            return [G(note=f"No sound information: {err}", tone="bad") if err else G(note="No sound information yet.")]
         muted = s.get("muted") is True
         out = [G(rows=[R("volume", "Volume", "Muted" if muted else f"{vol}%", ("volume",), level=vol / 100,
                          tone="muted" if muted else ""),
-                       R("choice", "Mute", "", ("mute",), muted)])]
+                       R("toggle", "Mute", "On" if muted else "Off", ("mute",), muted)])]
         if s.get("output"):
-            out.append(G("Output", [R("info", s["output"])]))
+            out.append(G(rows=[R("info", "Audio output", s["output"])]))
         return out + self.audio_groups()
 
     def controller_groups(self):
@@ -5456,8 +5501,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                                  tone=tone, icon="pad", player=self.player(slot))))
         rows = [row for _, row in sorted(pads, key=lambda s: (s[0] is None, s[0] or 0))]
         sl = self.sys.get("stick_lights")
-        pad_window = (2 if not self.bt.up else 3) if sl else PADS_SHOWN
-        out.append(G(rows=rows or [R("info", "No controllers yet")], window=pad_window))
+        pad_window = (1 if not self.bt.up else 2) if sl else PADS_SHOWN
+        out.append(G("Devices", rows or [R("info", "No controllers yet")], window=pad_window))
         if sl:
             writable = sl["writable"]
             enabled = sl["enabled"]
@@ -5492,14 +5537,20 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         R, G = self.setting_row, self.setting_group
         st = self.storage or {}
         free, total = number(st.get("free")), number(st.get("total"))
+        manage = [G(rows=[R("action", "Manage games", act=("manage_games",))])] if self.has_library else []
         if free is None:
-            return [G(note="The console hasn't said yet." if self.sup.up else "Waiting for the console..."),
-                    self.prerelease_group()]
+            return [G(note="The console hasn't said yet." if self.sup.up else "Waiting for the console..."), *manage]
         low = self.storage_low()
         size = lib.fmt_size
         reserve = size(st.get("reserve"))
-        rows = [R("bar", f"{size(free)} free", f"of {size(total)}" if total else "",
-                  level=1 - free / total if total else -1.0, tone="coral" if low else "")]
+        rows = []
+        if total:
+            used = max(0, total - free)
+            rows.append(R("bar", f"{size(used)} used", f"{size(free)} free", level=used / total,
+                          tone="coral" if low else ""))
+            rows.append(R("info", "Total capacity", size(total)))
+        else:
+            rows.append(R("info", "Available space", size(free), tone="coral" if low else ""))
         rows += [R("info", k, v or "Not known", tone="" if v else "muted") for k, v in (
             ("Games", size(st.get("games_bytes"))), ("Saves", size(st.get("saves_bytes"))))]
         data = number(st.get("data_bytes"))
@@ -5519,57 +5570,48 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         caches = number(st.get("caches_bytes"))
         if caches:
             rows.append(R("info", "Game caches", size(caches)))
-        rows.append(R("info", "Kept free", f"{reserve}, for saves and logs" if reserve else "Not known",
-                      tone="" if reserve else "muted"))
-        return [G(rows=rows, note="Storage is almost full. Delete a game to make room." if low else "",
-                  tone="bad"), self.prerelease_group()]
-
-    def prerelease_group(self):
-        """Storage's Pre-releases: the release channel games follow unless
-        their own page chooses. The library's, as the rest of Storage is
-        (the supervisor's, not couchmix-system's). About has no room for it
-        under its facts."""
-        R, G = self.setting_row, self.setting_group
-        if self.restricted:
-            return G()
-        on = self.default_channel == "prerelease"
-        return G(rows=[R("picker", "Pre-releases", "Included" if on else "Stable only", act=("channel_default",))],
-                 note="Include pre-release game versions by default. "
-                      "Individual games can override this on their game page.")
+        rows.append(R("info", "Reserved for saves and logs", reserve or "Not known"))
+        return [G(rows=rows, note="Low storage. Delete a game to free space." if low else "",
+                  tone="bad"), *manage]
 
     def about_groups(self):
         R, G = self.setting_row, self.setting_group
         report = [R("action", "Report a problem", REPORT_DETAIL, ("report",))] if self.manual_reports else []
         if not self.system.up:
             return [G(rows=report, note=NO_SYSTEM, tone="bad")]
+        device = self.sys.get("device", {})
+        versions = (self.sys_info or {}).get("versions")
+        model = device.get("model") or (string(versions.get("model")) if isinstance(versions, dict) else None)
+        facts = [R("info", k, val, tone="" if known else "muted") for k, val, known in self.identity_rows()]
+        version = self.system_update.get("current_version")
+        if version:
+            facts.append(R("info", "Version", f"v{version}"))
+        if model:
+            facts.append(R("info", "Model", model))
+        dev = R("action", devmode.TITLE, "On" if self.dev.get("on") else "Off", ("devmode",))
+        details = R("action", SETTING_DETAILS["technical"], "Hardware warning" if device.get("warnings") else "",
+                    ("technical",), tone="bad" if device.get("warnings") else "")
+        return [G(rows=facts), G(rows=[dev, details, *report])]
+
+    def technical_rows(self):
+        """The diagnostic values on About's read-only second level."""
         i = self.sys_info or {}
         v = i.get("versions") if isinstance(i.get("versions"), dict) else {}
         temp = number(i.get("temperature_c"))
         device = self.sys.get("device", {})
-        model = device.get("model") or string(v.get("model"))
         throttled = self.throttle_text(i.get("throttled"))
-        facts = [("Launcher", v.get("launcher")), ("System", v.get("system")), ("Runner", v.get("runner")),
-                 ("Console", v.get("console"))]
+        facts = [("Hardware", warning) for warning in device.get("warnings", [])]
+        facts += [("OS", v.get("os")), ("Kernel", v.get("kernel")), ("labwc", v.get("labwc"))]
         if self.system_update.get("active_slot"):
-            facts.extend([("Version", "v" + self.system_update["current_version"]),
-                          ("System slot", "Slot " + self.system_update["active_slot"])])
-        if model:
-            facts.append(("Model", model))
-        facts += [("OS", v.get("os")), ("Kernel", v.get("kernel")),
-                  ("labwc", v.get("labwc")), ("Uptime", fmt_uptime(i.get("uptime_s"))),
+            facts.append(("System slot", "Slot " + self.system_update["active_slot"]))
+        facts += [("Launcher", v.get("launcher")), ("System", v.get("system")), ("Runner", v.get("runner")),
+                  ("Console", v.get("console")), ("Uptime", fmt_uptime(i.get("uptime_s"))),
                   ("Temperature", None if temp is None else f"{temp:.0f} °C")]
         if device.get("has_throttle_sensor", throttled is not None or not self.sys_info):
             facts.append(("Throttled", throttled))
-        facts.extend(("Hardware", warning) for warning in device.get("warnings", []))
-        # Developer mode: its screen, from the row above
-        # the facts, which take no focus. The facts start with how a
-        # computer finds the console (couchmix find): its name, address
-        # and ID.
-        dev = R("action", devmode.TITLE, "On" if self.dev.get("on") else "Off", act=("devmode",), icon="code")
-        ident = [R("info", k, val, tone="" if known else "muted") for k, val, known in self.identity_rows()]
-        return [G(rows=[dev, *report]),
-                G(rows=ident + [R("info", k, safe(val, 200) if isinstance(val, str) and val else "Not known",
-                                  tone="" if isinstance(val, str) and val else "muted") for k, val in facts])]
+        return [self.setting_row("info", key, value if isinstance(value, str) and value else "Not known",
+                                 tone="bad" if key == "Hardware" else "" if value else "muted")
+                for key, value in facts]
 
     @staticmethod
     def idle_duration_label(seconds, choices):
@@ -5580,21 +5622,51 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return lib.plural(seconds // 3600, "hour")
         return lib.plural(max(1, round(seconds / 60)), "minute")
 
-    def power_groups(self):
+    def system_groups(self):
         R, G = self.setting_row, self.setting_group
         actions = (["suspend"] if self.can_suspend() else []) + ["reboot", "poweroff"]
         if self.sys.get("device", {}).get("can_firmware_setup"):
             actions.append("firmware_setup")
-        out = [G(rows=[R("action", POWER_WORDS[a][0], act=("power", a)) for a in actions])]
         if self.can_suspend() and not self.is_docked():
             label = self.idle_duration_label(self.auto_sleep_setting(), AUTO_SLEEP_CHOICES)
-            out.append(G("Auto sleep", [R("picker", label, "", ("auto_sleep",))]))
+            idle = R("picker", "Auto sleep", label, ("auto_sleep",))
         else:
             label = self.idle_duration_label(self.auto_poweroff_setting(), AUTO_POWEROFF_CHOICES)
-            note = ("Auto sleep is paused while docked so wireless controllers can wake the TV."
-                    if self.is_docked() else "")
-            out.append(G("Auto shut down", [R("picker", label, "", ("auto_poweroff",))], note=note))
-        return out
+            hint = ("Auto sleep pauses when docked so wireless controllers can wake the TV."
+                    if self.can_suspend() and self.is_docked() else "")
+            idle = R("picker", "Auto shut down", label, ("auto_poweroff",), hint=hint)
+        power = G("Power", [idle, *(R("action", POWER_WORDS[a][0], act=("power", a)) for a in actions)])
+        development = R("action", SETTING_DETAILS["development"], act=("development",))
+        return [*self.tz_groups(), power, G(rows=[development])]
+
+    def settings_hints(self, row, has_actions, pages):
+        hints = []
+        if self.settings_detail == "technical":
+            if pages > 1:
+                hints.append({"key": "vertical", "label": "Change page"})
+        elif row and row["kind"] == "volume":
+            hints.append({"key": "horizontal", "label": "Adjust " + row["label"].lower()})
+        elif has_actions:
+            label = "Select"
+            if row:
+                if row["kind"] == "picker":
+                    label = "Change"
+                elif row["kind"] == "toggle":
+                    label = "Turn off" if row["check"] else "Turn on"
+                elif self.pane_key[0] == "forget":
+                    label = "Forget…"
+                elif self.pane_key[0] in ("report", "report_rollback"):
+                    label = "Send report"
+                elif self.pane_key[0] == "update_check":
+                    label = "Check for updates"
+                elif row["opens"]:
+                    label = "Open"
+                elif row["kind"] == "net":
+                    label = "Connect"
+                else:
+                    label = "Confirm"
+            hints.append({"key": self.glyph("A"), "label": label})
+        return [*hints, {"key": self.glyph("B"), "label": "Back"}]
 
     def settings_view(self):
         """Settings: the sections, the focused one, and its settings, the
@@ -5602,13 +5674,30 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         to their window."""
         if self.screen != "settings":
             return {}
-        groups = self.setting_groups()
+        sections = self.sections()
+        focus = self.set_sel
+        title = SETTING_DETAILS.get(self.settings_detail, sections[focus][1])
+        pages = 0
+        if self.settings_detail == "technical":
+            rows = self.technical_rows()
+            pages = (len(rows) + DETAILS_PER_PAGE - 1) // DETAILS_PER_PAGE
+            self.technical_page = min(self.technical_page, pages - 1)
+            start = self.technical_page * DETAILS_PER_PAGE
+            groups = [self.setting_group(rows=rows[start:start + DETAILS_PER_PAGE])]
+            if pages > 1:
+                title += f" · {self.technical_page + 1} of {pages}"
+        else:
+            groups = self.setting_groups()
         acts = [r["act"] for g in groups for r in g["rows"] if r["act"]]
         pane = self.pane and bool(acts)
         key = acts[self.setting_index(acts)] if pane else None
+        focused = None
         for g in groups:
             for r in g["rows"]:
-                r["focused"] = r.pop("act") == key and key is not None
+                act = r.pop("act")
+                r["focused"] = act == key and key is not None
+                if r["focused"]:
+                    focused = r
             n, w = len(g["rows"]), g.pop("window")
             g["more"] = ""
             if w and n > w:
@@ -5620,14 +5709,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.rows_first = first
                 g["rows"] = g["rows"][first:first + w]
                 g["more"] = f"{first + 1}–{first + w} of {n}"
-        free = lib.fmt_size((self.storage or {}).get("free"))
-        # Developer mode on says so beside About.
-        detail = {"parent": "On" if self.controls else "Off", "storage": f"{free} free" if free else "",
-                  "timezone": self.tz.get("city") or "", "about": "Developer mode on" if self.dev.get("on") else ""}
-        if self.system_update.get("state") == "ready":
-            detail["updates"] = "Ready to install"
-        return {"focus": self.set_sel, "pane": pane, "groups": groups,
-                "sections": [{"label": label, "detail": detail.get(s, "")} for s, label in self.sections()]}
+        return {"focus": focus, "pane": pane or self.settings_detail is not None,
+                "title": title, "groups": groups, "hints": self.settings_hints(focused, bool(acts), pages),
+                "sections": [{"label": label} for _, label in sections]}
 
     @staticmethod
     def throttle_text(t):

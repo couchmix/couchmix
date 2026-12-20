@@ -7,7 +7,7 @@ its zone up once, the first time it's online, and sets it; a zone someone
 chose is never changed by itself. The launcher shows it and asks for the
 household's choice:
 
-- Settings > Time zone: one row saying the zone in use ("Los Angeles
+- Settings > System > Time zone: one row saying the zone in use ("Los Angeles
   United States"), and under it how it came to be (looked up, or to be
   looked up once the console is online, or that it couldn't be: choose it
   here). A opens the regions as tzdata
@@ -58,7 +58,7 @@ def clean_zones(rows, safe):
 
 
 class TimeZoneScreens:
-    """Mixed into Console: Settings > Time zone and its two pickers."""
+    """Mixed into Console: Settings > System > Time zone and its two pickers."""
 
     def init_tz(self):
         self.tz = {}  # couchmix-system's time_zone, cleaned
@@ -90,7 +90,8 @@ class TimeZoneScreens:
             self.tz_zones = got or self.tz_zones
             if self.tz_open and self.tz_zones:
                 self.tz_open = False
-                if self.screen == "settings" and self.section() == "timezone" and self.pane and not self.picker:
+                if (self.screen == "settings" and self.section() == "system"
+                        and self.pane and self.pane_key == ("tz",) and not self.picker):
                     self.open_tz()
             return
         if not msg.get("ok"):
@@ -109,16 +110,27 @@ class TimeZoneScreens:
         self.tz_asked = now
         self.log("time_zones_ask", sent=self.system.send(cmd="time_zone"))
 
-    # ── Settings > Time zone ──
+    # ── Settings > System > Time zone ──
     def tz_groups(self):
         R, G = self.setting_row, self.setting_group
         if not self.system.up:
             return [G(note=self.NO_SYSTEM, tone="bad")]
         t = self.tz
         if not t.get("zone"):
-            return [G(note="The console hasn't said its time zone yet.")]
-        row = R("picker", t.get("city") or t["zone"], t.get("country") or t.get("region") or "", ("tz",))
-        return [G(rows=[row], note=self.tz_note())]
+            return [G(note="Waiting for time zone…")]
+        location = ", ".join(filter(None, [t.get("city") or t["zone"], t.get("country") or t.get("region")]))
+        row = R("picker", "Time zone", location, ("tz",))
+        if self.tz_looking():
+            return [G(rows=[row], note="Detecting time zone…")]
+        if t.get("auto") and t.get("gave_up"):
+            return [G(rows=[row], note="Couldn't detect your time zone. Choose one here.", tone="bad")]
+        if t.get("auto") and t.get("error"):
+            return [G(rows=[row], note="Couldn't detect your time zone. We'll try again later.", tone="bad")]
+        if t.get("auto"):
+            row["hint"] = "Choose a time zone or go online to set it automatically."
+        elif t.get("how") == "looked_up":
+            row["hint"] = "Detected from your internet connection."
+        return [G(rows=[row])]
 
     def tz_online(self):
         """Online as couchmix-system looks the zone up: connectivity full."""
@@ -130,22 +142,6 @@ class TimeZoneScreens:
         t = self.tz
         return t.get("busy") == "looking" or bool(t.get("auto") and self.tz_online() and not t.get("error")
                                                   and not t.get("gave_up"))
-
-    def tz_note(self):
-        """How the zone came to be, under its row."""
-        t = self.tz
-        if self.tz_looking():
-            return "Looking up the time zone where the console is..."
-        if t.get("auto") and t.get("gave_up"):
-            return "The console couldn't look up its time zone. You can choose it here."
-        if t.get("auto") and t.get("error"):
-            return ("The console couldn't look up its time zone. It tries again later, or you can choose it "
-                    "here.")
-        if t.get("auto"):
-            return "The console looks up its time zone the first time it's online, or you can choose it here."
-        if t.get("how") == "looked_up":
-            return "Looked up from where the console's internet connection is."
-        return ""
 
     def open_tz(self):
         """A on the row: the regions, once the list is in."""

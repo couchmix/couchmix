@@ -21,11 +21,11 @@ be selected automatically once the console is online.
   - A look that fails (no answer, a refusal, an answer that isn't one of
     the zones) is tried again later, while still online: RETRY_S after the
     first failure, longer after each, then every hour, LOOKS requests at
-    most; then never again, and Settings > Time zone is the way. The
+    most; then never again, and Settings > System > Time zone is the way. The
     failures are kept in the marker, so a restart neither starts the count
     again nor looks before the wait is over. An answer timedated refused is
     kept there too, and only the setting is tried again: no second request.
-  - The household's choice (Settings > Time zone: a region, then a city,
+  - The household's choice (Settings > System > Time zone: a region, then a city,
     from tzdata's zone.tab) is set the same way and takes the marker away
     too. A zone someone chose is never changed by itself.
 

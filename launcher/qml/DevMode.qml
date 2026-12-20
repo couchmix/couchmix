@@ -46,34 +46,15 @@ Fader {
             }
         }
 
-        Item { width: 1; height: 24 * dev.u; visible: line.text !== "" }
-
-        // 32 px, lines 1.4 high, balanced, no wider than 820 px.
-        Item {
-            visible: line.text !== ""
-            width: parent.width
-            height: line.lineCount * 44.8 * dev.u
-            FontMetrics {
-                id: fm
-                font: line.font
-            }
-            Text {
-                id: line
-                objectName: "devLine"
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: (44.8 * dev.u - fm.height) / 2
-                width: Theme.balanced(text, 820 * dev.u, fm)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                lineHeightMode: Text.FixedHeight
-                lineHeight: 44.8 * dev.u
-                textFormat: Text.PlainText
-                text: dev.info.line || ""
-                color: Theme.muted
-                font.family: Theme.sans
-                font.weight: Theme.medium
-                font.pixelSize: 32 * dev.u
-            }
+        SettingNote {
+            objectName: "devLine"
+            anchors.horizontalCenter: parent.horizontalCenter
+            horizontalAlignment: Text.AlignHCenter
+            width: balancedWidth(820 * dev.u)
+            inset: 24 * dev.u
+            text: dev.info.line || ""
+            font.pixelSize: 32 * dev.u
+            lineHeight: 44.8 * dev.u
         }
 
         Item { width: 1; height: (dev.hasCommand ? 32 : 48) * dev.u }
@@ -216,32 +197,16 @@ Fader {
             }
         }
 
-        Item { width: 1; height: 24 * dev.u; visible: note.text !== "" }
-
-        // 28 px, balanced as the line is.
-        Item {
-            visible: note.text !== ""
-            width: parent.width
-            height: note.height
-            FontMetrics {
-                id: noteFm
-                font: note.font
-            }
-            Text {
-                id: note
-                objectName: "devNote"
-                anchors.horizontalCenter: parent.horizontalCenter
-                width: Theme.balanced(text, parent.width, noteFm)
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                textFormat: Text.PlainText
-                text: dev.info.note || ""
-                color: Theme.coral
-                font.family: Theme.sans
-                font.weight: Theme.medium
-                font.pixelSize: 28 * dev.u
-                lineHeight: 1.2
-            }
+        SettingNote {
+            objectName: "devNote"
+            anchors.horizontalCenter: parent.horizontalCenter
+            horizontalAlignment: Text.AlignHCenter
+            width: balancedWidth(parent.width)
+            inset: 24 * dev.u
+            text: dev.info.note || ""
+            warning: true
+            font.pixelSize: 28 * dev.u
+            lineHeight: 38 * dev.u
         }
 
         Item { width: 1; height: 56 * dev.u; visible: dev.buttons.length > 0 }

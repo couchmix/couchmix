@@ -20,7 +20,7 @@ def main():
         clear(Path.home() / "couchmix")
     finally:
         subprocess.run(["systemctl", "--user", "start", unit], check=True)
-    print("Parental controls are off. Set a new PIN in Settings to enable them.")
+    print("Restrictions are off. Set a new PIN in Settings → Restrictions to enable them.")
 
 
 if __name__ == "__main__":

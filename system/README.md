@@ -102,7 +102,7 @@ patching labwc itself.
   on undocked handhelds that support suspend, even while charging.
   Wired consoles and docked handhelds stay on by default
   (`power.poweroff_s`: 0) so a controller press can wake the display.
-  **Settings > Power > Auto shut down** offers Never, 30 minutes, 1 hour,
+  **Settings > System > Auto shut down** offers Never, 30 minutes, 1 hour,
   2 hours or 4 hours.
 
   Existing consoles keep any valid `poweroff_s` in `~/couchmix/settings.json`.
@@ -165,7 +165,7 @@ patching labwc itself.
   way. The failures are kept in the marker, so a restart neither hurries
   the next look nor starts the count again. An answer timedated refused
   is kept there too, and only the setting is tried again.
-  Settings > Time zone (a region, then a city, from tzdata's `zone.tab`)
+  Settings > System > Time zone (a region, then a city, from tzdata's `zone.tab`)
   sets it the same way and takes the marker away too.
   `~/couchmix/time-zone.json` keeps how the zone in use was set (looked
   up or chosen), for Settings' note after a restart.
@@ -209,7 +209,7 @@ sudo. Developer mode comes in two tiers:
 
 Anyone with full SSH access can change console data and clear the parent
 PIN. Turning on parental controls preserves existing keys. Review them on
-the TV during setup or in **Parental controls**. The `devmode_keys` command
+the TV during setup or in **Settings → Restrictions**. The `devmode_keys` command
 reads full-access keys, including prepared-card keys. It
 returns each distinct fingerprint with its comment and the computer name
 when known. A change to `devmode.keys_revision` tells the launcher to

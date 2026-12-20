@@ -697,9 +697,9 @@ class ScreenOffSetting(LivingBase):
 
     def test_the_row_and_its_choices(self):
         c = self.settings()
-        g = c.settings_view()["groups"][1]
-        self.assertEqual((g["label"], [(r["kind"], r["label"], r["focused"]) for r in g["rows"]]),
-                         ("Screen off after", [("picker", "5 minutes", True)]))
+        row = c.settings_view()["groups"][0]["rows"][0]
+        self.assertEqual((row["kind"], row["label"], row["detail"], row["focused"]),
+                         ("picker", "Screen off after", "5 minutes", True))
         self.press("confirm")
         v = c.picker_view()
         self.assertEqual((v["title"], [r["label"] for r in v["rows"]]),
@@ -710,7 +710,7 @@ class ScreenOffSetting(LivingBase):
         self.assertEqual(self.system.last("set_screen_off"), {"cmd": "set_screen_off", "seconds": 0})
         self.assertEqual(c.picker_view(), {})
         c.on_system(screen(off_s=0))
-        self.assertEqual(c.settings_view()["groups"][1]["rows"][0]["label"], "Never")
+        self.assertEqual(c.settings_view()["groups"][0]["rows"][0]["detail"], "Never")
 
 
 if __name__ == "__main__":

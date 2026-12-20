@@ -19,7 +19,7 @@ Anyone using the approved laptop can run `couchmix dev`, `run` and `push` for an
 
 A watch can restart its own playtest. After a profile change, sleep, reboot or dropped connection, run the command again. No new approval is needed. The Local Dev shelf is visible during a session. Playtest logs and performance data are shared across profiles, so keep secrets out of game logs. `logs` and `stats` exclude GitHub games and system diagnostics. Resetting saves, sending controller input and taking screenshots require full access.
 
-Internet starts off even if the game requests it. Under **Settings → Parental controls**, choose **Local Dev internet access** for a per-game decision that survives edits. To end a laptop's access, open **Game development laptops**, select the laptop and confirm revocation. This ends its connections and playtests and preserves projects and saves.
+Internet starts off even if the game requests it. Under **Settings → System → Game development**, choose **Local Dev internet access** for a per-game decision that survives edits. To end a laptop's access, open **Game development laptops**, select the laptop and confirm revocation. This ends its connections and playtests and preserves projects and saves.
 
 ## Flash a console over USB
 

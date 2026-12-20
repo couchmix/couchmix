@@ -112,7 +112,7 @@ class Screens(Driver, unittest.TestCase):
         la = self.la
         if la.pane:
             self.tap("b")
-        step = [s for s, _ in console.SECTIONS].index(name) - la.set_sel
+        step = [s for s, _ in la.sections()].index(name) - la.set_sel
         if step:
             self.tap("down" if step > 0 else "up", abs(step))
         self.assertEqual(la.section(), name)
@@ -131,9 +131,9 @@ class Screens(Driver, unittest.TestCase):
         la = self.ready()
         self.open_settings()
         v = la.settings_view()
-        self.assertEqual([(r["label"], r["detail"]) for r in v["groups"][0]["rows"]],
-                         [("Automatic", "1920 × 1080 at 60 Hz")])
-        self.assertIn({"label": "Storage", "detail": "41.2 GB free"}, v["sections"])
+        row = v["groups"][0]["rows"][0]
+        self.assertEqual((row["label"], row["detail"]), ("TV mode", "Automatic · 1920 × 1080 at 60 Hz"))
+        self.assertIn({"label": "Storage"}, v["sections"])
         for mode in ("light", "dark"):
             self.look(mode)
             self.shot(f"design-settings-{mode}")
@@ -204,17 +204,22 @@ class Screens(Driver, unittest.TestCase):
         self.tap("b")
         self.to_section("storage")
         self.both("settings-storage", lambda m: self.on_screen("setPane"))
-        self.tap("a")  # Pre-releases, the one row that takes the focus
-        self.assertEqual((la.pane, la.pane_key), (True, ("channel_default",)))
+        self.tap("a")
+        self.assertEqual((la.pane, la.pane_key), (True, ("manage_games",)))
         self.tap("b")
         self.to_section("about")
         self.assertTrue(self.pump(lambda: la.sys_info))
-        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][1]["rows"]}
-        self.assertEqual((facts["labwc"], facts["Throttled"]), ("0.8.4", "No"))
         self.both("settings-about", lambda m: self.on_screen("setPane"))
-        self.to_section("power")
         self.tap("a")
-        self.both("settings-power-in")
+        self.tap("down")
+        self.tap("a")
+        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        self.assertEqual((facts["labwc"], facts["Throttled"]), ("0.8.4", "No"))
+        self.both("settings-technical", lambda m: self.on_screen("setPane"))
+        self.tap("b")
+        self.to_section("system")
+        self.tap("a")
+        self.both("settings-system-in")
         self.tap("b")
         self.tap("b")
         self.assertEqual((la.screen, la.bar), ("settings", "gear"), "back on the tab")
@@ -226,7 +231,7 @@ class Screens(Driver, unittest.TestCase):
         la = self.ready(tv="samsung-4k30")
         self.assertGreater(len(la.output()["modes"]), 30)
         self.open_settings()
-        self.assertEqual([g["label"] for g in la.settings_view()["groups"]],
+        self.assertEqual([r["label"] for r in la.settings_view()["groups"][0]["rows"]],
                          ["TV mode", "Screen off after", "Appearance", "Background"])
         self.on_screen("setPane")
         self.tap("a")
@@ -280,7 +285,7 @@ class Screens(Driver, unittest.TestCase):
         self.tap("a")
         self.assertTrue(self.pump(lambda: (la.output()["override"] or {}).get("id") == "1280x720@60000"))
         rows = [(r["label"], r["detail"]) for r in la.settings_view()["groups"][0]["rows"]]
-        self.assertEqual(rows, [("1280 × 720 at 60 Hz", "")], "the row says the mode in use")
+        self.assertEqual(rows[0], ("TV mode", "1280 × 720 at 60 Hz"), "the row says the mode in use")
         self.shot("settings-display-yours")
         self.tap("a")  # the picker, on it, ticked
         self.assertEqual([r["label"] for r in self.backend.views["picker"]["rows"] if r["check"]],
@@ -344,8 +349,9 @@ class Screens(Driver, unittest.TestCase):
         self.tap("b")
         self.assertEqual(self.bt.sent("forget"), [])
         # Restart, from Power: on Cancel.
-        self.to_section("power")
+        self.to_section("system")
         self.tap("a")
+        self.tap("down", la.setting_acts().index(("power", "reboot")))
         self.tap("a")
         self.assertEqual(self.backend.views["dialog"]["focus"], "no")
         self.both("dialog-restart", lambda m: self.balanced("dialogBody", 928))
@@ -616,7 +622,8 @@ class Screens(Driver, unittest.TestCase):
         self.tap("down")
         self.tap("a")  # 15 minutes
         self.assertTrue(self.pump(lambda: la.screen_setting() == 900))
-        self.assertEqual(la.settings_view()["groups"][1]["rows"][0]["label"], "15 minutes")
+        row = next(r for r in la.settings_view()["groups"][0]["rows"] if r["focused"])
+        self.assertEqual((row["label"], row["detail"]), ("Screen off after", "15 minutes"))
         self.assertEqual(la.sleep_times(), (300, 900))
 
     def test_a_pads_test_and_forget(self):

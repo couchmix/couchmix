@@ -410,7 +410,7 @@ class Flow(unittest.TestCase):
 
     def test_not_for_ever(self):
         """A service that never answers is asked LOOKS times, no more:
-        then never again, and Settings > Time zone is the way."""
+        then never again, and Settings > System > Time zone is the way."""
         t = self.make()
         t.start()
         waits = []

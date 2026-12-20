@@ -23,7 +23,7 @@ you can override the tag's default with `--prerelease` or `--no-prerelease`.
 1. On the console, install your last stable release from GitHub. Play
    until you reach a save point, then close the game. A **Local Dev**
    build uses a different save.
-2. Open the game's page and choose **Release channel → Pre-releases**.
+2. Open **Game info → Details → Release channel → Pre-releases**.
    Choose **Update** when the beta appears.
 3. Start the game. Check that you can load the old save and make more
    progress. Close and reopen the game to verify that it saved.
@@ -36,9 +36,9 @@ same [saves and downloaded data](/docs/reference/storage/). If you change
 the save format, keep a copy of the old save before converting it. If
 your game finds a newer format it can't read, leave that save intact.
 
-**Switch version** lets a player choose a specific release. Installing
+**Game info → Details → Switch version** lets a player choose a specific release. Installing
 a pre-release this way also opts that game into pre-releases. To change
-the default for all games, open **Settings → Storage → Pre-releases**.
+the default for all games, open **Settings → Updates → Pre-releases**.
 
 ## Publish the stable version
 
@@ -48,8 +48,8 @@ Commit and push your final changes. Give the stable version a new tag.
 couchmix release v0.2.0
 ```
 
-On the console, select **Check for update** or **Update** on the game's
-page. The console keeps the installed version until the new copy is
+On the console, open **Game info → Details** and select **Check for update**
+or **Update**. The console keeps the installed version until the new copy is
 ready. Allow space for the download and the unpacked game, plus 256 MiB
 of free space. The first [web game](/docs/build/web/) on a console also
 needs room for the shared runtime. Other web games reuse it.

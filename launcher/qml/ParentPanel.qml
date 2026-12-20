@@ -47,16 +47,17 @@ Item {
             color: Theme.muted
             text: pane.info.position + " of " + pane.info.count
         }
-        Label {
+        SettingNote {
             objectName: "parentNote"
             x: panel.padding
             y: 118 * pane.u
-            width: panel.available
+            width: pane.pin ? panel.available : balancedWidth(panel.available)
             text: pane.info.note || ""
             horizontalAlignment: pane.pin ? Text.AlignHCenter : Text.AlignLeft
-            wrapMode: Text.Wrap
+            font.pixelSize: (pane.pin ? 30 : 28) * pane.u
+            lineHeight: 38 * pane.u
             maximumLineCount: 3
-            color: Theme.muted
+            elide: Text.ElideRight
         }
 
         Item {
@@ -154,7 +155,7 @@ Item {
         }
         Column {
             id: notes
-            visible: !pane.pin
+            visible: pane.info.count > 0
             x: panel.padding + 908 * pane.u
             y: 248 * pane.u
             width: panel.width - panel.padding - x
@@ -181,11 +182,11 @@ Item {
         }
         Label {
             objectName: "parentMessage"
-            y: 782 * pane.u
+            y: pane.info.count === 0 ? (panel.height - height) / 2 : 782 * pane.u
             x: panel.padding
             width: panel.available
             text: pane.info.message || ""
-            color: Theme.coral
+            color: pane.info.warning ? Theme.coral : Theme.muted
             horizontalAlignment: Text.AlignHCenter
         }
         Label {

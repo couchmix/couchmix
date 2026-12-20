@@ -96,7 +96,7 @@ class DevBase(SystemBase):
 class AboutRow(DevBase):
     def test_one_press_opens_it(self):
         c = self.about()
-        self.assertEqual(self.rows(0), {"Developer mode": "Off"})
+        self.assertEqual(self.rows(1), {"Developer mode": "Off", "Technical details": ""})
         self.press("confirm")  # in among About's rows, on Developer mode
         self.assertEqual((c.pane, self.focused()), (True, "Developer mode"))
         self.press("confirm")
@@ -109,36 +109,36 @@ class AboutRow(DevBase):
         c = self.about()
         self.press("confirm")
         self.press("down", "down", "down", "down")
-        self.assertEqual(self.focused(), "Developer mode", "the only row that takes the focus")
+        self.assertEqual(self.focused(), "Technical details", "the last actionable row")
         self.assertEqual(c.screen, "settings")
 
     def test_once_its_on_about_says_so(self):
         c = self.settings()
         self.state(on=True, keys=1, extras="installed")
-        sections = {s["label"]: s["detail"] for s in c.settings_view()["sections"]}
-        self.assertEqual(sections["About"], "Developer mode on")
+        self.assertIn({"label": "About"}, c.settings_view()["sections"])
         self.to("about")
-        self.assertEqual(self.rows(0), {"Developer mode": "On"})
+        self.assertEqual(self.rows()["Developer mode"], "On")
         self.press("confirm", "confirm")
         self.assertEqual(c.screen, "devmode")
 
     def test_off_about_says_nothing(self):
         c = self.about()
-        self.assertEqual({s["label"]: s["detail"] for s in c.settings_view()["sections"]}["About"], "")
+        self.assertIn({"label": "About"}, c.settings_view()["sections"])
+        self.assertEqual(self.rows()["Developer mode"], "Off")
 
 
 class Identity(DevBase):
     """About's Name, Address and Console ID: how a computer finds it."""
 
     def ident(self):
-        g = self.c.settings_view()["groups"][1]
+        g = self.c.settings_view()["groups"][0]
         return [(r["label"], r["detail"], r["tone"]) for r in g["rows"][:3]]
 
     def test_name_address_and_id(self):
         self.about(on=True)
         self.assertEqual(self.ident(), [("Name", "couchmix.local", ""), ("Address", "192.168.1.40", ""),
                                         ("Console ID", ID, "")])
-        self.assertEqual(list(self.rows(1))[3:6], ["Launcher", "System", "Runner"], "the other facts after them")
+        self.assertNotIn("Launcher", self.rows(), "build IDs are in Technical details")
 
     def test_not_connected(self):
         self.about(identity={"id": ID, "name": "couchmix.local", "addresses": []})
@@ -172,6 +172,7 @@ class Identity(DevBase):
                  [("Name", "Not known", "muted"), ("Address", "fe80::1", ""), ("Console ID", "Not known", "muted")]),
                 ("couchmix.local", [("Name", "Not known", "muted"), ("Address", "Not known", "muted"),
                                     ("Console ID", "Not known", "muted")])):
+            self.c.to_home()
             self.about(identity=bad)
             self.assertEqual(self.ident(), want, bad)
         self.assertEqual(devmode.clean_identity({"addresses": ["10.0.0.%d" % i for i in range(20)]}, safe)
@@ -184,8 +185,8 @@ class Screen(DevBase):
         v = self.view()
         self.assertEqual((v["title"], v["line"], v["buttons"], v["focus"], v["command"]),
                          ("Developer mode", devmode.OFF_LINE, ["Turn on", "Cancel"], 1, ""))
-        self.assertIn("that you allow", v["line"])
-        self.assertIn("making games", v["line"])
+        self.assertIn("approved computers on this network", v["line"])
+        self.assertIn("send and run games over SSH", v["line"])
         self.press("confirm")  # Cancel, where the presses that got here land
         self.assertEqual((c.screen, c.section(), c.pane), ("settings", "about", True))
         self.assertEqual(self.sent("devmode")[-1:], [{"cmd": "devmode"}], "nothing turned on")

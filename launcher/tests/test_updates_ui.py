@@ -24,7 +24,7 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.send = Mock(return_value=True)
         self.la.sup.send = self.send
         self.sup_msg({"reply_to": "status", "ok": True, "state": "idle", "update": self.base})
-        self.la.open_settings("timezone")
+        self.la.open_settings("system")
         self.tap("down")
         self.assertEqual(self.la.section(), "updates")
         self.send.assert_any_call(cmd="update_status")
@@ -42,6 +42,47 @@ class UpdatesUI(Driver, unittest.TestCase):
     def notes(self):
         return " ".join(group["note"] for group in self.backend.views["settings"]["groups"])
 
+    def test_pre_release_hint_only_appears_when_its_row_has_focus(self):
+        self.la.has_library = True
+        self.status(state="error", error="Out of staging space")
+
+        def check(shown):
+            self.draw()
+            drawn = self.drawn(self.item("setPane"))
+            self.assertIn("Out of staging space", [it.property("text") for it, _ in drawn if it.objectName() == "setNote"])
+            rows = [it.parentItem().parentItem() for it, _ in drawn if it.objectName() == "setRowLabel"]
+            self.assertEqual(len({row.height() for row in rows}), 1)
+            hints = [it for it, _ in drawn if it.objectName() == "setRowHint"]
+            self.assertEqual([it.property("text") for it in hints], ["Override in Game info → Details."] if shown else [])
+            if shown:
+                label = next(it for it, _ in drawn if it.objectName() == "setRowLabel" and it.property("text") == "Pre-releases")
+                self.assertAlmostEqual(self.box(hints[0])[0], self.box(label)[0], delta=1)
+                self.assertGreater(self.box(hints[0])[1], self.box(label)[3])
+
+        check(False)  # sidebar
+        self.tap("right")
+        check(False)  # Check for updates
+        self.tap("down", 2)
+        check(True)
+        self.tap("a")
+        check(False)  # picker
+        self.tap("b")
+        check(True)
+        self.tap("up")
+        check(False)  # Update channel
+
+    def test_pre_release_highlight_fits_below_long_update_notices(self):
+        self.la.has_library = True
+        self.status(state="error", error="Out of staging space. " * 16,
+                    rollback_target={"version": "1.1.0", "slot": "B"},
+                    rollback={"failed_version": "1.3.1", "rolled_back_to": "1.2.0", "seen": False})
+        self.tap("right")
+        self.tap("down", len(self.la.setting_acts()) - 1)
+        self.assertEqual(self.la.pane_key, ("channel_default",))
+        self.draw()
+        (fill, visible), = [(it, box) for it, box in self.drawn(self.item("setPane")) if it.objectName() == "ringFill"]
+        self.assertEqual(self.box(fill), visible)
+
     def test_settings_errors_progress_cancel_and_channel(self):
         self.assertIn("Check for updates", self.rows())
         self.tap("a", 2)
@@ -56,6 +97,7 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.assertIn("Last checked", self.notes())
         self.status(state="error", error="Out of staging space")
         self.assertIn("Out of staging space", self.notes())
+        self.assertEqual(self.backend.views["settings"]["groups"][0]["tone"], "bad")
         self.tap("down")
         self.tap("a")
         picker = self.backend.views["picker"]
@@ -69,6 +111,7 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.status(eligible=False, reason="dev_override")
         self.assertFalse(self.rows())
         self.assertIn("deployed code", self.notes())
+        self.assertEqual(self.backend.views["settings"]["groups"][0]["tone"], "muted")
 
     def test_confirmation_and_hidden_controls_during_install_and_trial(self):
         self.status(state="ready", available=self.candidate)
@@ -145,6 +188,10 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.la.open_settings("about")
         self.backend.refresh()
         self.assertEqual(self.rows()["Version"]["detail"], "v1.2.0")
+        self.assertNotIn("System slot", self.rows())
+        self.tap("a")
+        self.tap("down")
+        self.tap("a")
         self.assertEqual(self.rows()["System slot"]["detail"], "Slot A")
 
     def test_suspended_game_confirmation_and_install_busy_reply(self):

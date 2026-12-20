@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.join(CONSOLE, "tests"))
 sys.path.insert(0, os.path.join(os.path.dirname(CONSOLE), "system", "sim"))
 
 if qt:
-    from couchmix_launcher import console, netsetup, osk, theme
+    from couchmix_launcher import netsetup, osk, theme
     from test_settings_ui import System
     from test_system_ui import design_tv
     import fake_iw
@@ -167,6 +167,8 @@ class Network(Driver, unittest.TestCase):
     def panel_fill(self, it, fill):
         t = self.backend.views["theme"]
         n = it.objectName()
+        if n == "setHintKey":
+            return it.property("color").name()
         if n in ("setRow", "setupWifiRow", "setupTvButton", "joinButton"):
             return it.property("fill").name() if it.property("focused") else t["raised"]
         if n == "joinRow":
@@ -179,7 +181,7 @@ class Network(Driver, unittest.TestCase):
         self.tap("right", 4)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
-        self.tap("down", [s for s, _ in console.SECTIONS].index("network"))
+        self.tap("down", [s for s, _ in la.sections()].index("network"))
         self.assertEqual(la.section(), "network")
         self.assertTrue(self.pump(lambda: la.net.get("scanned")))
         return la

@@ -46,7 +46,7 @@ from couchmix_system import devhelper  # noqa: E402
 from test_devhelper import ED, Run, line  # noqa: E402
 
 if qt:
-    from couchmix_launcher import console, devmode, theme
+    from couchmix_launcher import devmode, theme
     from test_settings_ui import System
     from test_system_ui import design_tv
 
@@ -214,7 +214,7 @@ class DevModeScreens(Driver, unittest.TestCase):
         self.tap("right", 4)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
-        self.tap("down", [s for s, _ in console.SECTIONS].index("about"))
+        self.tap("down", [s for s, _ in la.sections()].index("about"))
         self.assertEqual(la.section(), "about")
         return la
 
@@ -276,7 +276,7 @@ class DevModeScreens(Driver, unittest.TestCase):
         la = self.ready()
         self.to_about()
         self.both("settings-about-devmode-off", lambda m: self.assertTrue(self.item("setPane").isVisible()))
-        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][1]["rows"]}
+        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
         self.assertEqual(facts["Console ID"], CONSOLE_ID)
         self.open_it()
         self.assertEqual(self.backend.views["devmode"]["buttons"], ["Turn on", "Cancel"])
@@ -337,7 +337,7 @@ class DevModeScreens(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: not self.dsys.svc.devmode.pairer.listening))
         self.tap("b")
         self.assertTrue(self.pump(lambda: la.screen == "settings"))
-        self.assertEqual({s["label"]: s["detail"] for s in la.settings_view()["sections"]}["About"], "")
+        self.assertEqual(la.settings_view()["groups"][1]["rows"][0]["detail"], "Off")
 
     def test_dont_allow_over_the_screen(self):
         la = self.ready(locked=True)  # on already, and listening
@@ -413,9 +413,13 @@ class DevModeScreens(Driver, unittest.TestCase):
         self.tap("up")
         self.tap("right", 3)
         self.tap("a")
-        self.tap("down", [s for s, _ in console.SECTIONS].index("parent"))
+        self.tap("down", [s for s, _ in la.sections()].index("system"))
         self.tap("a")
-        self.tap("down", 6)
+        self.tap("down", len(la.setting_acts()) - 1)
+        self.assertEqual(la.pane_key, ("development",))
+        self.tap("a")
+        self.tap("down")
+        self.assertEqual(la.pane_key, ("parent", "projects"))
         self.shot("development-settings")
         self.tap("a")
         pin()
@@ -442,8 +446,7 @@ class DevModeScreens(Driver, unittest.TestCase):
     def test_set_up_by_setup_sh(self):
         la = self.ready(locked=True)
         self.to_about()
-        sections = {s["label"]: s["detail"] for s in la.settings_view()["sections"]}
-        self.assertEqual(sections["About"], "Developer mode on")
+        self.assertEqual(la.settings_view()["groups"][1]["rows"][0]["detail"], "On")
         self.both("settings-about-devmode-on")
         self.open_it()
         v = self.backend.views["devmode"]

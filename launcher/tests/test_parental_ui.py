@@ -43,13 +43,12 @@ class FamilyConsole(Base, unittest.TestCase):
         self.tap("start")
 
     def settings(self, down=0):
-        from couchmix_launcher.console import SECTIONS
-
         self.tap("up")
         self.tap("right", 4)
         self.tap("a")
-        self.tap("down", [key for key, _ in SECTIONS].index("parent"))
+        self.tap("down", [key for key, _ in self.la.sections()].index("parent"))
         self.assertEqual(self.la.section(), "parent")
+        self.assertEqual(self.backend.views["settings"]["title"], "Restrictions")
         self.tap("a")
         self.tap("down", down)
         self.tap("a")

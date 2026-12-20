@@ -53,19 +53,29 @@ class Updates:
 
     @staticmethod
     def rollback_text(record):
-        return f"Update to v{record['failed_version']} failed and was rolled back to v{record['rolled_back_to']}."
+        return f"Update to v{record['failed_version']} failed. Restored v{record['rolled_back_to']}."
 
     def update_groups(self):
+        groups = self.console_update_groups()
+        groups[0]["label"] = "Console"
+        if not self.restricted and self.has_library:
+            row = self.setting_row("picker", "Pre-releases",
+                                   "Included" if self.default_channel == "prerelease" else "Stable only",
+                                   act=("channel_default",), hint="Override in Game info → Details.")
+            groups.append(self.setting_group("Games", [row]))
+        return groups
+
+    def console_update_groups(self):
         r, g = self.setting_row, self.setting_group
         update = self.system_update
         if not update.get("eligible"):
-            note = {"live_usb": "Install Couchmix on this PC to receive console updates.",
-                    "unprovisioned": "Install a release image with update signing keys to receive console updates.",
-                    "dev_console": "Updates are managed externally on this development console.",
-                    "dev_override": "Updates are off while this console runs deployed code. Turn off developer system access to resume updates.",
-                    "invalid_layout": "The console update partitions are unavailable."}.get(update.get("reason"),
-                                                                                          "Waiting for the console…")
-            return [g(note=note)]
+            note = {"live_usb": "Install Couchmix on this PC to get updates.",
+                    "unprovisioned": "Updates require a release image with signing keys.",
+                    "dev_console": "Updates are managed externally.",
+                    "dev_override": "Running deployed code pauses updates. Turn off developer system access to resume.",
+                    "invalid_layout": "Update partitions are unavailable."}.get(update.get("reason"),
+                                                                              "Waiting for the console…")
+            return [g(note=note, tone="bad" if update.get("reason") == "invalid_layout" else "muted")]
         version = update.get("current_version")
         state = update["state"]
         available = update.get("available") or {}
@@ -87,8 +97,9 @@ class Updates:
         rows = [row]
         if state in ("downloading", "checking"):
             rows.append(r("action", "Cancel", act=("update_cancel",)))
-        groups = [g(rows=rows, note=note), g(rows=[r("picker", "Update channel",
-                  "Beta" if update.get("channel") == "beta" else "Stable", act=("update_channel",))])]
+        rows.append(r("picker", "Update channel", "Beta" if update.get("channel") == "beta" else "Stable",
+                      act=("update_channel",)))
+        groups = [g(rows=rows, note=note, tone="bad" if update.get("error") else "muted")]
         previous = update.get("rollback_target")
         if previous:
             groups.append(g(rows=[r("action", f"Roll back to v{previous['version']}", act=("update_rollback",))]))

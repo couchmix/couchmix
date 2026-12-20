@@ -579,7 +579,8 @@ class NetSetup:
         out.append(G("Wi-Fi", [cur]))
         near = [x for x in n["networks"] if not x["in_use"]]
         rows = [R("net", x["ssid"], "Saved" if x["saved"] else "", ("netjoin", x["ssid"]),
-                  signal=signal_bars(x["signal"]), lock=x["secure"]) for x in near]
+                  signal=signal_bars(x["signal"]), lock=x["secure"],
+                  opens=x["saved"] or (x["secure"] and x["kind"] != "unsupported")) for x in near]
         note = "" if rows else "Looking for networks..." if n.get("scanning") or not n.get("scanned") \
             else "No other networks nearby."
         out.append(G("Nearby networks", rows, note=note, window=NETS_SHOWN_ETH if eth else NETS_SHOWN))

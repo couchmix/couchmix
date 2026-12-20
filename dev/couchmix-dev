@@ -3253,8 +3253,8 @@ def cmd_forget(args):
     unpin(cid)
     name = clean_text((entry or {}).get("name") or cid)
     if entry and entry.get("access") == "development":
-        say(f"Forgot {name} ({cid}). Revoke the laptop on the TV under "
-            "Settings → Parental controls → Game development laptops.")
+        say(f"Forgot {name} ({cid}). On the TV, open Settings → System → Game development "
+            "and choose Game development laptops to revoke access.")
     else:
         say(f"forgot {name} ({cid}); on the console, turning developer mode off and on takes this computer's key away")
     return 0

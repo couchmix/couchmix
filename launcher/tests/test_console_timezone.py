@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests for the time zone in the launcher
-(couchmix_launcher/timezone.py): Settings > Time zone and what it says of
+(couchmix_launcher/timezone.py): Settings > System > Time zone and what it says of
 how the zone came to be, the regions and then the cities over it (LB and RB
 a letter at a time, B back a level), the household's choice sent and seen
 through, and the clock's zone in the header. couchmix-system's side is
@@ -53,7 +53,7 @@ class TzBase(SystemBase):
     def to_tz(self, **t):
         c = self.settings()
         self.state(**t)
-        self.to("timezone")
+        self.to("system")
         return c
 
     def zones(self):
@@ -68,37 +68,42 @@ class TzBase(SystemBase):
 class Section(TzBase):
     def test_the_section_says_the_zone(self):
         c = self.to_tz()
-        sections = {s["label"]: s["detail"] for s in c.settings_view()["sections"]}
-        self.assertEqual(sections["Time zone"], "London")
+        self.assertEqual(c.settings_view()["title"], "System")
         self.assertEqual(self.system.cmds()[-1], "time_zone", "the list asked for as the section shows")
         g = c.settings_view()["groups"]
         self.assertEqual([(r["kind"], r["label"], r["detail"]) for r in g[0]["rows"]],
-                         [("picker", "London", "United Kingdom")])
-        self.assertEqual(g[0]["note"], "The console looks up its time zone the first time it's online, or you can "
-                                       "choose it here.")
+                         [("picker", "Time zone", "London, United Kingdom")])
+        self.assertFalse(g[0]["note"])
+        self.assertEqual(g[0]["rows"][0]["hint"], "Choose a time zone or go online to set it automatically.")
 
     def test_how_it_came_to_be(self):
         c = self.to_tz()
 
-        def note(**t):
+        def group(**t):
             self.state(**t)
-            return c.settings_view()["groups"][0]["note"]
-        self.assertEqual(note(busy="looking"), "Looking up the time zone where the console is...")
-        self.assertIn("couldn't look up its time zone. It tries again later",
-                      note(error="lookup_failed"))
-        self.assertEqual(note(zone="America/Los_Angeles", auto=False, how="looked_up"),
-                         "Looked up from where the console's internet connection is.")
-        self.assertEqual(note(zone="America/Los_Angeles", auto=False, how="chosen"), "")
-        self.assertEqual(note(zone="America/Los_Angeles", auto=False), "", "set up by setup.sh: nothing to say")
+            return c.settings_view()["groups"][0]
+
+        self.assertEqual(group(busy="looking")["note"], "Detecting time zone…")
+        self.assertEqual(group(error="lookup_failed")["note"],
+                         "Couldn't detect your time zone. We'll try again later.")
+        self.assertEqual(c.settings_view()["groups"][0]["tone"], "bad")
+        self.assertEqual(group(busy="looking", error="lookup_failed")["note"], "Detecting time zone…")
+        self.assertEqual(c.settings_view()["groups"][0]["tone"], "muted")
+        detected = group(zone="America/Los_Angeles", auto=False, how="looked_up")
+        self.assertFalse(detected["note"])
+        self.assertEqual(detected["rows"][0]["hint"], "Detected from your internet connection.")
+        for how in ("chosen", None):  # chosen manually or set by setup.sh
+            chosen = group(zone="America/Los_Angeles", auto=False, how=how)
+            self.assertFalse(chosen["note"] or chosen["rows"][0]["hint"])
         self.state(net=network(), auto=True)
-        self.assertEqual(c.settings_view()["groups"][0]["note"], "Looking up the time zone where the console is...",
+        self.assertEqual(c.settings_view()["groups"][0]["note"], "Detecting time zone…",
                          "online and never chosen: it's on its way")
         self.state(net=network(), auto=True, error="lookup_failed", gave_up=True)
         self.assertEqual(c.settings_view()["groups"][0]["note"],
-                         "The console couldn't look up its time zone. You can choose it here.", "given up")
+                         "Couldn't detect your time zone. Choose one here.", "given up")
         self.state(net=network(in_use=None, ethernet={"connected": True}, connectivity="limited"), auto=True)
-        self.assertEqual(c.settings_view()["groups"][0]["note"], "The console looks up its time zone the first "
-                         "time it's online, or you can choose it here.",
+        self.assertEqual(c.settings_view()["groups"][0]["rows"][0]["hint"],
+                         "Choose a time zone or go online to set it automatically.",
                          "Ethernet with no way out: couchmix-system doesn't look it up, so it isn't said to")
 
     def test_without_couchmix_system(self):
@@ -127,7 +132,7 @@ class Pickers(TzBase):
         self.assertEqual((c.screen, c.picker, c.pane), ("settings", None, True))
         self.state(zone="America/New_York", auto=False, how="chosen")
         self.assertIsNone(c.tz_picked)
-        self.assertEqual(c.settings_view()["groups"][0]["rows"][0]["label"], "New York")
+        self.assertEqual(c.settings_view()["groups"][0]["rows"][0]["detail"], "New York, United States")
         self.assertEqual(c.header_view()["zone"], "America/New_York", "the clock drawn again")
         self.assertEqual(c.toasts_said, [])
 
@@ -161,6 +166,13 @@ class Pickers(TzBase):
         self.assertEqual(self.system.last("time_zone"), {"cmd": "time_zone"})
         self.zones()
         self.assertEqual(self.picker()[0], "Time zone", "it opens when the list comes")
+
+    def test_late_zone_list_does_not_interrupt_power_settings(self):
+        c = self.to_tz()
+        self.press("confirm", "confirm", "down")
+        self.zones()
+        self.assertIsNone(c.picker)
+        self.assertEqual(self.focused(), "Auto shut down")
 
     def test_choosing_while_never_chosen_ends_the_looking(self):
         """London kept on purpose is a choice: couchmix-system is told,

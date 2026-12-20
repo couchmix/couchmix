@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unit tests for release channels and versions in console.py: Storage's
+"""Unit tests for release channels and versions in console.py: Updates'
 Pre-releases, and Game info's Release channel and Switch version lists
 over the page. Standard library only:
 
@@ -250,15 +250,17 @@ class DefaultChannel(Page):
         self.c.on_sup({"reply_to": "storage", "ok": True, "free": 41_200_000_000, "total": 63_000_000_000,
                        "reserve": 256 << 20, "games_bytes": 1_300_000_000, "saves_bytes": 12_288, **free})
 
-    def test_storage_pre_releases(self):
+    def test_updates_pre_releases(self):
         c = self.connect()
-        c.open_settings("storage")
+        c.open_settings("updates")
         self.storage_says()
         groups = c.settings_view()["groups"]
-        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["Pre-releases"], "after the space")
+        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["Pre-releases"], "under Games")
         row = groups[1]["rows"][0]
         self.assertEqual((row["kind"], row["detail"]), ("picker", "Stable only"))
-        self.assertIn("override this on their game page", groups[1]["note"])
+        self.assertEqual(groups[1]["label"], "Games")
+        self.assertEqual(groups[1]["note"], "")
+        self.assertEqual(row["hint"], "Override in Game info → Details.")
         # The only row that takes the focus: A goes straight to it.
         self.press("confirm")
         self.assertEqual((c.pane, c.pane_key), (True, ("channel_default",)))
@@ -284,16 +286,16 @@ class DefaultChannel(Page):
     def test_before_storage_says_and_without_couchmix_system(self):
         self.c.system.up = False
         c = self.connect()
-        c.open_settings("storage")
+        c.open_settings("updates")
         groups = c.settings_view()["groups"]
-        self.assertEqual(groups[0]["note"], "The console hasn't said yet.")
+        self.assertEqual(groups[0]["label"], "Console")
         self.assertEqual([r["label"] for g in groups for r in g["rows"]], ["Pre-releases"])
         c.open_settings("about")
         self.assertNotIn("Pre-releases", [r["label"] for g in c.settings_view()["groups"] for r in g["rows"]])
 
     def test_without_a_supervisor_it_says_so(self):
         c = self.connect()
-        c.open_settings("storage")
+        c.open_settings("updates")
         self.press("confirm", "confirm")
         self.sup.up = False
         self.press("down", "confirm")

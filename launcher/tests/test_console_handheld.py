@@ -77,7 +77,7 @@ class HandheldSettingsAndHeader(SystemBase):
         self.to("display")
         groups = c.settings_view()["groups"]
         self.assertEqual(groups[0]["label"], "")
-        self.assertEqual(groups[1]["label"], "Display mode")
+        self.assertEqual(groups[0]["rows"][1]["label"], "Display mode")
         row = groups[0]["rows"][0]
         self.assertEqual((row["kind"], row["label"], row["detail"]), ("volume", "Brightness", "70%"))
         self.assertAlmostEqual(row["level"], 0.7)
@@ -100,8 +100,8 @@ class HandheldSettingsAndHeader(SystemBase):
         c = self.settings()
         self.to("display")
         groups = c.settings_view()["groups"]
-        self.assertEqual(groups[0]["label"], "TV mode")
-        self.assertNotIn("Brightness", [g["label"] for g in groups])
+        self.assertEqual(groups[0]["rows"][0]["label"], "TV mode")
+        self.assertNotIn("Brightness", [r["label"] for g in groups for r in g["rows"]])
         self.press("confirm", "confirm")
         self.assertEqual(c.picker_view()["title"], "TV mode")
 
@@ -356,13 +356,13 @@ class HandheldSleepAndPower(SystemBase):
         c = self.connect()
         c.on_system(self.odin_state())
         self.press(*TO_GEAR, "confirm")
-        self.to("power")
+        self.to("system")
         groups = c.settings_view()["groups"]
-        self.assertEqual([r["label"] for r in groups[0]["rows"]], ["Sleep", "Restart", "Shut down"])
-        self.assertEqual(groups[1]["label"], "Auto sleep")
-        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["15 minutes"])
+        self.assertEqual([r["label"] for r in groups[1]["rows"][1:]], ["Sleep", "Restart", "Shut down"])
+        self.assertEqual(groups[1]["rows"][0]["label"], "Auto sleep")
+        self.assertEqual(groups[1]["rows"][0]["detail"], "15 minutes")
 
-        self.to("power", "15 minutes")
+        self.to("system", "Auto sleep")
         self.press("confirm")
         self.assertEqual(c.picker_view()["title"], "Auto sleep")
         self.press("down", "confirm")  # 30 minutes
@@ -393,14 +393,15 @@ class HandheldSleepAndPower(SystemBase):
         c.on_system({**system_state(), "device": ODIN_DEVICE})
         self.assertTrue(c.is_docked())
 
-        # Settings > Power keeps Sleep action, switches idle picker to Auto shut down with docked note.
+        # Settings > System > Power keeps Sleep action, switches idle picker to Auto shut down with docked note.
         self.press(*TO_GEAR, "confirm")
-        self.to("power")
+        self.to("system")
         groups = c.settings_view()["groups"]
-        self.assertEqual([r["label"] for r in groups[0]["rows"]], ["Sleep", "Restart", "Shut down"])
-        self.assertEqual(groups[1]["label"], "Auto shut down")
-        self.assertEqual([r["label"] for r in groups[1]["rows"]], ["Never"])
-        self.assertIn("docked", groups[1]["note"])
+        self.assertEqual([r["label"] for r in groups[1]["rows"][1:]], ["Sleep", "Restart", "Shut down"])
+        self.assertEqual(groups[1]["rows"][0]["label"], "Auto shut down")
+        self.assertEqual(groups[1]["rows"][0]["detail"], "Never")
+        self.assertIn("docked", groups[1]["rows"][0]["hint"])
+        self.assertFalse(groups[1]["note"])
 
         self.idle(14410, step=60)
         self.assertEqual(c.sleep, "off")
@@ -409,7 +410,7 @@ class HandheldSleepAndPower(SystemBase):
         # Undocking back to DSI-1 restores Auto sleep (15m).
         c.on_system(self.odin_state())
         self.assertFalse(c.is_docked())
-        self.assertEqual(c.settings_view()["groups"][1]["label"], "Auto sleep")
+        self.assertEqual(c.settings_view()["groups"][1]["rows"][0]["label"], "Auto sleep")
 
     def test_docked_handheld_honors_auto_poweroff_when_enabled(self):
         c = self.connect()

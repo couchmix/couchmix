@@ -37,7 +37,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(CONSOLE), "system", "tests"))
 ZONEINFO = "/usr/share/zoneinfo"
 
 if qt:
-    from couchmix_launcher import console, netsetup, theme
+    from couchmix_launcher import netsetup, theme
     from test_network_ui import NetSystem, PRO
     from test_timezone import geojs
     import fake_nmcli
@@ -172,6 +172,8 @@ class TimeZone(Driver, unittest.TestCase):
                 fill = background.name() if background.alpha() else t["raised"]
             elif n == "picker":
                 fill = t["raised"]
+            elif n == "setHintKey":
+                fill = it.property("color").name()
             if not it.isVisible():
                 return
             if it.inherits("QQuickText") and it.property("text"):
@@ -214,8 +216,8 @@ class TimeZone(Driver, unittest.TestCase):
         self.tap("right", 4)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
-        self.tap("down", [s for s, _ in console.SECTIONS].index("timezone"))
-        self.assertEqual(la.section(), "timezone")
+        self.tap("down", [s for s, _ in la.sections()].index("system"))
+        self.assertEqual(la.section(), "system")
 
     def focused(self):
         return next((r["label"] for r in self.backend.views["picker"]["rows"] if r["focused"]), None)
@@ -226,12 +228,12 @@ class TimeZone(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.online()))
         self.to_section()
         v = self.backend.views["settings"]
-        self.assertEqual({s["label"]: s["detail"] for s in v["sections"]}["Time zone"], "London")
+        self.assertEqual(v["title"], "System")
         self.assertEqual([(r["kind"], r["label"], r["detail"]) for r in v["groups"][0]["rows"]],
-                         [("picker", "London", "United Kingdom")])
+                         [("picker", "Time zone", "London, United Kingdom")])
         self.assertTrue(self.pump(lambda: la.tz_zones, timeout=5), "the list asked for as the section shows")
         sections = self.box(self.item("setSections"))
-        self.assertLess(sections[3], self.view.height() - 56, "eight sections fit")
+        self.assertLess(sections[3], self.view.height() - 56, "all sections fit")
         self.both("tz-settings", lambda m: (self.on_screen("setSections"), self.readable("setPane")))
         self.tap("a")  # in among its settings
         self.tap("a")  # the regions
@@ -276,8 +278,7 @@ class TimeZone(Driver, unittest.TestCase):
         self.assertEqual(la.local_hour, time.localtime().tm_hour)
         self.assertEqual(self.backend.views["theme"]["light"], 5 <= la.local_hour < 19)
         v = self.backend.views["settings"]
-        self.assertEqual({s["label"]: s["detail"] for s in v["sections"]}["Time zone"], "Tokyo")
-        self.assertEqual(v["groups"][0]["rows"][0]["label"], "Tokyo")
+        self.assertEqual(v["groups"][0]["rows"][0]["detail"], "Tokyo, Japan")
         self.both("tz-chosen", lambda m: self.readable("setPane"))
 
 

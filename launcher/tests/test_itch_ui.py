@@ -248,7 +248,7 @@ class ItchController(Base):
         self.c.clear_private()
         self.checkout()
         self.assertFalse(self.c.dialog_view())
-        self.assertNotIn("itch", dict(self.c.sections()))
+        self.assertNotIn("accounts", dict(self.c.sections()))
         self.assertIsNone(self.c.page_rec)
 
     def test_catalog_refresh_keeps_the_same_pairing_and_checkout_until_invalidated(self):
@@ -321,13 +321,18 @@ class ItchController(Base):
 
     def test_account_replace_and_disconnect(self):
         c = self.c
-        c.open_settings("itch")
+        c.open_settings("accounts")
         request = self.sup.last("itch_account")
         reply = dict(reply_to="itch_account", ok=True, request_id=request["request_id"], enabled=True,
                      username="bob", connected=True)
         c.on_sup(dict(reply, profile="p2"))
         self.assertFalse(c.itch_account)
         c.on_sup(dict(reply, profile="p1"))
+        group = c.settings_view()["groups"][0]
+        self.assertEqual(group["rows"][-1]["label"], "Disconnect from this profile")
+        self.assertFalse(group["note"])
+        self.assertFalse(group["rows"][-2]["hint"])
+        self.assertIn("Remove Couchmix in itch.io settings to revoke all access.", group["rows"][-1]["hint"])
         self.press("confirm", "confirm")
         self.op = self.sup.last("itch_start")["operation"]
         self.emit("replace", previous="bob", username="jo")
@@ -340,6 +345,7 @@ class ItchController(Base):
         self.assertNotIn("id", self.sup.last("itch_start"))
         self.press("down", "confirm")
         self.assertEqual(c.dialog_view()["state"], "disconnect")
+        self.assertEqual(c.dialog_view()["body"], "Other profiles stay connected. Installed games stay playable.")
         self.press("left", "confirm")
         self.assertIn("itch_disconnect", self.sup.cmds())
         self.assertFalse(self.sup.last("download"))
@@ -478,7 +484,7 @@ class ItchScreens(QtBase, unittest.TestCase):
         long_code = "W" * 32
         url = PAIR.ljust(458, "X")
         self.provider.device.update(user_code=long_code, verification_uri_complete=url)
-        self.backend.wrap(c.open_settings)("itch")
+        self.backend.wrap(c.open_settings)("accounts")
         self.assertTrue(self.pump(lambda: c.itch_account))
         self.tap("a", 2)
         self.assertTrue(self.pump(lambda: c.dialog_view().get("state") == "pairing"))
@@ -567,9 +573,13 @@ class ItchScreens(QtBase, unittest.TestCase):
 
     def test_settings_link_replace_and_disconnect(self):
         c = self.live_console()
-        self.backend.wrap(c.open_settings)("itch")
+        self.backend.wrap(c.open_settings)("accounts")
         self.assertTrue(self.pump(lambda: c.itch_account))
-        self.tap("a", 2)
+        self.tap("a")
+        self.draw()
+        connect, = [it for it in self.under("setPane", "setRowHint") if it.isVisible()]
+        self.assertIn("Approve access on your phone", connect.property("text"))
+        self.tap("a")
         self.assertTrue(self.pump(lambda: c.dialog_view().get("state") == "pairing"), c.toasts_said)
         self.scan(PAIR, (1280, 720))
         self.finish.set()
@@ -586,7 +596,16 @@ class ItchScreens(QtBase, unittest.TestCase):
                 self.tap("left")
             self.tap("a")
         self.assertTrue(self.pump(lambda: (c.itch_account or {}).get("username") == "jo"))
+        self.draw()
+        _, switch, disconnect = self.under("setPane", "setRow")
+        self.assertEqual(switch.height(), disconnect.height())
+        self.assertFalse(any(it.isVisible() for it in self.under("setPane", "setRowHint")))
         self.tap("down")
+        self.draw()
+        self.assertEqual(switch.height(), disconnect.height())
+        hint, = [it for it in self.under("setPane", "setRowHint") if it.isVisible()]
+        self.assertIn("Installed games stay playable", hint.property("text"))
+        self.assertFalse(hint.property("truncated"))
         self.tap("a")
         self.assertEqual(c.dialog_view()["state"], "disconnect")
         self.tap("left")
@@ -597,7 +616,7 @@ class ItchScreens(QtBase, unittest.TestCase):
 
     def test_settings_forgets_a_link_removed_by_another_socket(self):
         c = self.live_console()
-        self.backend.wrap(c.open_settings)("itch")
+        self.backend.wrap(c.open_settings)("accounts")
         self.assertTrue(self.pump(lambda: c.itch_account))
         self.tap("a", 2)
         self.finish.set()
@@ -612,7 +631,7 @@ class ItchScreens(QtBase, unittest.TestCase):
         jo = self.fixture.ok("add_profile", name="Jo")["id"]
         self.provider.username = "W" * 64
         self.view.resize(1280, 720)
-        self.backend.wrap(c.open_settings)("itch")
+        self.backend.wrap(c.open_settings)("accounts")
         self.assertTrue(self.pump(lambda: c.itch_account))
         self.tap("a", 2)
         self.assertTrue(self.pump(lambda: c.dialog_view().get("state") == "pairing"))
