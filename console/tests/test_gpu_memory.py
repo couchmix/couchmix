@@ -161,6 +161,9 @@ class SupervisorTests(unittest.TestCase):
             class FakeJail:
                 proxy = None
                 child_pid = 7101
+                mesa_cache_dir = None
+                xdg_cache_dir = None
+                cache_dirs = ()
 
                 def __init__(self, *args, **kwargs):
                     captured_jail_kwargs.update(kwargs)

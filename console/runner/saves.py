@@ -10,7 +10,7 @@ import threading
 import time
 
 DATA_FILES_CAP = 100_000
-CACHE_FILES_CAP = 10_000
+CACHE_FILES_CAP = 5_000
 SAVE_SCAN_GUARD = 100_000
 DISK_RESERVE = 256 << 20
 LARGE_SAVE_SCAN_INTERVAL = 30
@@ -246,9 +246,23 @@ def _read_tree(path, max_entries, *, fingerprint, digest=False):
     return usage, fp
 
 
-def cache_usage(path, max_entries=float("inf")):
-    # An entry count above the launch baseline already proves cache growth.
-    return _read_tree(path, max_entries, fingerprint=False)[0]
+def cache_usage(paths, max_entries=float("inf"), *, repair=True):
+    """Count the private and shared cache roots against one entry budget."""
+    measure = _read_tree if repair else _measure
+    if isinstance(paths, (str, bytes, os.PathLike)):
+        paths = (paths,)
+    total = entries = allocated = 0
+    unreadable = False
+    for path in paths:
+        usage, _ = measure(path, max_entries - entries, fingerprint=False)
+        total += usage.bytes
+        entries += usage.entries
+        allocated += usage.allocated
+        unreadable |= usage.unreadable
+        # An entry count above the launch baseline already proves growth.
+        if entries > max_entries:
+            break
+    return DataUsage(total, entries, allocated, unreadable)
 
 
 def scan(path, max_files=SAVE_SCAN_GUARD):
@@ -460,17 +474,17 @@ def fsync_dir(path):
         os.close(fd)
 
 
-def cache_over(path, max_bytes, max_files=CACHE_FILES_CAP):
-    """A sentence if the game's shader cache holds more than max_bytes or
-    max_files files, else None. The supervisor evicts oversized caches after exit."""
-    usage, _ = _measure(path, max_files, fingerprint=False)
+def cache_over(paths, max_bytes, max_files=CACHE_FILES_CAP, *, label="shader cache"):
+    """A sentence if a game cache holds more than max_bytes or max_files
+    entries, else None. The supervisor evicts oversized caches after exit."""
+    usage = cache_usage(paths, max_files, repair=False)
     if usage.unreadable:
-        return "its shader cache contains an unreadable directory or file"
+        return f"its {label} contains an unreadable directory or file"
     if usage.entries > max_files:
-        return f"its shader cache is over {max_files} files and directories"
+        return f"its {label} is over {max_files} files and directories"
     used = max(usage.bytes, usage.allocated)
     if used > max_bytes:
-        return f"its shader cache takes {size(used)}, more than the {size(max_bytes)} it may have"
+        return f"its {label} takes {size(used)}, more than the {size(max_bytes)} it may have"
     return None
 
 

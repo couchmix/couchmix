@@ -61,7 +61,7 @@ class Store:
         self.local = threading.local()
         self.stage_cleanup = threading.RLock()
         self.transfer = threading.Lock()  # serialize game installs
-        for path in (self.dev, self.meta, self.saves, self.github, self.locks, self.meta / "github-locks",
+        for path in (self.dev, self.meta, self.saves, self.caches, self.github, self.locks, self.meta / "github-locks",
                      self.itch_root, self.meta / "itch-locks"):
             if path.is_symlink():
                 raise ValueError("Unsafe game library directory.")
@@ -273,8 +273,7 @@ class Store:
             removed = path.exists()
             if removed:
                 remove_tree(path)
-            if (self.caches / pid).is_dir():
-                remove_tree(self.caches / pid)
+            self.downloads.retire(self.caches / pid)
             return {"active": self.active, "saves_removed": removed}
         raise ValueError("Unknown profile command.")
 
@@ -487,7 +486,8 @@ class Store:
             except (ValueError, FileNotFoundError):
                 continue
         games = (row[0] for row in self.db.execute("SELECT id FROM installed_games"))
-        self.downloads.reconcile(games, saves=self.saves)
+        profile_caches = (self.caches / p["id"] for p in self.profiles())
+        self.downloads.reconcile(games, saves=self.saves, caches=self.caches, profile_caches=profile_caches)
         web_runtime.collect_uploads(self.meta)
         web_runtime.collect(self.runtimes / "web")
 
@@ -939,7 +939,13 @@ class Store:
         return self.saves.joinpath("_shared", *parts(gid))
 
     def cache_dir(self, gid, profile=None):
-        return self.caches.joinpath(profile or self.active, *parts(gid))
+        pid = self.active if profile is None else profile
+        if not SLUG.fullmatch(pid):
+            raise ValueError("Invalid profile ID.")
+        return self.caches.joinpath(pid, *parts(gid))
+
+    def shared_cache_dir(self, gid):
+        return self.caches.joinpath("_shared", *parts(gid))
 
     def data_dir(self, gid):
         return self.downloads.root.joinpath(*parts(gid))
@@ -1024,13 +1030,12 @@ class Store:
                     self._retire(path)
                 self._clear_dev_stages(slug)
             self.downloads.retire(self.data_dir(gid))
+            self.downloads.retire(self.shared_cache_dir(gid))
             save_kept = any(files for _, _, files in os.walk(self.shared_save_dir(gid)))
             for p in self.profiles():
                 if any(files for _, _, files in os.walk(self.save_dir(gid, p["id"]))):
                     save_kept = True
-                cache = self.cache_dir(gid, p["id"])
-                if cache.is_dir():
-                    remove_tree(cache)
+                self.downloads.retire(self.cache_dir(gid, p["id"]))
         return {"id": gid, "save_kept": save_kept}
 
     def storage(self):

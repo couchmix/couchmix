@@ -1124,6 +1124,7 @@ class SaveWorkerObservations(unittest.TestCase):
     def test_cache_failure_keeps_save_notification_and_cache_checks_remain_bounded(self):
         mod = load_supervisor()
         game = mock.Mock(cart="dev:game", game_id="dev:game", cache_path="/cache", profile="default", session=None)
+        game.cache_dirs = ("/shared-cache/mesa", "/cache/xdg")
         game.exited = threading.Event()
         game.save_scan.is_set.return_value = False
         game.proc.poll.return_value = None
@@ -1140,8 +1141,8 @@ class SaveWorkerObservations(unittest.TestCase):
             if tick == mod.PRESSURE_SCAN_INTERVAL + 2:
                 game.exited.set()
 
-        def scan_cache(path, entries):
-            self.assertEqual((path, entries), (game.cache_path, game.initial_cache.entries))
+        def scan_cache(paths, entries):
+            self.assertEqual((paths, entries), (game.cache_dirs, game.initial_cache.entries))
             scanned.append(tick)
             if len(scanned) == 1:
                 sup.broadcast.assert_called_once_with({"event": "saved", "cart": game.cart, "game": game.game_id,
@@ -1814,30 +1815,120 @@ class GameStorage(Base):
         self.assertEqual(original.read_bytes(), b"player one")
         self.assertTrue(self.game(gid)["has_save"])
 
-    def test_shader_cache_is_separate_from_player_saves(self):
+    def test_profiles_share_mesa_but_keep_their_own_xdg_caches_and_saves(self):
         gid = self.install("small", {"save": {"max_bytes": 64 * 1024}})
+        # Background cleanup may not have reached this profile yet. Its
+        # obsolete cache must neither be mounted nor count against the limit.
+        legacy = Path(self.root, "caches/default/dev/small/mesa")
+        legacy.mkdir(parents=True)
+        with (legacy / "old").open("wb") as f:
+            f.truncate(257 << 20)
         set_fake_mode(self.root, "cache")
         self.assertEqual(self.launch_and_quit(gid, run_for=0.4)["reason"], "quit")
         mounts = self.starts()[-1]["binds"]
+        self.assertFalse(Path(mounts["/var/cache/mesa"], "old").exists())
         database = Path(mounts["/var/cache/mesa"], "mesa_shader_cache_db/part0/mesa_cache.db")
         self.assertEqual(database.stat().st_size, 128 * 1024)
-        self.assertEqual(Path(mounts["/var/cache/xdg"], "app.cache").stat().st_size, 64 * 1024)
+        private = Path(mounts["/var/cache/xdg"], "app.cache")
+        self.assertEqual(private.stat().st_size, 64 * 1024)
         self.assertEqual(self.game(gid)["save"]["bytes"], len(b"fakesave"))
+
+        sam = self.c.call("add_profile", name="Sam")["id"]
+        self.assertTrue(self.c.call("set_profile", id=sam)["ok"])
+        set_fake_mode(self.root, "run")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.3)["reason"], "quit")
+        second = self.starts()[-1]["binds"]
+        self.assertEqual(second["/var/cache/mesa"], mounts["/var/cache/mesa"])
+        self.assertEqual(database.stat().st_size, 128 * 1024)
+        self.assertNotEqual(second["/var/cache/xdg"], mounts["/var/cache/xdg"])
+        self.assertEqual(os.listdir(second["/var/cache/xdg"]), [])
+        self.assertTrue(self.c.call("delete_profile", id="default")["ok"])
+        self.assertFalse(private.exists())
+        self.assertTrue(database.is_file())
         self.assertTrue(self.c.call("remove", id=gid)["ok"])
         self.assertFalse(database.exists())
+        self.assertFalse(Path(second["/var/cache/xdg"]).exists())
 
     def test_oversized_shader_cache_is_evicted_after_quit(self):
         gid = self.install()
-        for mode in ("big_cache", "big_xdg_cache"):
-            with self.subTest(mode=mode):
-                set_fake_mode(self.root, mode)
-                self.assertEqual(self.launch_and_quit(gid, run_for=1.1)["reason"], "quit")
-                mounts = self.starts()[-1]["binds"]
-                self.assertFalse(Path(mounts["/var/cache/mesa"]).exists())
-                self.assertFalse(Path(mounts["/var/cache/xdg"]).exists())
-                self.assertTrue(self.game(gid)["has_save"])
+        # Oversized Mesa evicts Mesa without wiping a healthy XDG cache.
+        set_fake_mode(self.root, "cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.4)["reason"], "quit")
+        mounts = self.starts()[-1]["binds"]
+        xdg_file = Path(mounts["/var/cache/xdg"], "app.cache")
+        mesa_file = Path(mounts["/var/cache/mesa"], "mesa_shader_cache_db/part0/mesa_cache.db")
+        self.assertTrue(xdg_file.is_file())
+        self.assertTrue(mesa_file.is_file())
+
+        set_fake_mode(self.root, "big_cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=1.1)["reason"], "quit")
+        self.assertFalse(Path(mounts["/var/cache/mesa"]).exists())
+        self.assertTrue(xdg_file.is_file())
+        self.assertTrue(self.game(gid)["has_save"])
+
+        # Oversized XDG evicts XDG without wiping a healthy shared Mesa cache.
+        set_fake_mode(self.root, "cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.4)["reason"], "quit")
+        self.assertTrue(mesa_file.is_file())
+        set_fake_mode(self.root, "big_xdg_cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=1.1)["reason"], "quit")
+        self.assertTrue(mesa_file.is_file())
+        self.assertFalse(Path(mounts["/var/cache/xdg"]).exists())
+        self.assertTrue(self.game(gid)["has_save"])
+
+        # Per-directory budgets (128 MiB each): 112 MiB Mesa + 129 MiB XDG evicts
+        # only XDG; 200 MiB junk in Mesa + 60 MiB XDG evicts only Mesa (self-heals).
+        with open(Path(mounts["/var/cache/mesa"], "shared.bin"), "wb") as f:
+            f.truncate(112 << 20)
+        Path(mounts["/var/cache/xdg"]).mkdir(parents=True, exist_ok=True)
+        with open(Path(mounts["/var/cache/xdg"], "private.bin"), "wb") as f:
+            f.truncate(129 << 20)
         set_fake_mode(self.root, "run")
         self.assertEqual(self.launch_and_quit(gid, run_for=0.2)["reason"], "quit")
+        self.assertTrue(mesa_file.is_file())
+        self.assertFalse(Path(mounts["/var/cache/xdg"]).exists())
+
+        with open(Path(mounts["/var/cache/mesa"], "junk.bin"), "wb") as f:
+            f.truncate(200 << 20)
+        Path(mounts["/var/cache/xdg"]).mkdir(parents=True, exist_ok=True)
+        with open(Path(mounts["/var/cache/xdg"], "healthy.bin"), "wb") as f:
+            f.truncate(60 << 20)
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.2)["reason"], "quit")
+        self.assertFalse(Path(mounts["/var/cache/mesa"]).exists())
+        self.assertTrue(Path(mounts["/var/cache/xdg"], "healthy.bin").is_file())
+
+        # When both exceed 128 MiB, both are evicted independently.
+        Path(mounts["/var/cache/mesa"]).mkdir(parents=True, exist_ok=True)
+        with open(Path(mounts["/var/cache/mesa"], "over.bin"), "wb") as f:
+            f.truncate(129 << 20)
+        with open(Path(mounts["/var/cache/xdg"], "over.bin"), "wb") as f:
+            f.truncate(129 << 20)
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.2)["reason"], "quit")
+        self.assertFalse(Path(mounts["/var/cache/mesa"]).exists())
+        self.assertFalse(Path(mounts["/var/cache/xdg"]).exists())
+
+    def test_multi_profile_and_guest_cache_isolation(self):
+        gid = self.install("party", manifest={"multi_profile": True, "players": 2})
+        sam = self.c.call("add_profile", name="Sam")["id"]
+        set_fake_mode(self.root, "cache")
+        # Default profile is active in the launcher, but Sam is primary in slot 0.
+        self.assertEqual(
+            self.launch_and_quit(gid, run_for=0.4, players=[{"slot": 0, "profile": sam}])["reason"], "quit"
+        )
+        sam_start = self.starts()[-1]
+        self.assertEqual(sam_start["binds"]["/var/cache/xdg"], str(Path(self.root, "caches", sam, "dev/party/xdg")))
+        self.assertEqual(sam_start["binds"]["/var/cache/mesa"], str(Path(self.root, "caches/_shared/dev/party/mesa")))
+        self.assertFalse(Path(self.root, "caches/default/dev/party/xdg").exists())
+
+        # An all-Guest session reuses shared Mesa shaders and keeps XDG in /tmp.
+        self.assertEqual(
+            self.launch_and_quit(gid, run_for=0.4, players=[{"slot": 0, "profile": None}])["reason"], "quit"
+        )
+        guest_start = self.starts()[-1]
+        self.assertEqual(guest_start["binds"]["/var/cache/mesa"], sam_start["binds"]["/var/cache/mesa"])
+        self.assertNotIn("/var/cache/xdg", guest_start["binds"])
+        self.assertEqual(guest_start["env"]["XDG_CACHE_HOME"], "/tmp/.cache")
+        self.assertFalse(Path(self.root, "caches/default/dev/party/xdg").exists())
 
     def test_large_download_survives_relaunch_and_unreadable_data_can_be_cleared(self):
         gid = self.install(manifest={"internet": True})

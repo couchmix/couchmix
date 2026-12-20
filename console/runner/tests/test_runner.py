@@ -236,6 +236,25 @@ class Saves(unittest.TestCase):
         with mock.patch.object(saves, "below_reserve", return_value=True):
             self.assertIn("shader cache grew", saves.growth_over_reserve(self.save, usage, initial, "shader cache"))
 
+    def test_cache_limits_and_reserve_cover_both_roots_together(self):
+        mesa = Path(self.top, "_shared", "game", "mesa")
+        mesa.mkdir(parents=True)
+        (mesa / "program").write_bytes(b"s" * 65536)
+        self.write("xdg/file", b"")
+        roots = (mesa, Path(self.save, "xdg"))
+        initial = saves.cache_usage(roots)
+        self.assertEqual((initial.entries, initial.bytes), (2, 65536))
+        self.assertIsNone(saves.cache_over(roots, 100 << 10, max_files=2))
+        self.write("xdg/file", b"x" * 65536)
+        self.assertIn("more than", saves.cache_over(roots, 100 << 10))
+        self.write("xdg/another")
+        self.write("xdg/last")
+        self.assertIn("over 2 files", saves.cache_over(roots, 1 << 20, max_files=2))
+        usage = saves.cache_usage(roots, initial.entries)
+        self.assertEqual(usage.entries, initial.entries + 1)
+        with mock.patch.object(saves, "below_reserve", return_value=True):
+            self.assertIn("grew", saves.growth_over_reserve(self.save, usage, initial, "shader cache"))
+
     def test_downloaded_data_entry_limit_and_low_space_only_after_growth(self):
         self.write("levels", b"")
         self.write("dlc/receipt", b"paid")
@@ -562,7 +581,7 @@ class Command(unittest.TestCase):
     def test_shader_cache(self):
         j = self.jail(cache_dir="/caches/x")
         e = j.env()
-        self.assertEqual((e["MESA_SHADER_CACHE_DIR"], e["MESA_SHADER_CACHE_MAX_SIZE"]), ("/var/cache/mesa", "128M"))
+        self.assertEqual((e["MESA_SHADER_CACHE_DIR"], e["MESA_SHADER_CACHE_MAX_SIZE"]), ("/var/cache/mesa", "112M"))
         self.assertEqual(e["XDG_CACHE_HOME"], "/var/cache/xdg")
         s = " ".join(j.argv(10, 11, 12, 13))
         self.assertIn("--bind /caches/x/mesa /var/cache/mesa", s)
@@ -571,17 +590,39 @@ class Command(unittest.TestCase):
         self.assertNotIn("/var/cache/mesa", no_cache)
         self.assertNotIn("/var/cache/xdg", no_cache)
 
-    def test_prepare_cache_dir_creates_mesa_and_xdg(self):
+    def test_separate_cache_roots_bind_only_mesa_and_xdg(self):
         with tempfile.TemporaryDirectory() as d:
-            mesa_dir, xdg_dir = jail.prepare_cache_dir(d)
-            self.assertEqual((mesa_dir, xdg_dir), (os.path.join(d, "mesa"), os.path.join(d, "xdg")))
-            self.assertTrue(os.path.isdir(mesa_dir))
-            self.assertTrue(os.path.isdir(xdg_dir))
-            # A second call is idempotent and leaves existing xdg/ untouched.
-            with open(os.path.join(xdg_dir, "app.cache"), "wb") as f:
-                f.write(b"xdg")
-            jail.prepare_cache_dir(d)
-            self.assertTrue(os.path.isfile(os.path.join(xdg_dir, "app.cache")))
+            shared, private = Path(d, "_shared"), Path(d, "player")
+            j = self.jail(cache_dir=private, shared_cache_dir=shared)
+            j.prepare_cache_dirs()
+            mesa, xdg = shared / "mesa", private / "xdg"
+            self.assertEqual(list(shared.iterdir()), [mesa])
+            self.assertEqual(list(private.iterdir()), [xdg])
+            (mesa / "program").write_bytes(b"shader")
+            (xdg / "app.cache").write_bytes(b"xdg")
+            j.prepare_cache_dirs()
+            self.assertEqual((mesa / "program").read_bytes(), b"shader")
+            self.assertEqual((xdg / "app.cache").read_bytes(), b"xdg")
+            cmd = " ".join(j.argv(10, 11, 12, 13))
+            self.assertIn(f"--bind {mesa} /var/cache/mesa", cmd)
+            self.assertIn(f"--bind {xdg} /var/cache/xdg", cmd)
+
+    def test_shared_cache_without_profile_cache_mounts_only_mesa(self):
+        with tempfile.TemporaryDirectory() as d:
+            shared = Path(d, "_shared")
+            j = self.jail(shared_cache_dir=shared)
+            j.prepare_cache_dirs()
+            mesa = shared / "mesa"
+            self.assertEqual(j.mesa_cache_dir, str(mesa))
+            self.assertIsNone(j.xdg_cache_dir)
+            self.assertEqual(j.cache_dirs, (str(mesa),))
+            self.assertEqual(list(shared.iterdir()), [mesa])
+            e = j.env()
+            self.assertEqual((e["MESA_SHADER_CACHE_DIR"], e["MESA_SHADER_CACHE_MAX_SIZE"]), ("/var/cache/mesa", "112M"))
+            self.assertEqual(e["XDG_CACHE_HOME"], "/tmp/.cache")
+            cmd = " ".join(j.argv(10, 11, 12, 13))
+            self.assertIn(f"--bind {mesa} /var/cache/mesa", cmd)
+            self.assertNotIn("/var/cache/xdg", cmd)
 
     def test_vram_budget_passthrough_and_supervisor_override(self):
         m = manifest.Manifest({"exec": ["bin/game"]})

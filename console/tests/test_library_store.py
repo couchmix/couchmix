@@ -230,10 +230,71 @@ class DirectoryGames(unittest.TestCase):
             self.store.set_pad_profiles({"right": "_shared"})
         with self.assertRaises(ValueError):
             self.store.save_dir(GID, "_shared")
+        with self.assertRaises(ValueError):
+            self.store.cache_dir(GID, "_shared")
         self.assertEqual(self.store.profile_command("delete_profile", {"id": second}, GID,
                                                    locked_profiles={first, second})["error"], "game")
         self.store.profile_command("delete_profile", {"id": second}, None)
         self.assertEqual(self.store.pad_profiles(), {"left": first})
+
+    def test_reconcile_discards_only_legacy_profile_mesa_caches(self):
+        sam = self.store.profile_command("add_profile", {"name": "Sam"}, None)["id"]
+        gids = ("dev:game", GID, "itch:1234")
+        for gid in gids:
+            for profile in ("default", sam):
+                private = self.store.cache_dir(gid, profile)
+                (private / "mesa").mkdir(parents=True)
+                (private / "mesa/old").write_bytes(b"private")
+                (private / "xdg").mkdir()
+                (private / "xdg/mesa").write_bytes(b"x")
+            shared = self.store.shared_cache_dir(gid) / "mesa"
+            shared.mkdir(parents=True)
+            (shared / "program").write_bytes(b"shader")
+        outside = self.home / "unrelated"
+        (outside / "mesa").mkdir(parents=True)
+        self.store.cache_dir("dev:alias").symlink_to(outside, target_is_directory=True)
+        self.store.reconcile()
+        worker = self.store.downloads.worker
+        if worker:
+            worker.join(5)
+        self.assertTrue((outside / "mesa").is_dir())
+        for gid in gids:
+            for profile in ("default", sam):
+                private = self.store.cache_dir(gid, profile)
+                self.assertFalse((private / "mesa").exists())
+                self.assertEqual((private / "xdg/mesa").read_bytes(), b"x")
+            self.assertEqual((self.store.shared_cache_dir(gid) / "mesa/program").read_bytes(), b"shader")
+        self.assertEqual(self.store.storage()["caches_bytes"], len(gids) * (2 + len(b"shader")))
+
+    def test_retiring_caches_cancels_legacy_jobs_and_reconcile_cleans_cache_trash(self):
+        sam = self.store.profile_command("add_profile", {"name": "Sam"}, None)["id"]
+        legacy = self.store.cache_dir("dev:game", sam) / "mesa"
+        legacy.mkdir(parents=True)
+        (legacy / "old").write_bytes(b"private")
+        profile_root = self.store.caches / sam
+        with self.store.downloads.lock:
+            self.store.downloads.jobs[legacy] = None
+        self.assertTrue(self.store.downloads.retire(profile_root))
+        self.assertFalse(profile_root.exists())
+        with self.store.downloads.lock:
+            self.assertNotIn(legacy, self.store.downloads.jobs)
+        if self.store.downloads.worker:
+            self.store.downloads.worker.join(5)
+        # Crash-interrupted retired caches are swept on the next boot reconcile.
+        orphans = (
+            self.store.caches / ".trash-profile",
+            self.store.caches / "_shared/dev/.trash-game",
+            self.store.caches / "default/github/sample/repo/.trash-game",
+            self.store.caches / "default/itch/.trash-game",
+        )
+        for path in orphans:
+            path.mkdir(parents=True)
+            (path / "stale").write_bytes(b"x")
+        self.store.reconcile()
+        if self.store.downloads.worker:
+            self.store.downloads.worker.join(5)
+        for path in orphans:
+            self.assertFalse(path.exists())
 
     def test_shared_saves_are_independent_of_active_saves_and_downloads(self):
         self.release("v1")
@@ -797,7 +858,8 @@ class DirectoryGames(unittest.TestCase):
         self.assertEqual(self.network.calls.count(RELEASES), 1)
         self.assertEqual(Path(game["install_dir"]).parent, self.home / "github" / REPO / "game")
         self.assertEqual(Path(other["install_dir"]).parent, self.home / "github" / REPO / "game-2")
-        for folder in (self.store.save_dir, self.store.cache_dir, self.store.data_dir):
+        folders = (self.store.save_dir, self.store.cache_dir, self.store.shared_cache_dir, self.store.data_dir)
+        for folder in folders:
             for gid in (GID, sibling):
                 path = folder(gid)
                 self.assertEqual(path.parts[-4:], ("github", "sample", "game", gid.rsplit("/", 1)[1]))
@@ -817,7 +879,8 @@ class DirectoryGames(unittest.TestCase):
         self.store.reconcile()
         self.assertEqual(self.store.games()[0]["play_count"], 1)
         self.assertTrue(Path(game["install_dir"]).is_dir())
-        for folder in (self.store.save_dir, self.store.cache_dir, self.store.data_dir):
+        self.assertFalse(self.store.shared_cache_dir(sibling).exists())
+        for folder in folders:
             self.assertEqual((folder(GID) / "owned").read_text(), GID)
 
     def test_registration_requires_matching_key_and_cleanup_respects_sibling_stages(self):

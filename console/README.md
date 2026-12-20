@@ -21,11 +21,22 @@ when packing or syncing a game.
 | itch.io | `itch:<numeric-game-id>` | `itch/<numeric-game-id>` |
 
 GitHub and itch.io installs use a `release-<hex>` directory under the game path.
-Saves and caches use the same game path under `saves/<profile>/` and
-`caches/<profile>/`. Downloads under `data/` are shared across profiles
-for that game. Games in the same repository share a release-list request
-when polling for updates. Their installed versions, channels and data
-are independent.
+Saves use the same game path under `saves/<profile>/`. Downloads under
+`data/` are shared across profiles for that game. Games in the same
+repository share a release-list request when polling for updates.
+Their installed versions, channels and data are independent.
+
+Each game shares its Mesa shader cache at `caches/_shared/<game path>/mesa`
+across profiles. The active profile (or the primary player's profile in a
+multi-profile session) keeps its own XDG cache at
+`caches/<profile>/<game path>/xdg`; all-Guest sessions use `/tmp/.cache`.
+Each mounted cache directory has an independent limit of 128 MiB and 5,000
+files and directories (Mesa uses a 112 MiB soft cap so its own eviction runs
+before the hard limit), so an oversized XDG cache never clears a healthy shared
+Mesa cache and junk written to Mesa still heals on exit. Uninstalling retires
+both kinds of cache. On upgrade, the library discards old per-profile Mesa
+directories in the background because a game could have written private files
+there.
 
 On the first web installation the library fetches the
 [runtime pinned by the OS](runner/web_runtime_pins.py) for the console CPU.

@@ -464,13 +464,18 @@ class Game:
     nothing but a kill's reason is sent its way."""
 
     def __init__(self, cart, log_path, game_id=None, save_path=None,
-                 profile=None, man=None, tree=None, stem=None, cache_path=None):
+                 profile=None, man=None, tree=None, stem=None, cache_path=None,
+                 shared_cache_path=None):
         self.cart = cart            # dev cart file name, or the library id
         self.game_id = game_id      # library id, or None for a dev cart
         self.profile = profile      # launcher context for parental controls and resume
         self.session = None         # only an opted-in game can have multiple save owners
         self.save_path = save_path
-        self.cache_path = cache_path  # its shader cache, the jail's /var/cache/mesa
+        self.cache_path = cache_path  # the primary profile's XDG cache root, or None for all-Guest
+        self.shared_cache_path = shared_cache_path  # the game's shared Mesa cache root
+        self.mesa_cache_dir = None  # /var/cache/mesa host path actually mounted by the jail
+        self.xdg_cache_dir = None   # /var/cache/xdg host path actually mounted by the jail
+        self.cache_dirs = ()        # the cache directories actually mounted by the jail
         self.data_path = None
         self.initial_data = None
         self.data_thread = None
@@ -959,7 +964,8 @@ class Supervisor:
         return ok
 
     # ── launch ──
-    def new_game(self, key, gid, profile, label, save_dir, cache_dir, man=None, tree=None):
+    def new_game(self, key, gid, profile, label, save_dir, cache_dir, man=None, tree=None,
+                 shared_cache_dir=None):
         self.display_lost_since = None
         self.launch_seq += 1
         os.makedirs(self.run_dir, exist_ok=True)
@@ -967,7 +973,7 @@ class Supervisor:
         stem = f"{self.launch_seq:06d}-{label[:220]}"
         return Game(key, os.path.join(self.run_dir, stem + ".log"),
                     game_id=gid, save_path=save_dir,
-                    cache_path=cache_dir,
+                    cache_path=cache_dir, shared_cache_path=shared_cache_dir,
                     profile=profile, man=man, tree=tree, stem=stem)
 
     def precheck_limits(self, key):
@@ -1042,13 +1048,20 @@ class Supervisor:
                     default = assignments(players, self.slots, {profile}, profile, 1)
                     if default[0]["slot"] != 0 or default[0]["profile"] != profile:
                         return {"ok": False, "error": "bad_request"}
-                save_dir, cache_dir = str(store.save_dir(game)), str(store.cache_dir(game))
-                for path in (save_dir, cache_dir):
-                    os.makedirs(path, exist_ok=True)
+                save_dir = str(store.save_dir(game))
+                if session:
+                    cache_dir = str(store.cache_dir(game, session.primary)) if session.primary else None
+                else:
+                    cache_dir = str(store.cache_dir(game))
+                shared_cache = str(store.shared_cache_dir(game))
+                for path in (save_dir, cache_dir, shared_cache):
+                    if path:
+                        os.makedirs(path, exist_ok=True)
                 data_dir = store.data_dir(game)
                 initial = store.downloads.usage(data_dir)
                 label = game.replace(":", "-").replace("/", "-")
-                g = self.new_game(game, game, profile, label, save_dir, cache_dir, tree=tree)
+                g = self.new_game(game, game, profile, label, save_dir, cache_dir,
+                                  shared_cache_dir=shared_cache, tree=tree)
                 g.session = session
                 g.publication, g.directory_fd = publication, directory
                 publication = directory = None
@@ -1291,6 +1304,8 @@ class Supervisor:
         extra_env.setdefault("COUCHMIX_HARDWARE_TIER", self.hardware_profile["tier"])
         extra_env.setdefault("COUCHMIX_PREFERRED_GRAPHICS", self.hardware_profile["preferred_graphics"])
         extra_env.setdefault("COUCHMIX_MEMORY_MAX", str(self.mem_max))
+        shared_cache = (g.shared_cache_path
+                        or (str(self.library.store.shared_cache_dir(gid)) if gid and g.cache_path else None))
         jail_kwargs = {
             "gpu_prefixes": self.device["gpu"]["env_prefixes"],
             "allow_software_gpu": self.allow_software_gpu,
@@ -1300,6 +1315,7 @@ class Supervisor:
             "bwrap": self.args.bwrap,
             "die_with_parent": False,
             "cache_dir": g.cache_path,
+            "shared_cache_dir": shared_cache,
             "data_dir": g.data_path,
             "network": g.internet,
             "web_runtime": g.web_runtime,
@@ -1311,8 +1327,13 @@ class Supervisor:
         try:
             j = cartjail.Jail(g.tree, save_dir, man, **jail_kwargs)
             jail_cmd, fds = j.build()
-            if g.cache_path:
-                g.initial_cache = cache_usage(g.cache_path)
+            # Only count the mounted trees. An old profile-local mesa/ may
+            # still be waiting for background cleanup alongside xdg/.
+            g.mesa_cache_dir = j.mesa_cache_dir
+            g.xdg_cache_dir = j.xdg_cache_dir
+            g.cache_dirs = j.cache_dirs
+            if g.cache_dirs:
+                g.initial_cache = cache_usage(g.cache_dirs)
         except (OSError, RuntimeError, ValueError, cartmanifest.Refused) as e:
             if j is not None:
                 j.release()
@@ -1376,6 +1397,7 @@ class Supervisor:
             log=g.log_path,
             save=save_dir,
             cache=g.cache_path,
+            shared_cache=shared_cache,
             profile=profile,
             launch_id=g.launch_id,
             **self.thread_sampler.identity,
@@ -1561,11 +1583,12 @@ class Supervisor:
                 game.sync_wanted.set()
                 pending_sync = False
                 next_sync = now + 5
-            if game.cache_path and game.initial_cache and not over and (gone or now >= next_cache_scan):
+            if game.initial_cache and not over and (gone or now >= next_cache_scan):
                 try:
-                    if below_reserve(game.cache_path):
-                        usage = cache_usage(game.cache_path, game.initial_cache.entries)
-                        detail = growth_over_reserve(game.cache_path, usage, game.initial_cache, "shader cache")
+                    cache_root = game.cache_dirs[0]
+                    if below_reserve(cache_root):
+                        usage = cache_usage(game.cache_dirs, game.initial_cache.entries)
+                        detail = growth_over_reserve(cache_root, usage, game.initial_cache, "shader cache")
                         if detail:
                             with self.lock:
                                 self.enforce_quota(game, "disk_full", detail, gone)
@@ -1573,24 +1596,35 @@ class Supervisor:
                     self.events.write("cache_scan_failed", cart=game.cart, game=game.game_id, error=str(e))
                 next_cache_scan = time.monotonic() + PRESSURE_SCAN_INTERVAL
             if gone:
-                if game.cache_path:
-                    try:
-                        excess = cache_over(game.cache_path, cartjail.CACHE_CAP)
-                    except OSError as e:
-                        self.events.write("cache_scan_failed", cart=game.cart, game=game.game_id, error=str(e))
-                        return
-                    if excess:
-                        # A long final scan can outlive wait_game's sync deadline.
-                        # Never evict a cache that the next launch is already using.
-                        with self.lock:
-                            if self.game is game:
-                                try:
-                                    self.library.clear_cache(game.cache_path)
-                                    self.events.write("cache_cleared", cart=game.cart, game=game.game_id, detail=excess)
-                                except OSError as e:
-                                    self.events.write("cache_clear_failed", cart=game.cart, game=game.game_id, error=str(e))
+                if game.cache_dirs:
+                    self.evict_oversized_cache(game)
                 return
             delay = max(0.5, min(4.0, 4 * (now - started)))
+
+    def evict_oversized_cache(self, game):
+        evictions = []
+        for path in game.cache_dirs:
+            label = "XDG cache" if path == game.xdg_cache_dir else "shader cache"
+            try:
+                excess = cache_over(path, cartjail.CACHE_DIR_CAP, label=label)
+            except OSError as e:
+                self.events.write("cache_scan_failed", cart=game.cart, game=game.game_id, error=str(e))
+                continue
+            if excess:
+                evictions.append((path, excess))
+        if not evictions:
+            return
+        # A long final scan can outlive wait_game's sync deadline.
+        # Never evict a cache that the next launch is already using.
+        with self.lock:
+            if self.game is not game:
+                return
+            for path, excess in evictions:
+                try:
+                    self.library.clear_cache(path)
+                    self.events.write("cache_cleared", cart=game.cart, game=game.game_id, detail=excess)
+                except OSError as e:
+                    self.events.write("cache_clear_failed", cart=game.cart, game=game.game_id, error=str(e))
 
     def sync_loop(self, game):
         """The saves watch_saves says have settled, synced one sync after

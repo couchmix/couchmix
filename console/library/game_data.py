@@ -61,8 +61,11 @@ class GameData:
     def retire(self, path):
         """Rename before deletion so another launch can immediately create a fresh tree."""
         with self.lock:
-            self.jobs.pop(path, None)
             self.sizes.pop(path, None)
+            # Drop queued work for path and any subtrees (such as legacy mesa/
+            # dirs) before moving the parent out of the way.
+            for queued in [p for p in self.jobs if p == path or p.is_relative_to(path)]:
+                self.jobs.pop(queued, None)
             # Keep the same parent. A game may have made /data read-only,
             # which would prevent changing its ".." entry across directories.
             trash = path.with_name(".trash-" + secrets.token_hex(12))
@@ -74,7 +77,7 @@ class GameData:
             self._start_worker()
         return True
 
-    def reconcile(self, games, *, saves):
+    def reconcile(self, games, *, saves, caches=None, profile_caches=()):
         if self.root.is_dir():
             for gid in games:
                 source, slug = gid.split(":", 1)
@@ -87,6 +90,21 @@ class GameData:
         retired.extend(saves.glob("*/dev/.trash-*"))
         retired.extend(saves.glob("*/github/*/*/.trash-*"))
         retired.extend(saves.glob("*/itch/.trash-*"))
+        if caches is not None:
+            retired.extend(caches.glob(".trash-*"))
+            retired.extend(caches.glob("*/dev/.trash-*"))
+            retired.extend(caches.glob("*/github/*/*/.trash-*"))
+            retired.extend(caches.glob("*/itch/.trash-*"))
+        # Older jails let games write arbitrary files to each profile's mesa/.
+        # Discard those trees in the background without sharing their contents.
+        for root in profile_caches:
+            if not root.is_dir() or root.is_symlink():
+                continue
+            base = root.resolve()
+            for pattern in ("dev/*/mesa", "github/*/*/*/mesa", "itch/*/mesa"):
+                # glob can follow a directory link into an unrelated tree.
+                retired.extend(path for path in root.glob(pattern)
+                               if path.parent.resolve() == base / path.parent.relative_to(root))
         with self.lock:
             for trash in retired:
                 self.jobs[trash] = None
@@ -107,6 +125,8 @@ class GameData:
                         remove_tree(path)
                     else:
                         path.unlink(missing_ok=True)
+                except FileNotFoundError:
+                    pass
                 except OSError as exc:
                     logging.warning("Could not retire game data at %s: %s", path, exc)
                 with self.lock:

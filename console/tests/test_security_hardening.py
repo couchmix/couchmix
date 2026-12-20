@@ -229,7 +229,7 @@ class SupervisorHardeningTests(unittest.TestCase):
                     gid, gid, "default", "probe", str(self.sup.library.store.save_dir(gid)),
                     str(self.sup.library.store.cache_dir(gid)), manifest.load_tree(tree), str(tree),
                 )
-                jail = mock.Mock()
+                jail = mock.Mock(mesa_cache_dir=None, xdg_cache_dir=None, cache_dirs=())
                 jail.build.return_value = (["bwrap"], ())
                 with (mock.patch.object(sup_mod.cartjail, "Jail", return_value=jail) as create_jail,
                       mock.patch.object(subprocess, "Popen", side_effect=ValueError("spawn failed")) as spawn):

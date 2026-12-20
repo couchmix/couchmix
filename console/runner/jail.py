@@ -52,16 +52,16 @@ AVATAR_PLACES = (
     os.path.expanduser("~/couchmix-launcher/assets/avatars"),
     os.path.abspath(os.path.join(HERE, "../../launcher/assets/avatars")),
 )
-# The game's own cache directory (the supervisor's caches/<id>/), split into
-# two subdirectories bound separately into the jail:
-#   mesa/ -> /var/cache/mesa (MESA_SHADER_CACHE_DIR, capped by Mesa at 128 MiB)
-#   xdg/  -> /var/cache/xdg  (XDG_CACHE_HOME, for engines/libraries that follow XDG)
-# Both are kept across launches, shared across profiles, not counted in saves,
-# not synced, and cleared on exit if their combined size exceeds CACHE_CAP.
+# Mesa's shaders are shared by all profiles playing this game. XDG caches
+# belong to the primary player's profile (ephemeral for all-Guest launches).
+# Neither is a save. On exit, the supervisor evicts each mounted cache
+# directory independently if it exceeds CACHE_DIR_CAP bytes or CACHE_FILES_CAP
+# entries. Mesa gets a 112 MiB soft cap so its own LRU eviction runs before
+# the 128 MiB hard ceiling.
 JAIL_CACHE = "/var/cache/mesa"
 JAIL_XDG_CACHE = "/var/cache/xdg"
-CACHE_MESA_MAX = "128M"
-CACHE_CAP = 256 << 20
+CACHE_MESA_MAX = "112M"
+CACHE_DIR_CAP = 128 << 20
 # The game's pads: couchmix-input's clones of the real ones, whose nodes are
 # made here (console/input/virtualpad.py). The jail's /dev/input is this, so
 # a game never sees a real pad or a keyboard.
@@ -249,22 +249,13 @@ def _memfd(name, data):
     return fd
 
 
-def prepare_cache_dir(cache_dir):
-    """Ensure cache_dir has separate mesa/ and xdg/ subdirectories."""
-    mesa_dir = os.path.join(cache_dir, "mesa")
-    xdg_dir = os.path.join(cache_dir, "xdg")
-    os.makedirs(mesa_dir, exist_ok=True)
-    os.makedirs(xdg_dir, exist_ok=True)
-    return mesa_dir, xdg_dir
-
-
 class Jail:
     """One launch's jail. build() makes the fds bwrap reads and returns the
     command; close() closes them once bwrap has started (or failed to)."""
 
     def __init__(self, root, save_dir, man, *, fullscreen=False,
                  environ=None, extra_env=None, dri=None, bwrap=BWRAP, shim=None,
-                 die_with_parent=True, cache_dir=None, allow_software_gpu=None,
+                 die_with_parent=True, cache_dir=None, shared_cache_dir=None, allow_software_gpu=None,
                  network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
                  shared_save_dir=None, player_saves=None, session=None, avatars_dir=None):
         self.root = os.path.abspath(root)
@@ -286,8 +277,13 @@ class Jail:
                                 next((p for p in AVATAR_PLACES if os.path.isdir(p)), None))
         elif session is not None or shared_save_dir is not None or player_saves is not None:
             raise ValueError("This game did not opt in to multi-profile sessions.")
-        # Without one, Mesa's cache is in /tmp with the rest, and goes with it.
-        self.cache_dir = os.path.abspath(cache_dir) if cache_dir else None
+        # Standalone probes pass only cache_dir and keep both caches under it.
+        # Launches without a profile (all-Guest, shader prep) can pass only
+        # shared_cache_dir to mount /var/cache/mesa while keeping XDG in /tmp.
+        mesa_root = shared_cache_dir or cache_dir
+        self.mesa_cache_dir = os.path.join(os.path.abspath(mesa_root), "mesa") if mesa_root else None
+        self.xdg_cache_dir = os.path.join(os.path.abspath(cache_dir), "xdg") if cache_dir else None
+        self.cache_dirs = tuple(p for p in (self.mesa_cache_dir, self.xdg_cache_dir) if p)
         self.data_dir = os.path.abspath(data_dir) if data_dir else None
         self.network = man.internet if network is None else network
         self.network_lock = threading.Lock()
@@ -357,10 +353,7 @@ class Jail:
             "HOME": "/save" if self.save_dir or self.man.multi_profile else "/tmp",
             "PATH": "/usr/bin:/bin", "USER": self.user, "LOGNAME": self.user,
             "TMPDIR": "/tmp", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
-            # Caches (fontconfig's, a game's own) aren't saves: without a
-            # persistent cache_dir they live in /tmp; with one, both Mesa's
-            # cache (/var/cache/mesa) and XDG_CACHE_HOME (/var/cache/xdg) live
-            # under the bounded, profile-shared cache_dir.
+            # Without persistent caches Mesa and XDG both use /tmp.
             "XDG_CACHE_HOME": "/tmp/.cache",
             "SDL_VIDEO_WAYLAND_WMCLASS": APP_ID, "SDL_VIDEO_X11_WMCLASS": APP_ID, "SDL_APP_ID": APP_ID,
             "SDL_APP_NAME": APP_ID, "SDL_AUDIO_DEVICE_APP_NAME": APP_ID,
@@ -383,9 +376,10 @@ class Jail:
             e["COUCHMIX_SESSION_FILE"] = JAIL_SESSION + "/session.json"
         if self.shim:
             e["LD_PRELOAD"] = JAIL_SHIM
-        if self.cache_dir:
+        if self.mesa_cache_dir:
             e["MESA_SHADER_CACHE_DIR"] = JAIL_CACHE
             e["MESA_SHADER_CACHE_MAX_SIZE"] = CACHE_MESA_MAX
+        if self.xdg_cache_dir:
             e["XDG_CACHE_HOME"] = JAIL_XDG_CACHE
         if self.wayland_socket():
             e["WAYLAND_DISPLAY"] = "wayland-0"
@@ -489,9 +483,10 @@ class Jail:
         a += ["--size", str(TMP_BYTES), "--tmpfs", "/tmp",
               "--proc", "/proc", "--dev", "/dev",
               "--perms", "1777", "--size", str(SHM_BYTES), "--tmpfs", "/dev/shm"]
-        if self.cache_dir:
-            a += ["--bind", os.path.join(self.cache_dir, "mesa"), JAIL_CACHE,
-                  "--bind", os.path.join(self.cache_dir, "xdg"), JAIL_XDG_CACHE]
+        if self.mesa_cache_dir:
+            a += ["--bind", self.mesa_cache_dir, JAIL_CACHE]
+        if self.xdg_cache_dir:
+            a += ["--bind", self.xdg_cache_dir, JAIL_XDG_CACHE]
         for node in self.dri:
             a += ["--dev-bind", node, node]
         if self.dri:
@@ -531,6 +526,12 @@ class Jail:
         a += ["--seccomp", str(seccomp_fd), "--info-fd", str(info_fd), "--"] + cmd
         return a
 
+    def prepare_cache_dirs(self):
+        for path in self.cache_dirs:
+            os.makedirs(path, exist_ok=True)
+            if not stat.S_ISDIR(os.lstat(path).st_mode):
+                raise ValueError("The game's cache path must be a directory.")
+
     def build(self):
         """(argv, pass_fds): run argv with these fds inherited. With a
         compositor, the game's Wayland socket is a security context made
@@ -551,8 +552,7 @@ class Jail:
             os.makedirs(self.data_dir, mode=0o755, exist_ok=True)
             if not stat.S_ISDIR(os.lstat(self.data_dir).st_mode):
                 raise ValueError("the game's downloaded data path must be a directory")
-        if self.cache_dir:
-            prepare_cache_dir(self.cache_dir)
+        self.prepare_cache_dirs()
         display = self.display_socket()
         if display and self.wayland is None:
             path = os.path.join(self.runtime_dir(), f"couchmix-game-{os.getpid()}-{id(self) & 0xFFFFFF:x}.wayland")
