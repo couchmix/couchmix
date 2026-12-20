@@ -53,6 +53,9 @@ for line in stream:
         cursor += 1
     elif op == "stats":
         reply.update(memory={"current": 2000000}, cpu_seconds=3, gpu_bytes=0, screen="private", pid=42)
+    elif op == "prepare":
+        reply.update(status="ready", duration_s=0.42, reason=None, ran=True,
+                     log="disk shader cache: hits = 0, misses = 4\n")
     else:
         assert op == "finish"
     print(json.dumps(reply))
@@ -182,7 +185,46 @@ class DevelopmentAccess(State):
                 agent.op("stats", pid=42)
             with self.assertRaisesRegex(cd.Fail, "Local Dev"):
                 agent.sup("launch", id="github:studio/games/example")
+            with self.assertRaisesRegex(cd.Fail, "Local Dev"):
+                agent.op("prepare", game="github:studio/games/example")
         self.assertEqual([r["msg"]["cmd"] for r in self.requests() if "msg" in r], ["status"])
+
+    def test_prepare_shaders_command_restricted_and_full_console(self):
+        (self.game / "prepare.html").write_text("<canvas></canvas>")
+        (self.game / "couchmix.json").write_text(json.dumps({"games": {
+            "example": {"entry": "index.html", "prepare_shaders": "prepare.html"},
+        }}))
+        self.project = cd.Project(self.game)
+        self.transport()
+        args = SimpleNamespace(no_build=True, no_stats=False, json=True, verbose=False)
+        rc = cd.cmd_prepare_shaders(args, self.target, self.project)
+        self.assertEqual(rc, 0)
+        report = json.loads(self.out.getvalue().splitlines()[-1])
+        self.assertEqual(report["ok"], True)
+        self.assertEqual(report["status"], "ready")
+        self.assertIn("disk shader cache", report["log"])
+        prep_req = [r for r in self.requests() if r["op"] == "prepare"]
+        self.assertEqual(len(prep_req), 1)
+        self.assertEqual(prep_req[0]["game"], "dev:example")
+        self.assertTrue(prep_req[0]["show_stats"])
+
+        # Full-console path uses agent.sup("prepare_shaders", ...).
+        fake_agent = SimpleNamespace(
+            hello={"arch": "arm64"},
+            target=SimpleNamespace(access="full"),
+            ensure=Mock(),
+            sup=Mock(return_value={"ok": True, "status": "ready", "duration_s": 1.2,
+                                   "reason": None, "ran": True, "log": "ok\n"}),
+            close=Mock(),
+        )
+        with patch.object(cd, "Agent", return_value=fake_agent), \
+                patch.object(cd, "sync_game", return_value=1), \
+                patch.object(cd, "development", return_value=False):
+            rc_full = cd.cmd_prepare_shaders(SimpleNamespace(no_build=True, no_stats=True, json=False, verbose=False),
+                                             fake_agent.target, self.project)
+        self.assertEqual(rc_full, 0)
+        fake_agent.sup.assert_called_once_with("prepare_shaders", id="dev:example",
+                                               show_stats=False, force=True, timeout=180)
 
     def test_watch_restarts_its_game_then_stops_on_revocation(self):
         self.transport()

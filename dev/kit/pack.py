@@ -110,7 +110,10 @@ def select(project, directory=None):
     if folder in root.parents:
         raise Fail("--dir points to a parent of the game folder. Select a build folder.")
     if folder == root:
-        include_build = (entry.get("entry") or entry["exec"][0]).startswith("build/")
+        prep = entry.get("prepare_shaders")
+        prep_target = prep if isinstance(prep, str) else (prep[0] if isinstance(prep, list) and prep else "")
+        include_build = ((entry.get("entry") or entry["exec"][0]).startswith("build/")
+                         or (isinstance(prep_target, str) and prep_target.startswith("build/")))
         files = {rel: path for rel, path in project.source_files().items()
                  if not rel.startswith(".") and (include_build or not rel.startswith("build/"))}
     else:

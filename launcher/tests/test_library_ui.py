@@ -77,6 +77,26 @@ class States(unittest.TestCase):
         self.assertEqual(lib.progress(dict(msg, got=5, total=10))[0], 0.5)
         self.assertIn("Installing", lib.progress(dict(msg, got=10, total=10))[1])
 
+    def test_preparing_shaders_install(self):
+        msg = {"state": "preparing_shaders", "got": 0, "total": 0}
+        self.assertIn(msg["state"], lib.ACTIVE)
+        self.assertEqual(lib.state_of({"state": "not_installed"}, msg), "downloading")
+        self.assertEqual(lib.row_status(msg), "Shaders…")
+        self.assertEqual(lib.progress(msg), (None, "Preparing shaders…"))
+        self.assertEqual(lib.status({"state": "not_installed"}, msg),
+                         ("busy", "Preparing shaders…", None, -1.0))
+        self.assertEqual(lib.actions({"state": "not_installed"}, msg),
+                         [("Skip shader preparation", "skip_prepare")])
+        counted = {"state": "preparing_shaders", "got": 3, "total": 10}
+        self.assertEqual(lib.row_status(counted), "Shaders 30%")
+        self.assertEqual(lib.progress(counted), (0.3, "Preparing shaders… 30%"))
+        self.assertEqual(lib.status({"state": "not_installed"}, counted),
+                         ("busy", "Preparing shaders… 30%", None, 0.3))
+        # Malformed booleans fall back safely.
+        bad = {"state": "preparing_shaders", "got": True, "total": True}
+        self.assertEqual(lib.progress(bad), (None, "Preparing shaders…"))
+        self.assertEqual(lib.row_status(bad), "Shaders…")
+
     def test_status_lines(self):
         self.assertEqual(lib.status({"state": "installed"})[:2], ("ok", "Ready to play."))
         tone, text, detail, frac = lib.status({"state": "failed", "error": {"kind": "not_found", "detail": "HTTP 404"}})

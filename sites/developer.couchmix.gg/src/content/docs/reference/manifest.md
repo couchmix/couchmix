@@ -58,6 +58,7 @@ other fields are optional.
 | `path` | Game folder relative to the repository root. Defaults to `.`. |
 | `exec` | Program and arguments for a native game. |
 | `entry` | Path to the first HTML file in a web package. |
+| `prepare_shaders` | Optional [install-time shader build](#shader-preparation) command (native array) or HTML page (web string). |
 | `env` | Extra environment variables for a native game. |
 | `internet` | Initial [internet setting](/docs/reference/storage/#internet-access). Defaults to `false`. |
 | `content_rating` | Optional [content and interactive features](#content-and-interactive-features) reported by the developer. |
@@ -164,3 +165,46 @@ Set `entry` relative to the folder you package. If you run
 
 The same [web build](/docs/build/web/) runs on ARM64 and AMD64 consoles
 with the [web runtime](/docs/reference/runtime/#web-runtime).
+
+## Shader preparation
+
+Add `prepare_shaders` to pre-compile shaders when a player installs or updates
+the game instead of stalling on the first launch.
+
+- For a native game, set `prepare_shaders` to an argument array using the same
+  path and executable rules as `exec` (for example,
+  `["bin/star-hop", "--prepare-shaders"]`).
+- For a web game, set `prepare_shaders` to a relative `.html` path inside the
+  game folder (for example, `"prepare.html"` or `"index.html"`). Web shader
+  preparation requires web runtime v2; older consoles skip it automatically.
+
+```json
+{
+  "exec": ["bin/star-hop"],
+  "prepare_shaders": ["bin/star-hop", "--prepare-shaders"]
+}
+```
+
+The console runs `prepare_shaders` offscreen behind the launcher in an isolated
+sandbox: `/app` is read-only, `$MESA_SHADER_CACHE_DIR`,
+`$COUCHMIX_SHADER_CACHE_DIR` (native) or Chromium’s shared WebGL2 shader caches
+(web) are writable and shared with later play launches, and `/save` is a
+temporary 64 MiB folder discarded on exit. Network access, `/data`, player
+saves, controllers, and audio are unavailable. The console sets
+`COUCHMIX_PREPARE_SHADERS=1`, runs with a 120-second limit, lets the player
+skip it, and treats failures as non-fatal so the game still installs and
+launches.
+
+- Native hooks can print `COUCHMIX_PROGRESS <done>/<total>` on stdout to update
+  the launcher’s progress bar, and exit with status `0` once shaders finish
+  compiling.
+- Web hooks receive `window.couchmixPrepare` with `progress(done, total)`,
+  `done()`, and `fail(reason)`. Call `window.couchmixPrepare.done()` once your
+  WebGL2 shaders have compiled and drawn.
+
+If another game is open during installation, or after a console Mesa or web
+runtime update invalidates the cached shaders, the console defers preparation
+to the next launch of the game. Local Dev launches (`couchmix dev` and
+`couchmix run`) skip automatic preparation to keep edit-run loops fast; test
+your hook explicitly on a paired console with
+[`couchmix prepare-shaders`](/docs/reference/cli/#play-a-local-build).

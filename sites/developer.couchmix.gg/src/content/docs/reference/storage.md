@@ -39,15 +39,18 @@ function saveLevel(nextLevel) {
 | `/tmp` | Up to 256 MiB of temporary files for one launch. |
 | `$XDG_CACHE_HOME` | Files the game can recreate, separate for each player profile (temporary for all-Guest sessions). |
 | `$MESA_SHADER_CACHE_DIR` | Mesa’s shader cache for this game, shared across profiles. Leave this directory to the graphics driver. |
+| `$COUCHMIX_SHADER_CACHE_DIR` | Shared engine shader cache (`/var/cache/shaders`) for native games, writable during both [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) and play (for `VkPipelineCache`, SPIR-V, or program binaries). |
 
 The console checks each mounted cache independently after exit and clears it
 if it exceeds 128 MiB or 5,000 files and directories, so an oversized
 `$XDG_CACHE_HOME` never wipes a healthy shared shader cache. Starting with web
 runtime v2, web games also share Chromium’s WebGL2 GPU shader cache across
-profiles outside player saves under the same per-cache limit. Uninstalling the
-game removes its caches. Players can clear saves and downloads independently on
-the game page. Check that downloaded files still exist before loading a save
-that refers to them.
+profiles outside player saves under the same per-cache limit, and games that
+declare [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) warm
+these shared caches during installation. Uninstalling the game removes its
+caches. Players can clear saves and downloads independently on the game page.
+Check that downloaded files still exist before loading a save that refers to
+them.
 
 ## Multi-profile saves
 

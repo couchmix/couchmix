@@ -257,7 +257,7 @@ sleep 30
         self.assertTrue(self.c.call("download", id=gid)["ok"])
         ev = self.c.wait(lambda e: e.get("event") == "download" and e.get("id") == gid
                          and e.get("state") == "preparing_shaders"
-                         and e.get("got") == 1 and e.get("total") == 10, since=mark, timeout=10)
+                         and e.get("got") == 1 and e.get("total") == 10, since=mark, timeout=3.0)
         self.assertIsNotNone(ev)
         self.assertEqual(self.c.call("status")["preparing_shaders"], gid)
         skip = self.c.call("skip_prepare", id=gid)
@@ -286,7 +286,7 @@ sleep 30
         self.assertIsNotNone(self.c.wait(
             lambda e: e.get("event") == "prepare_shaders" and e.get("state") == "preparing_shaders"
             and e.get("got") == 1 and e.get("total") == 10,
-            since=qmark, timeout=10,
+            since=qmark, timeout=3.0,
         ))
         # Use a second client connection for concurrent quit while launch waits on reply.
         c2 = Client(str(self.root / "game.sock"))

@@ -882,6 +882,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return  # restarting or shutting down: nothing to choose now
         if action == "back" and self.look() == "launching":
             return self.cancel_launch(source)
+        if action == "x" and self.look() == "launching" and self.starting and self.starting.get("prepare_shaders"):
+            return self.skip_launch_prepare(source)
         if self.cancelling:
             return  # the cancelled game is on its way out
         if self.pin or self.review:
@@ -1876,8 +1878,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         acts = self.game_actions()
         if self.page_details:
             # Keep Install alongside the release controls so the selected
-            # channel and version are visible when installing a pre-release.
-            return [a for a in acts if a[1] in GAME_MANAGEMENT or a[1] == "download"]
+            # channel and version are visible when installing a pre-release,
+            # and keep Skip shader preparation if an update/install started here.
+            return [a for a in acts if a[1] in GAME_MANAGEMENT or a[1] in ("download", "skip_prepare")]
         main = [a for a in acts if a[1] not in GAME_MANAGEMENT]
         # Keep the top pair in place as optional actions arrive.
         main.insert(1, ("Details", "details"))
@@ -1953,6 +1956,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.start_play(gid)
         elif cmd == "download":
             self.download(gid)
+        elif cmd == "skip_prepare":
+            self.log("prepare_skip", source="game_page", game=gid)
+            if not self.sup.send(cmd="skip_prepare", id=gid):
+                self.say(NOT_ANSWERING)
         elif cmd == "check_update":
             self.check_update(gid)
         elif cmd == "update":
@@ -2045,6 +2052,19 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.cancelling = True
         else:
             self.say(NOT_ANSWERING)
+
+    def skip_launch_prepare(self, source):
+        """X on the starting screen during launch-time shader preparation."""
+        s = self.starting or {}
+        gid = s.get("game")
+        self.log("prepare_skip", source=source, game=gid)
+        sent = self.sup.send(cmd="skip_prepare", id=gid) if gid else self.sup.send(cmd="skip_prepare")
+        if not sent:
+            self.say(NOT_ANSWERING)
+            return
+        if self.starting is not None:
+            self.starting["prepare_skipped"] = True
+            self.starting.pop("prepare_shaders", None)
 
     def launch_failed(self):
         self.launch_cmd = None
@@ -3363,6 +3383,13 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     self.starting.pop("web_runtime", None)
                 else:
                     self.starting["web_runtime"] = msg
+        elif ev == "prepare_shaders":
+            if self.starting and self.starting.get("game") == msg.get("game"):
+                if msg.get("state") == "preparing_shaders":
+                    if not self.starting.get("prepare_skipped"):
+                        self.starting["prepare_shaders"] = msg
+                else:
+                    self.starting.pop("prepare_shaders", None)
         elif ev == "download":
             self.on_download(msg)
         elif ev == "update_check":
@@ -4137,6 +4164,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return {"title": safe(name or "Starting a game…", 200), "note": note,
                     "cover": cover_view(gid, art) if name else {}, "name": safe(name or "", 120),
                     "progress": fraction if fraction is not None else -1}
+        if prep := self.starting.get("prepare_shaders"):
+            fraction, note = lib.progress(prep)
+            return {"title": safe(name or "Starting a game…", 200), "note": note,
+                    "cover": cover_view(gid, art) if name else {}, "name": safe(name or "", 120),
+                    "progress": fraction if fraction is not None else -1,
+                    "skip_hint": f"Press {self.glyph('X')} to skip"}
         return {"title": safe(f"Starting {name}..." if name else "Starting a game...", 200),
                 "cover": cover_view(gid, art) if name else {}, "name": safe(name or "", 120),
                 "note": "Some games take a while to start." if slow else ""}
@@ -5565,8 +5598,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         runtimes = number(st.get("runtimes_bytes"))
         if runtimes:
             rows.append(R("info", "Game runtimes", size(runtimes)))
-        # Each game's shader cache, kept between launches
-        # so it starts faster: up to 128 MiB a game, gone with the game.
+        # Each game's shared shader caches and per-profile XDG caches, up to
+        # 128 MiB per mounted cache directory, gone when the game is uninstalled.
         caches = number(st.get("caches_bytes"))
         if caches:
             rows.append(R("info", "Game caches", size(caches)))

@@ -1425,6 +1425,47 @@ class Launching(Base):
                   "detail": "Connect to the internet to download the web runtime."})
         self.assertEqual(c.toasts_said[-1].count("Connect to the internet"), 1)
 
+    def test_prepare_shaders_launch_progress_and_skip(self):
+        c = self.connect()
+        self.press("confirm")
+        c.send_launch("frame")
+        c.on_sup({"event": "state", "state": "launching", "game": "a1"})
+        self.advance(1.1)
+        msg = {"event": "prepare_shaders", "state": "preparing_shaders", "got": 4, "total": 10}
+        c.on_sup(dict(msg, game="other"))
+        self.assertNotIn("progress", c.launch_view())
+        c.on_sup(dict(msg, game="a1"))
+        view = c.launch_view()
+        self.assertEqual(view["progress"], 0.4)
+        self.assertEqual(view["note"], "Preparing shaders… 40%")
+        self.assertEqual(view["skip_hint"], "Press X to skip")
+        # PlayStation pad uses □ instead of X.
+        c.on_input({"event": "pads", "pads": [{"key": "ps", "slot": 0, "name": "DualSense",
+                                               "layout": "playstation"}]})
+        self.assertEqual(c.launch_view()["skip_hint"], "Press □ to skip")
+        # Pressing X skips and suppresses late progress events until teardown completes.
+        self.press("x")
+        self.assertIn({"cmd": "skip_prepare", "id": "a1"}, c.sup.sent)
+        self.assertNotIn("skip_hint", c.launch_view())
+        c.on_sup({"event": "prepare_shaders", "game": "a1", "state": "preparing_shaders", "got": 5, "total": 10})
+        self.assertNotIn("skip_hint", c.launch_view())
+        self.assertNotIn("progress", c.launch_view())
+        c.on_sup({"event": "prepare_shaders", "game": "a1", "state": "skipped", "got": 0, "total": 0})
+        self.assertNotIn("progress", c.launch_view())
+
+    def test_prepare_shaders_install_skip_action_on_game_page(self):
+        c = self.connect()
+        c.open_game("a1")
+        c.on_sup({"event": "download", "id": "a1", "state": "preparing_shaders", "got": 2, "total": 5})
+        self.assertEqual(c.page_actions(), [("Skip shader preparation", "skip_prepare"), ("Details", "details")])
+        self.press("confirm")
+        self.assertIn({"cmd": "skip_prepare", "id": "a1"}, c.sup.sent)
+        c.sup.sent.clear()
+        self.open_details()
+        self.assertEqual(c.page_actions(), [("Skip shader preparation", "skip_prepare")])
+        self.press("confirm")
+        self.assertIn({"cmd": "skip_prepare", "id": "a1"}, c.sup.sent)
+
     def test_a_refused_launch_shows_home_again(self):
         c = self.connect()
         self.press("confirm")

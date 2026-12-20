@@ -161,3 +161,26 @@ folder, change both `--dir` above and the workflow's `dir` input.
 To [try the archive on the console](/docs/build/existing/#test-an-exported-folder),
 unpack it outside the Git checkout and run `couchmix run` in the new folder.
 This works even when Git ignores `dist/`.
+
+## Pre-compile WebGL2 shaders at install time
+
+On web runtime v2, set
+[`prepare_shaders`](/docs/reference/manifest/#shader-preparation) in
+`couchmix.json` to an HTML page (such as `"prepare.html"` or `"index.html"`)
+that compiles and draws your WebGL2 shaders, reports progress, and signals
+completion through `window.couchmixPrepare`:
+
+```js
+if (window.couchmixPrepare) {
+  for (let i = 0; i < materials.length; i++) {
+    compileAndDraw(gl, materials[i])
+    window.couchmixPrepare.progress(i + 1, materials.length)
+  }
+  gl.finish()
+  requestAnimationFrame(() => window.couchmixPrepare.done())
+}
+```
+
+Test it on a paired console with `couchmix prepare-shaders`. The compiled
+WebGL2 shaders persist in the console’s shared web cache across profiles
+without writing into player saves.

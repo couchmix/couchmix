@@ -140,6 +140,15 @@ class Schemas(unittest.TestCase):
             {"exec": ["game"], "multi_profile": True},
             {"entry": "index.html", "players": 1, "multi_profile": True},
             {"entry": "__couchmix/index.html", "players": 2, "multi_profile": True},
+            {"exec": ["game"], "prepare_shaders": 5},
+            {"exec": ["game"], "prepare_shaders": []},
+            {"exec": ["game"], "prepare_shaders": "prepare.html"},
+            {"exec": ["game"], "prepare_shaders": ["../prep"]},
+            {"entry": "index.html", "prepare_shaders": ["bin/prep"]},
+            {"entry": "index.html", "prepare_shaders": "prepare.js"},
+            {"entry": "index.html", "prepare_shaders": "__couchmix/prepare.html", "players": 2, "multi_profile": True},
+            {"exec": ["game"], "entry": "index.html", "prepare_shaders": ["game"]},
+            {"exec": ["game"], "entry": "index.html", "prepare_shaders": "p.html"},
             {"exec": ["game"], "hardware": {"graphics": {"gles": "3"}}},
             {"exec": ["game"], "hardware": {"tier": "medium"}},
             {"exec": ["game"], "content_rating": {"oars-1.1": {"unknown": "mild"}}},
@@ -151,6 +160,18 @@ class Schemas(unittest.TestCase):
                 self.assertFalse(MANIFEST.is_valid(document))
                 with self.assertRaises((manifest.Refused, ValueError)):
                     check_manifest(document)
+
+        valid_prepare = [
+            {"exec": ["game"], "prepare_shaders": ["bin/prep", "--warmup"]},
+            {"entry": "index.html", "prepare_shaders": "prepare.html"},
+            {"exec": ["game"], "players": 2, "multi_profile": True, "prepare_shaders": ["bin/prep"]},
+            {"entry": "index.html", "players": 2, "multi_profile": True, "prepare_shaders": "prepare.html"},
+        ]
+        for entry in valid_prepare:
+            with self.subTest(valid_prepare=entry):
+                document = {"games": {"g": entry}}
+                MANIFEST.validate(document)
+                check_manifest(document)
 
     def test_development_settings(self):
         target = {"target": "itch:alice/star-hop", "game_id": 123456, "mode": "actions",

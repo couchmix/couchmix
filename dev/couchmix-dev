@@ -486,8 +486,10 @@ class Agent:
     def op(self, name, data=None, timeout=30, src=None, **kw):
         """data, or the file at src, follows the message (send_bytes)."""
         if development(self.target):
-            if name not in ("hello", "begin", "put", "publish", "finish", "sup", "logs", "stats"):
+            if name not in ("hello", "begin", "put", "publish", "finish", "sup", "logs", "stats", "prepare"):
                 require_full(self.target, name)
+            if name == "prepare" and not str(kw.get("game")).startswith("dev:"):
+                raise Fail("Game development access can prepare only Local Dev projects.")
             if name == "stats" and kw:
                 raise Fail("Only Local Dev playtest stats are available.")
             if name == "sup":
@@ -1835,6 +1837,46 @@ def cmd_push(args, target, project):
             play(agent, project)
 
 
+def cmd_prepare_shaders(args, target, project):
+    try:
+        with closing(Agent(target)) as agent:
+            project.arch = agent.hello["arch"]
+            if not args.no_build:
+                project.build()
+            agent.ensure()
+            count = sync_game(agent, project, pinned=False)
+            if args.verbose and not args.json:
+                say(f"Sent {count} changed files.")
+            timeout = 180
+            show_stats = not args.no_stats
+            if development(target):
+                reply = agent.op("prepare", game=project.game, show_stats=show_stats, timeout=timeout)
+            else:
+                reply = agent.sup("prepare_shaders", id=project.game, show_stats=show_stats,
+                                  force=True, timeout=timeout)
+                if not reply.get("ok"):
+                    raise Fail(reply.get("detail") or reply.get("error") or "Shader preparation failed.")
+    except (Fail, OSError, ValueError) as exc:
+        if not args.json:
+            raise
+        say(json.dumps({"ok": False, "game": project.game, "error": str(exc)}))
+        return 1
+    if args.json:
+        report = {k: reply[k] for k in ("status", "duration_s", "reason", "log", "ran") if k in reply}
+        say(json.dumps({"ok": reply.get("status") == "ready", "game": project.game, **report}))
+    else:
+        if reply.get("log"):
+            for line in reply["log"].splitlines():
+                say(log_text(line, 8192))
+        dur = reply.get("duration_s")
+        dur_s = f" in {dur:.2f}s" if isinstance(dur, (int, float)) else ""
+        status = reply.get("status") or "unknown"
+        reason = reply.get("reason")
+        suffix = f" ({reason})" if reason else ""
+        say(f"Shader preparation: {status}{dur_s}{suffix}")
+    return 0 if reply.get("status") == "ready" else 1
+
+
 def screenshot_dimensions(path):
     """Validate chunk boundaries and CRCs before replacing the previous frame."""
     def exact(stream, length):
@@ -2042,6 +2084,8 @@ def cmd_check(args):
         pack.check_target(result, args.arch)
         report = {"ok": True, "game": project.game, "runtime": "web" if result.entry else "native",
                   "arch": result.arch, "path": result.program, "args": result.exec[1:]}
+        if result.prepare_shaders:
+            report["prepare_shaders"] = result.prepare_shaders
     except (OSError, ValueError, Fail) as e:
         if not args.json:
             raise Fail(str(e)) from e
@@ -3333,7 +3377,7 @@ class Commands:
     def help_text(self):
         groups = [
             ("Develop", ("dev", "new", "init", "upgrade", "uninstall", "completion")),
-            ("Playtest & inspect on the TV", ("run", "input", "screenshot", "logs", "stats", "check")),
+            ("Playtest & inspect on the TV", ("run", "prepare-shaders", "input", "screenshot", "logs", "stats", "check")),
             ("Pair a TV & deploy", ("flash", "find", "pair", "prepare-card", "use", "forget", "push")),
             ("Publish", ("rate", "pack", "publish-target", "release", "submit")),
         ]
@@ -3431,6 +3475,14 @@ def main(argv=None):
     s.add_argument("--reset-save", action="store_true", help="start without the save (it's moved aside)")
     s.add_argument("-v", "--verbose", action="store_true", help="show the build's output when it works too")
     s.set_defaults(fn=cmd_run)
+
+    s = sub.add_parser("prepare-shaders", parents=[game, common],
+                       help="sync this game and run its prepare_shaders hook in the prepare jail")
+    s.add_argument("--no-build", action="store_true", help="don't run couchmix-dev.json's build first")
+    s.add_argument("--no-stats", action="store_true", help="don't set MESA_SHADER_CACHE_SHOW_STATS=true")
+    s.add_argument("--json", action="store_true", help="as JSON, for a program (or a coding agent)")
+    s.add_argument("-v", "--verbose", action="store_true", help="show sync details")
+    s.set_defaults(fn=cmd_prepare_shaders)
 
     s = sub.add_parser("input", parents=[common], help="send synthetic gamepad input")
     s.add_argument("--pad", type=int, choices=range(1, 5), default=1)
@@ -3632,7 +3684,7 @@ def main(argv=None):
                        cmd_publish_target, cmd_itch_ci, cmd_submit, cmd_github_action, cmd_find, cmd_pair,
                        cmd_flash, cmd_prepare_card, cmd_use, cmd_forget):
             return args.fn(args)
-        if args.fn in (cmd_run, cmd_push):
+        if args.fn in (cmd_run, cmd_push, cmd_prepare_shaders):
             project = Project(getattr(args, "directory", "."), args.game)
         else:
             project = find_project(".")

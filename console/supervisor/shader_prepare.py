@@ -196,6 +196,7 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
     job = None
     jail = None
     proc = None
+    unit = None
     reader = None
     log_holder = [""]
     started = time.monotonic()
@@ -368,7 +369,6 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
             return {"status": status, "ran": True, "duration_s": round(duration_s, 3),
                     "reason": early_cancel, "log": ""}
 
-        unit = None
         cmd = jail_cmd
         if sup.args.scope:
             unit = f"couchmix-prepare-{os.getpid()}-{seq}"
@@ -544,7 +544,7 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
         }
     finally:
         if proc is not None and proc.poll() is None:
-            _terminate_proc(proc, job.unit if job is not None else None)
+            _terminate_proc(proc, unit)
             try:
                 proc.wait(timeout=2.0)
             except subprocess.TimeoutExpired:

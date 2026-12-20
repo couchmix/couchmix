@@ -20,7 +20,7 @@ couchmix -C games/pong dev --console den
 
 In a [repository with several games](/docs/build/multiple-games/),
 `--game` takes a slug from [couchmix.json](/docs/reference/manifest/).
-It works with `check`, `rate`, `dev`, `run`, `push`, `pack`, `publish-target`, `release` and `submit`.
+It works with `check`, `rate`, `dev`, `run`, `prepare-shaders`, `push`, `pack`, `publish-target`, `release` and `submit`.
 If your kit doesn't recognize this option, [check its version](/docs/start/install/#check-your-kit-version).
 
 ## Create and check a game
@@ -102,6 +102,7 @@ over SSH and share the same local saves.
 | --- | --- |
 | `couchmix dev` | [Play while you edit](/docs/develop/playtest/). Add `--verbose` to see more build and sync details. |
 | `couchmix run` | Play once. Use `--watch` to restart on edits, or `--reset-save` to clear the active profile's progress for this game. |
+| `couchmix prepare-shaders` | Sync the game and run its [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) hook in the prepare sandbox, printing logs and Mesa shader cache stats. Add `--no-build`, `--no-stats` or `--json`. |
 | `couchmix push` | Keep the game in the library. Add `--launch` to start it too. |
 
 For [multi-profile games](/docs/build/multi-profile/#test-on-a-console),

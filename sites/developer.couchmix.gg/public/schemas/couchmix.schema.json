@@ -32,8 +32,34 @@
       "type": "object",
       "description": "Choose one launch target. Native games use exec. Web games use entry.",
       "oneOf": [
-        { "required": ["exec"] },
-        { "required": ["entry"] }
+        {
+          "required": ["exec"],
+          "not": { "required": ["entry"] },
+          "properties": {
+            "prepare_shaders": {
+              "type": "array",
+              "description": "Optional install-time shader preparation command and arguments.",
+              "minItems": 1,
+              "maxItems": 32,
+              "prefixItems": [{ "$ref": "#/$defs/path", "maxLength": 4096 }],
+              "items": { "$ref": "#/$defs/argument" },
+              "examples": [["bin/game", "--prepare-shaders"]]
+            }
+          }
+        },
+        {
+          "required": ["entry"],
+          "not": { "required": ["exec"] },
+          "properties": {
+            "prepare_shaders": {
+              "description": "Optional HTML page run during install on web runtime v2 to pre-compile WebGL2 shaders.",
+              "allOf": [{ "$ref": "#/$defs/path" }],
+              "pattern": "\\.[Hh][Tt][Mm][Ll]$",
+              "maxLength": 4096,
+              "examples": ["prepare.html"]
+            }
+          }
+        }
       ],
       "dependentRequired": { "env": ["exec"] },
       "if": { "required": ["multi_profile"], "properties": { "multi_profile": { "const": true } } },
@@ -41,7 +67,8 @@
         "required": ["players"],
         "properties": {
           "players": { "minimum": 2 },
-          "entry": { "not": { "pattern": "^__couchmix/" } }
+          "entry": { "not": { "pattern": "^__couchmix/" } },
+          "prepare_shaders": { "not": { "type": "string", "pattern": "^__couchmix/" } }
         }
       },
       "properties": {
@@ -73,6 +100,9 @@
           "pattern": "\\.[Hh][Tt][Mm][Ll]$",
           "maxLength": 4096,
           "examples": ["index.html"]
+        },
+        "prepare_shaders": {
+          "description": "Optional install-time shader preparation command (array for native games, relative .html path for web games)."
         },
         "env": {
           "type": "object",

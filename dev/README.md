@@ -181,6 +181,7 @@ The kit skips nested game directories when watching, syncing or packing a game's
 | --- | --- |
 | `couchmix dev` | Play on the TV, follow logs and performance, and restart on edits. |
 | `couchmix run` | Sync and launch once. Add `--reset-save` to start with a fresh save for the active profile. |
+| `couchmix prepare-shaders` | Sync and run the game's `prepare_shaders` hook in the prepare jail, printing logs and Mesa shader cache stats. |
 | `couchmix push` | Keep the game in the library. Add `--launch` to play immediately. |
 | `couchmix rate` | Describe the selected game's [content and interactive features](../sites/developer.couchmix.gg/src/content/docs/reference/manifest.md#content-and-interactive-features) for families. |
 | `couchmix check --json` | Validate any content declaration, build and check the selected launch target locally. |

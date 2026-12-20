@@ -5,7 +5,7 @@ import math
 import time
 from urllib.parse import urlsplit
 
-ACTIVE = ("connecting", "downloading", "verifying", "web_runtime")
+ACTIVE = ("connecting", "downloading", "verifying", "web_runtime", "preparing_shaders")
 NOT_PROVIDED = "Not provided"
 NOT_KNOWN = "Not known until it's downloaded"
 
@@ -489,6 +489,12 @@ def progress(dl):
         if got >= total:
             return 1.0, "Installing the web game runtime…"
         return max(0.0, got / total), f"Downloading the web game runtime… {fmt_size(got)} of {fmt_size(total)}"
+    if st == "preparing_shaders":
+        if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+            done = got if isinstance(got, (int, float)) and not isinstance(got, bool) else 0
+            pct = max(0, min(100, int(100 * done / total)))
+            return max(0.0, min(1.0, done / total)), f"Preparing shaders… {pct}%"
+        return None, "Preparing shaders…"
     if is_updating(dl):
         if st == "connecting":
             return None, "Connecting..."
@@ -544,6 +550,14 @@ def row_status(dl):
     upd = is_updating(d)
     if d.get("state") == "web_runtime":
         return "Web runtime"
+    if d.get("state") == "preparing_shaders":
+        total = d.get("total")
+        if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+            done = d.get("got")
+            done = done if isinstance(done, (int, float)) and not isinstance(done, bool) else 0
+            pct = max(0, min(100, int(100 * done / total)))
+            return f"Shaders {pct}%"
+        return "Shaders…"
     if d.get("state") == "downloading" and d.get("total"):
         pct = max(0, min(100, int(100 * (d.get("got") or 0) / d["total"])))
         return f"Updating {pct}%" if upd else f"Downloading {pct}%"
@@ -687,6 +701,8 @@ def itch_actions(rec):
 def actions(rec, dl=None, *, support=False):
     state = state_of(rec, dl)
     if state == "downloading":
+        if dl and dl.get("state") == "preparing_shaders":
+            return [("Skip shader preparation", "skip_prepare")]
         return []
     is_itch = str(rec.get("id", "")).startswith("itch:")
     if state == "installed":

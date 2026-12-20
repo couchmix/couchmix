@@ -263,6 +263,30 @@ class Pack(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("--arch web", err)
 
+    def test_prepare_shaders_check_and_pack_include_build_helper(self):
+        write(self.root / "bin/game", elf(), 0o755)
+        write(self.root / "build/prep", elf(), 0o755)
+        write(self.root / "couchmix.json", json.dumps({"games": {"moon-race": {
+            "exec": ["bin/game"],
+            "prepare_shaders": ["build/prep", "--warmup"],
+        }}}))
+        rc, out, err = run("check", "--json", cwd=self.root)
+        self.assertEqual(rc, 0, (out, err))
+        checked = json.loads(out)
+        self.assertEqual(checked["prepare_shaders"], ["build/prep", "--warmup"])
+
+        rc, report, err = self.pack_json()
+        self.assertEqual(rc, 0, (report, err))
+        packed = members(report["path"])
+        self.assertIn("build/prep", packed)
+        self.assertEqual(packed["build/prep"].mode, 0o755)
+
+        # Missing prepare helper fails check.
+        (self.root / "build/prep").unlink()
+        rc, out, err = run("check", "--json", cwd=self.root)
+        self.assertEqual(rc, 1)
+        self.assertIn("missing", json.loads(out)["error"])
+
     def test_web_rejects_native_files_and_ambiguous_entries(self):
         write(self.root / "bin/game", elf())
         rc, report, _ = self.pack_json("--arch", "web")
