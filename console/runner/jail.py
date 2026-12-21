@@ -273,7 +273,7 @@ class Jail:
                  die_with_parent=True, cache_dir=None, shared_cache_dir=None, allow_software_gpu=None,
                  network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
                  shared_save_dir=None, player_saves=None, session=None, avatars_dir=None,
-                 prepare=False, frame_trace_path=None, hardware_snapshot=None):
+                 prepare=False, frame_trace_path=None, hardware_snapshot=None, cap_height=None):
         self.root = os.path.abspath(root)
         self.prepare = bool(prepare)
         self.save_dir = os.path.abspath(save_dir) if save_dir else None
@@ -332,6 +332,7 @@ class Jail:
         self.pass_prefixes = PASS_PREFIXES + tuple(gpu_prefixes)
         self.fullscreen = fullscreen
         self.frame_trace_path = os.path.abspath(frame_trace_path) if frame_trace_path else None
+        self.cap_height = None if self.prepare else (int(cap_height) if cap_height else None)
         self.hardware_snapshot = dict(hardware_snapshot) if isinstance(hardware_snapshot, dict) else None
         self.hardware_fd = None
         self.environ = dict(os.environ if environ is None else environ)
@@ -439,12 +440,14 @@ class Jail:
     def proxy_flags(self):
         app_id = PREPARE_APP_ID if self.prepare else APP_ID
         flags = ["--app-id", app_id, "--hide-cursor"]
-        if not self.man.native_scale:
+        if not self.man.native_scale or self.cap_height:
             flags.append("--hide-scale")
         if self.fullscreen:
             flags.append("--fullscreen")
         if self.prepare:
             flags.append("--prepare")
+        if self.cap_height:
+            flags += ["--cap-height", str(self.cap_height)]
         if self.frame_trace_path:
             flags += ["--frame-trace", self.frame_trace_path]
         return flags

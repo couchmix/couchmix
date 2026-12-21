@@ -226,7 +226,8 @@ DETAILS_PER_PAGE = 11
 # Rows in view at once, where a list can run long: it scrolls past them.
 PICKER_SHOWN = 7  # the TV's modes, in their picker (a TV can offer 44)
 GAME_PICKERS = ("channel", "version")  # the lists over Game info
-GAME_MANAGEMENT = {"check_update", "update", "itch_update", "channel", "version", "set_internet",
+GAME_MANAGEMENT = {"check_update", "update", "itch_update", "channel", "version",
+                   "set_internet", "set_performance_mode",
                    "clear_save", "clear_shared_save", "clear_data", "remove"}
 PADS_SHOWN = 4  # the pads in Controllers, under Pair a controller and Change player order
 POWER_MENU = [("Restart", "reboot"), ("Shut down", "poweroff"), ("Cancel", "cancel")]
@@ -1977,6 +1978,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         elif cmd == "set_internet":
             if not self.send_game_cmd(cmd, gid, enabled=not self.page_rec["internet"]):
                 self.say(NOT_ANSWERING)
+        elif cmd == "set_performance_mode":
+            if not self.send_game_cmd(cmd, gid, enabled=not self.page_rec.get("performance_mode")):
+                self.say(NOT_ANSWERING)
         elif cmd in lib.CONFIRM:
             self.ask_confirm(cmd, gid)
 
@@ -3440,7 +3444,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.storage = msg
                 self.check_storage()
         elif rt in ("download", "remove", "clear_save", "clear_shared_save", "clear_data", "set_internet",
-                    "check_update", "update", "set_channel"):
+                    "set_performance_mode", "check_update", "update", "set_channel"):
             self.on_done(msg)
         elif rt == "set_default_channel":
             self.on_default_channel(msg)
@@ -3672,6 +3676,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.say("Save data cleared.")
         elif cmd == "set_internet" and isinstance(msg.get("internet"), bool):
             self.update_game_fields(gid, internet=msg["internet"])
+        elif cmd == "set_performance_mode" and isinstance(msg.get("performance_mode"), bool):
+            fields = {"performance_mode": msg["performance_mode"]}
+            if msg["performance_mode"]:
+                fields["suggest_performance_mode"] = False
+            self.update_game_fields(gid, **fields)
         elif cmd == "clear_data":
             self.update_game_fields(gid, data_bytes=0, has_data=False)
             self.say("Downloaded data cleared.")
@@ -3984,6 +3993,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             facts.append(("Requests internet", "Yes" if online else "No"))
         elif isinstance(online, bool):
             facts.append(("Internet", "Allowed" if online else "Blocked"))
+        if not self.restricted and rec.get("state") == "installed" and isinstance(rec.get("performance_mode"), bool):
+            facts.append(("Performance mode", "On" if rec["performance_mode"] else "Off"))
         if rec.get("shared_save_bytes"):
             facts.append(("Shared data", lib.fmt_size(rec["shared_save_bytes"])))
         if rec.get("data_bytes"):
@@ -4008,7 +4019,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             "listing": safe(listing), "details": self.page_details, "back": self.glyph("B"),
             "facts": rows,
             "detailPage": self.detail_page, "previous": self.glyph("LB"), "next": self.glyph("RB"),
-            "notes": page_notes, "hardwareNote": safe(" ".join(lib.hardware_warnings(rec)), 300),
+            "notes": page_notes,
+            "hardwareNote": safe(" ".join(lib.hardware_warnings(rec, allow_performance_mode=not self.restricted)), 300),
             "hardwareTone": lib.hardware_tone(rec),
             "actions": [a[0] for a in acts], "commands": [a[1] for a in acts], "focus": self.page_index(acts),
         }

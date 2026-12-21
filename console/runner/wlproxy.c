@@ -1,6 +1,12 @@
 /* Wayland stream proxy for a single game launch. Each display connection gets
  * its own upstream socket and object namespace. Unknown interfaces, including
- * buffer creation and GPU protocols, pass through without decoding. */
+ * buffer creation and GPU protocols, pass through without decoding.
+ *
+ * When --cap-height is active (Performance mode), the proxy scales fullscreen
+ * xdg_toplevel surfaces via compositor wp_viewporter using borrowed object IDs
+ * and rescales pointer/touch coordinates accordingly. Known limitation:
+ * xdg_popup and wl_subsurface children of a capped toplevel are not individually
+ * viewport-scaled (Couchmix games run fullscreen without OS popups/menus). */
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
@@ -24,7 +30,9 @@ enum { MAX_CLIENTS = 32, BUCKETS = 257, MAX_OBJECTS = 16384,
        TEARDOWN_PING_MS = 200, MAX_TEARDOWN_PINGS = 8,
        PREPARE_FRAME_MS = 4, MAX_PREPARE_FRAMES = 256,
        DT_BUCKETS = 10, JITTER_BUCKETS = 8, IDLE_GAP_US = 200000,
-       MAX_FRAME_TRACE_SAMPLES = 100000 };
+       MAX_FRAME_TRACE_SAMPLES = 100000,
+       MAX_TOUCH_POINTS = 16, BORROWED_ID_CAP = 4,
+       CAP_HEIGHT_MIN = 120, CAP_HEIGHT_MAX = 4320 };
 static const uint32_t SYNTHETIC_PING_BASE = 0xc0000000u;
 
 struct rights {
@@ -53,8 +61,10 @@ struct endpoint {
 };
 
 enum iface { OTHER, DISPLAY, REGISTRY, COMPOSITOR, SURFACE, WM_BASE,
-             RETIRED_WM_BASE, XDG_SURFACE, TOPLEVEL, OUTPUT, SEAT, POINTER, CURSOR_MANAGER,
-             CURSOR_DEVICE, FRACTIONAL_MANAGER, FRACTIONAL, FRAME_CB };
+             RETIRED_WM_BASE, XDG_SURFACE, TOPLEVEL, OUTPUT, SEAT, POINTER, TOUCH,
+             CURSOR_MANAGER, CURSOR_DEVICE, FRACTIONAL_MANAGER, FRACTIONAL,
+             XDG_OUTPUT_MANAGER, XDG_OUTPUT, PROXY_VIEWPORTER, PROXY_VIEWPORT,
+             FRAME_CB };
 
 struct prepare_frame {
     struct prepare_frame *next;
@@ -67,7 +77,18 @@ struct output {
     uint32_t (*modes)[4]; /* flags, width, height, refresh */
     size_t count, capacity;
     uint32_t scale, sent_scale;
+    int32_t transform;
     bool fresh_modes, fresh_scale;
+};
+
+struct touch_point {
+    bool active;
+    int32_t id;
+    uint32_t surface;
+};
+
+struct touch {
+    struct touch_point points[MAX_TOUCH_POINTS];
 };
 
 struct ping {
@@ -79,12 +100,16 @@ struct ping {
 struct object {
     struct object *next;
     uint32_t id, surface, toplevel, pointer, version;
+    uint32_t viewport_id, focus_surface;
+    int32_t real_w, real_h, cap_w, cap_h;
     uint64_t pointer_generation; /* do not address a released or recycled wl_pointer */
     uint64_t registry_generation; /* isolate queued wl_registry.global blocks per registry */
     struct output *output;
+    struct touch *touch;
+    int32_t output_transform;
     enum iface type;
     uint32_t pending_buf, entered_output;
-    bool attached, fullscreen, destroyed;
+    bool attached, fullscreen, destroyed, capped, vp_dirty, vp_active;
 };
 
 struct connection {
@@ -93,6 +118,9 @@ struct connection {
     unsigned count, num_pings, toplevels, teardown_pings, num_frames;
     uint64_t next_pointer, next_registry, teardown_at;
     uint32_t synthetic_ping;
+    uint32_t registry_id, viewporter_global, viewporter_id;
+    uint32_t borrowed_ids[BORROWED_ID_CAP];
+    unsigned borrowed_count;
     bool had_toplevel, teardown_armed;
     struct ping *pings;
     struct prepare_frame *frames, *frames_tail;
@@ -120,6 +148,7 @@ static struct sockaddr_un upstream = {.sun_family = AF_UNIX};
 static int listener = -1, notify = -1, control = -1;
 static volatile sig_atomic_t stopping;
 static bool mapped, frozen, hide_cursor, hide_scale, fullscreen, prepare_mode;
+static uint32_t cap_height;
 static const char *app_id;
 static const char *frame_trace_path;
 static struct frame_stats frames;
@@ -425,6 +454,7 @@ static void forget(struct connection *c, uint32_t id)
                 free(o->output->modes);
                 free(o->output);
             }
+            free(o->touch);
             free(o);
             return;
         }
@@ -583,6 +613,7 @@ static const struct {
     {"wl_seat", SEAT, 9}, {"wl_output", OUTPUT, 4},
     {"wp_cursor_shape_manager_v1", CURSOR_MANAGER, 1},
     {"wp_fractional_scale_manager_v1", FRACTIONAL_MANAGER, 1},
+    {"zxdg_output_manager_v1", XDG_OUTPUT_MANAGER, 3},
 };
 
 static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool bind, bool *drop)
@@ -606,14 +637,14 @@ static bool registry_message(struct connection *c, uint8_t *p, size_t size, bool
     uint8_t *version = p + size - (bind ? 8 : 4);
     for (size_t i = 0; i < sizeof(globals)/sizeof(globals[0]); i++) {
         if (strcmp(iface, globals[i].name)) continue;
-        if ((app_id || hide_cursor || hide_scale || fullscreen || prepare_mode) &&
+        if ((app_id || hide_cursor || hide_scale || fullscreen || prepare_mode || cap_height > 0) &&
             word(version) > globals[i].version)
             set_word(version, globals[i].version);
         if (!bind) break;
         struct object *o = create(c, word(p + size - 4), globals[i].type);
         if (!o) return false;
         o->version = word(version);
-        if (hide_scale && o->type == OUTPUT && o->version >= 2) {
+        if ((hide_scale || cap_height > 0) && o->type == OUTPUT && o->version >= 2) {
             o->output = calloc(1, sizeof(*o->output));
             if (!o->output) return false;
             o->output->scale = o->output->sent_scale = 1;
@@ -645,12 +676,194 @@ static bool send_app_id(struct endpoint *to, uint32_t id)
     return enqueue(to, m, size, NULL, false);
 }
 
+static bool cap_size_pair(int32_t w, int32_t h, int32_t *out_w, int32_t *out_h)
+{
+    if (cap_height > 0 && w > 0 && h > 0 && h > (int32_t)cap_height) {
+        uint64_t sw = ((uint64_t)(uint32_t)w * cap_height + (uint32_t)h / 2) / (uint32_t)h;
+        *out_w = sw > 0 ? (int32_t)sw : 1;
+        *out_h = (int32_t)cap_height;
+        return true;
+    }
+    *out_w = w;
+    *out_h = h;
+    return false;
+}
+
+static void cap_output_mode_dims(uint32_t *w, uint32_t *h, int32_t transform)
+{
+    if (!cap_height) return;
+    int32_t iw = (int32_t)*w, ih = (int32_t)*h;
+    if (iw <= 0 || ih <= 0) return;
+    bool rotated = (transform & 1) != 0;
+    if (rotated) {
+        int32_t cw, ch;
+        if (cap_size_pair(ih, iw, &cw, &ch)) {
+            *w = (uint32_t)ch;
+            *h = (uint32_t)cw;
+        }
+    } else {
+        int32_t cw, ch;
+        if (cap_size_pair(iw, ih, &cw, &ch)) {
+            *w = (uint32_t)cw;
+            *h = (uint32_t)ch;
+        }
+    }
+}
+
+static int32_t scale_int32_dir(int32_t v, int32_t num, int32_t den, int dir)
+{
+    /* dir: -1 = floor, 0 = round nearest, +1 = ceil */
+    if (den <= 0 || num <= 0 || v == INT32_MAX || v == INT32_MIN) return v;
+    int64_t p = (int64_t)v * (int64_t)num;
+    int64_t q;
+    if (dir < 0) {
+        q = p >= 0 ? p / den : -((-p + den - 1) / den);
+    } else if (dir > 0) {
+        q = p >= 0 ? (p + den - 1) / den : -((-p) / den);
+    } else {
+        q = p >= 0 ? (p + den / 2) / den : (p - den / 2) / den;
+    }
+    if (q > INT32_MAX) q = INT32_MAX;
+    if (q < INT32_MIN) q = INT32_MIN;
+    return (int32_t)q;
+}
+
+static int32_t scale_int32(int32_t v, int32_t num, int32_t den, bool ceil_pos)
+{
+    return scale_int32_dir(v, num, den, ceil_pos ? 1 : 0);
+}
+
+static bool can_cap(const struct connection *c)
+{
+    return !prepare_mode && cap_height > 0 && (c->viewporter_global != 0 || c->viewporter_id != 0);
+}
+
+static uint32_t scale_fixed(uint32_t raw, int32_t num, int32_t den)
+{
+    if (den <= 0 || num <= 0) return raw;
+    int64_t v = (int32_t)raw;
+    int64_t scaled = v * (int64_t)num;
+    if (scaled >= 0) scaled = (scaled + den / 2) / den;
+    else scaled = (scaled - den / 2) / den;
+    if (scaled > INT32_MAX) scaled = INT32_MAX;
+    if (scaled < INT32_MIN) scaled = INT32_MIN;
+    return (uint32_t)(int32_t)scaled;
+}
+
+static bool bind_viewporter(struct connection *c, uint32_t id)
+{
+    static const char iface[] = "wp_viewporter";
+    uint32_t slen = (uint32_t)sizeof(iface);
+    uint32_t pad = (slen + 3u) & ~3u;
+    uint32_t size = 24u + pad;
+    uint8_t m[64] = {0};
+    if (size > sizeof(m)) return false;
+    set_word(m, c->registry_id);
+    set_word(m + 4, (size << 16) | 0u);
+    set_word(m + 8, c->viewporter_global);
+    set_word(m + 12, slen);
+    memcpy(m + 16, iface, slen);
+    set_word(m + 16 + pad, 1u); /* wp_viewporter version 1 */
+    set_word(m + 20 + pad, id);
+    if (!create(c, id, PROXY_VIEWPORTER)) return false;
+    c->viewporter_id = id;
+    return enqueue(&c->end[SERVER], m, size, NULL, false);
+}
+
+static bool sync_surface_viewport(struct connection *c, struct object *surface)
+{
+    if (!cap_height || !surface || !surface->toplevel) return true;
+    if (surface->capped) {
+        if (!c->viewporter_id && c->viewporter_global && c->registry_id && c->borrowed_count > 0) {
+            uint32_t id = c->borrowed_ids[--c->borrowed_count];
+            if (!bind_viewporter(c, id)) return false;
+        }
+        if (c->viewporter_id && !surface->viewport_id && c->borrowed_count > 0) {
+            uint32_t vp_id = c->borrowed_ids[--c->borrowed_count];
+            if (!create(c, vp_id, PROXY_VIEWPORT)) return false;
+            if (!emit(&c->end[SERVER], c->viewporter_id, 1,
+                      (uint32_t[]){vp_id, surface->id}, 2, NULL))
+                return false;
+            surface->viewport_id = vp_id;
+            surface->vp_dirty = true;
+        }
+        if (surface->viewport_id && surface->vp_dirty) {
+            if (!emit(&c->end[SERVER], surface->viewport_id, 2,
+                      (uint32_t[]){(uint32_t)surface->real_w, (uint32_t)surface->real_h}, 2, NULL))
+                return false;
+            surface->vp_dirty = false;
+            surface->vp_active = true;
+        }
+    } else if (surface->viewport_id && surface->vp_dirty) {
+        if (!emit(&c->end[SERVER], surface->viewport_id, 2,
+                  (uint32_t[]){(uint32_t)-1, (uint32_t)-1}, 2, NULL))
+            return false;
+        surface->vp_dirty = false;
+        surface->vp_active = false;
+    }
+    return true;
+}
+
+static bool destroy_surface_viewport(struct connection *c, struct object *surface)
+{
+    if (!surface || !surface->viewport_id) return true;
+    uint32_t vp_id = surface->viewport_id;
+    surface->viewport_id = 0;
+    surface->vp_dirty = false;
+    surface->vp_active = false;
+    return emit(&c->end[SERVER], vp_id, 0, NULL, 0, NULL);
+}
+
+static void touch_set(struct touch *t, int32_t tid, uint32_t surface)
+{
+    if (!t) return;
+    int free_idx = -1;
+    for (unsigned i = 0; i < MAX_TOUCH_POINTS; i++) {
+        if (t->points[i].active && t->points[i].id == tid) {
+            t->points[i].surface = surface;
+            return;
+        }
+        if (!t->points[i].active && free_idx < 0) free_idx = (int)i;
+    }
+    if (free_idx >= 0) {
+        t->points[free_idx] = (struct touch_point){.active = true, .id = tid, .surface = surface};
+    }
+}
+
+static uint32_t touch_find(struct touch *t, int32_t tid)
+{
+    if (!t) return 0;
+    for (unsigned i = 0; i < MAX_TOUCH_POINTS; i++)
+        if (t->points[i].active && t->points[i].id == tid)
+            return t->points[i].surface;
+    return 0;
+}
+
+static void touch_clear_id(struct touch *t, int32_t tid)
+{
+    if (!t) return;
+    for (unsigned i = 0; i < MAX_TOUCH_POINTS; i++)
+        if (t->points[i].active && t->points[i].id == tid)
+            t->points[i].active = false;
+}
+
+static void touch_clear_all(struct touch *t)
+{
+    if (!t) return;
+    memset(t->points, 0, sizeof(t->points));
+}
+
 /* wl_output may announce modes before scale. Keep the physical modes across
  * done events so a later scale-only change also updates the visible size. */
-static bool output_event(struct object *o, unsigned op, const uint8_t *p, size_t size,
+static bool output_event(struct connection *c, struct object *o, unsigned op, const uint8_t *p, size_t size,
                          struct endpoint *to, struct rights *rights)
 {
     struct output *out = o->output;
+    if (op == 0) { /* geometry: last word is wl_output_transform */
+        if (size < 36) return false;
+        out->transform = (int32_t)word(p + size - 4);
+        return enqueue(to, p, size, rights, false);
+    }
     if (op == 1) {
         if (size != 24) return false;
         if (!out->fresh_modes) out->count = 0;
@@ -674,16 +887,23 @@ static bool output_event(struct object *o, unsigned op, const uint8_t *p, size_t
         return true;
     }
     if (size != 8) return false; /* done */
-    if (out->fresh_modes || out->sent_scale != out->scale) {
+    if (out->fresh_modes || (hide_scale && out->sent_scale != out->scale)) {
         for (size_t i = 0; i < out->count; i++) {
             uint32_t m[4];
             memcpy(m, out->modes[i], sizeof(m));
-            m[1] /= out->scale;
-            m[2] /= out->scale;
+            if (hide_scale) {
+                m[1] /= out->scale;
+                m[2] /= out->scale;
+            }
+            if (can_cap(c))
+                cap_output_mode_dims(&m[1], &m[2], out->transform);
             if (!emit(to, o->id, 1, m, 4, rights)) return false;
         }
     }
-    if (out->fresh_scale && !emit(to, o->id, 3, (uint32_t[]){1}, 1, rights)) return false;
+    if (out->fresh_scale) {
+        uint32_t s = hide_scale ? 1u : out->scale;
+        if (!emit(to, o->id, 3, &s, 1, rights)) return false;
+    }
     out->sent_scale = out->scale;
     out->fresh_modes = out->fresh_scale = false;
     return enqueue(to, p, size, rights, false);
@@ -803,6 +1023,7 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             struct object *reg = create(c, word(p + 8), REGISTRY);
             if (!reg) return false;
             reg->registry_generation = ++c->next_registry;
+            if (!c->registry_id) c->registry_id = reg->id;
         } else if (type == REGISTRY && op == 0) {
             bool drop = false;
             if (!registry_message(c, p, size, true, &drop)) return false;
@@ -830,10 +1051,25 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             c->teardown_pings = 0;
             if (app_id)
                 return enqueue(to, p, size, rights, false) && send_app_id(to, top->id);
+        } else if (type == XDG_SURFACE && op == 3 && cap_height > 0) {
+            if (size != 24) return false;
+            struct object *surface = lookup(c, o->surface);
+            if (surface && surface->type == SURFACE && surface->capped) {
+                int32_t x = (int32_t)word(p + 8), y = (int32_t)word(p + 12);
+                int32_t w = (int32_t)word(p + 16), h = (int32_t)word(p + 20);
+                set_word(p + 8, (uint32_t)scale_int32(x, surface->real_w, surface->cap_w, false));
+                set_word(p + 12, (uint32_t)scale_int32(y, surface->real_h, surface->cap_h, false));
+                set_word(p + 16, (uint32_t)scale_int32(w, surface->real_w, surface->cap_w, false));
+                set_word(p + 20, (uint32_t)scale_int32(h, surface->real_h, surface->cap_h, false));
+            }
         } else if (type == TOPLEVEL && op == 0) {
             if (size != 8) return false;
             struct object *surface = lookup(c, o->surface);
-            if (surface && surface->toplevel == o->id) surface->toplevel = 0;
+            if (surface && surface->toplevel == o->id) {
+                if (!destroy_surface_viewport(c, surface)) return false;
+                surface->toplevel = 0;
+                surface->capped = false;
+            }
             if (!o->destroyed) {
                 o->destroyed = true;
                 if (c->toplevels) c->toplevels--;
@@ -841,6 +1077,14 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             }
         } else if (type == TOPLEVEL && op == 3 && app_id) {
             return true; /* the forced app ID was sent on creation */
+        } else if (type == TOPLEVEL && (op == 7 || op == 8) && cap_height > 0) {
+            if (size != 16) return false;
+            struct object *surface = lookup(c, o->surface);
+            if (surface && surface->type == SURFACE && surface->capped) {
+                int32_t w = (int32_t)word(p + 8), h = (int32_t)word(p + 12);
+                if (w > 0) set_word(p + 8, (uint32_t)scale_int32(w, surface->real_w, surface->cap_w, false));
+                if (h > 0) set_word(p + 12, (uint32_t)scale_int32(h, surface->real_h, surface->cap_h, false));
+            }
         } else if (type == TOPLEVEL && op == 11) {
             o->fullscreen = true;
         } else if (type == TOPLEVEL && op == 12 && fullscreen) {
@@ -857,8 +1101,17 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             struct object *pointer = create(c, word(p + 8), POINTER);
             if (!pointer) return false;
             pointer->pointer_generation = ++c->next_pointer;
+        } else if (type == SEAT && op == 2) {
+            if (size != 12) return false;
+            struct object *touch = create(c, word(p + 8), TOUCH);
+            if (!touch) return false;
+            touch->touch = calloc(1, sizeof(*touch->touch));
+            if (!touch->touch) return false;
         } else if (type == POINTER && op == 1) {
             o->pointer_generation = 0;
+            o->focus_surface = 0;
+        } else if (type == TOUCH && op == 0) {
+            touch_clear_all(o->touch);
         } else if (type == POINTER && op == 0 && hide_cursor) {
             if (size != 24) return false;
             memset(p + 12, 0, 12); /* NULL surface, zero hotspot */
@@ -880,11 +1133,16 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             return emit(to, o->pointer, 0, (uint32_t[]){word(p + 8), 0, 0, 0}, 4, rights);
         } else if (type == FRACTIONAL_MANAGER && op == 1) {
             if (size != 16 || !create(c, word(p + 8), FRACTIONAL)) return false;
-        } else if (type == SURFACE && op == 0 && prepare_mode) {
+        } else if (type == XDG_OUTPUT_MANAGER && op == 1) {
+            if (size != 16 || !create(c, word(p + 8), XDG_OUTPUT)) return false;
+        } else if (type == SURFACE && op == 0) {
             if (size != 8) return false;
-            o->attached = false;
-            o->pending_buf = 0;
-            abandon_surface_frames(c, o->id);
+            if (prepare_mode) {
+                o->attached = false;
+                o->pending_buf = 0;
+                abandon_surface_frames(c, o->id);
+            }
+            if (!destroy_surface_viewport(c, o)) return false;
         } else if (type == SURFACE && op == 1) {
             if (size != 20) return false;
             uint32_t buf = word(p + 8);
@@ -899,6 +1157,26 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             /* Drop wl_surface.damage / damage_buffer for suppressed attaches. */
             if (size != 24) return false;
             return true;
+        } else if (type == SURFACE && op == 2 && can_cap(c) && o->toplevel && o->capped) {
+            if (size != 24) return false;
+            int32_t x = (int32_t)word(p + 8), y = (int32_t)word(p + 12);
+            int32_t w = (int32_t)word(p + 16), h = (int32_t)word(p + 20);
+            int32_t sx0 = scale_int32_dir(x, o->real_w, o->cap_w, -1);
+            int32_t sy0 = scale_int32_dir(y, o->real_h, o->cap_h, -1);
+            int32_t sw = w;
+            int32_t sh = h;
+            if (w > 0 && w < INT32_MAX && (int64_t)x + (int64_t)w <= INT32_MAX) {
+                int32_t sx1 = scale_int32_dir(x + w, o->real_w, o->cap_w, 1);
+                sw = sx1 > sx0 ? sx1 - sx0 : 1;
+            }
+            if (h > 0 && h < INT32_MAX && (int64_t)y + (int64_t)h <= INT32_MAX) {
+                int32_t sy1 = scale_int32_dir(y + h, o->real_h, o->cap_h, 1);
+                sh = sy1 > sy0 ? sy1 - sy0 : 1;
+            }
+            set_word(p + 8, (uint32_t)sx0);
+            set_word(p + 12, (uint32_t)sy0);
+            set_word(p + 16, (uint32_t)sw);
+            set_word(p + 20, (uint32_t)sh);
         } else if (type == SURFACE && op == 3 && prepare_mode) {
             /* Rewrite wl_surface.frame(cb) -> wl_display.sync(cb) so labwc
              * allocates cb sequentially in its wl_map (no ID gap) while we
@@ -908,6 +1186,11 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             if (!create(c, cb, FRAME_CB)) return false;
             if (!add_prepare_frame(c, o->id, cb, 0, false, 0)) return false;
             return emit(to, 1, 0, &cb, 1, rights);
+        } else if (type == SURFACE && op == 5 && can_cap(c) && o->toplevel && o->capped) {
+            if (size != 12) return false;
+            /* Clear custom input_region (leave opaque_region untouched for occlusion) so
+             * a capped 720p region never clips pointer/touch hits across the 1080p surface. */
+            set_word(p + 8, 0u);
         } else if (type == SURFACE && op == 6) {
             if (size != 8) return false;
             if (fullscreen && o->toplevel) {
@@ -943,6 +1226,8 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
                      * stays unmapped on labwc. */
                     return true;
                 }
+            } else if (!sync_surface_viewport(c, o)) {
+                return false;
             }
             if (o->attached && o->toplevel) record_frame_commit();
             map = !mapped && o->attached && o->toplevel;
@@ -960,8 +1245,33 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
                  * so a misbehaving client cannot reuse the ID early. */
                 return true;
             }
+            forget(c, del_id);
+        } else {
+            struct object *del_obj = lookup(c, del_id);
+            enum iface del_type = del_obj ? del_obj->type : OTHER;
+            forget(c, del_id);
+            if (del_type == PROXY_VIEWPORTER) {
+                if (c->viewporter_id == del_id) c->viewporter_id = 0;
+                return true;
+            }
+            if (del_type == PROXY_VIEWPORT) {
+                if (c->borrowed_count < BORROWED_ID_CAP) {
+                    c->borrowed_ids[c->borrowed_count++] = del_id;
+                    return true;
+                }
+                return enqueue(to, p, size, rights, false);
+            }
+            if (cap_height > 0 && del_id > 0 && del_id < 0xff000000u) {
+                if (!c->viewporter_id && c->viewporter_global && c->registry_id) {
+                    if (!bind_viewporter(c, del_id)) return false;
+                    return true;
+                }
+                if (c->borrowed_count < BORROWED_ID_CAP) {
+                    c->borrowed_ids[c->borrowed_count++] = del_id;
+                    return true;
+                }
+            }
         }
-        forget(c, del_id);
     } else if (type == FRAME_CB && op == 0 && prepare_mode) {
         if (size != 12) return false;
         struct prepare_frame *f = find_frame(c, o->id);
@@ -975,20 +1285,124 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
         bool drop = false;
         if (!registry_message(c, p, size, false, &drop)) return false;
         if (drop) return true;
+        if (!prepare_mode && cap_height > 0 && !strcmp((const char *)p + 16, "wp_viewporter")) {
+            c->viewporter_global = word(p + 8);
+            if (!c->viewporter_id && c->registry_id && c->borrowed_count > 0) {
+                uint32_t id = c->borrowed_ids[--c->borrowed_count];
+                if (!bind_viewporter(c, id)) return false;
+            }
+            return true; /* hide wp_viewporter from clients when proxy owns viewport scaling */
+        }
         return enqueue_tagged(to, p, size, NULL, false,
                               o->registry_generation, word(p + 8));
     } else if (type == REGISTRY && op == 1) {
         if (size != 12) return false;
-        if (cancel_global(to, o->registry_generation, word(p + 8)))
+        uint32_t gname = word(p + 8);
+        if (cap_height > 0 && c->viewporter_global && gname == c->viewporter_global) {
+            return true; /* hidden on every registry, so hide its global_remove everywhere */
+        }
+        if (cancel_global(to, o->registry_generation, gname))
             return true;
+    } else if (type == OUTPUT && op == 0 && !o->output && size >= 36) {
+        o->output_transform = (int32_t)word(p + size - 4);
     } else if (type == OUTPUT && op == 1 && size == 24) {
         uint32_t flags = word(p + 8);
         int32_t refresh = (int32_t)word(p + 20);
         if ((flags & 1u) && refresh > 0)
             frames.refresh_mhz = (uint32_t)refresh;
-        if (o->output) return output_event(o, op, p, size, to, rights);
-    } else if (type == OUTPUT && o->output && (op == 1 || op == 2 || op == 3)) {
-        return output_event(o, op, p, size, to, rights);
+        if (o->output) return output_event(c, o, op, p, size, to, rights);
+        if (can_cap(c)) {
+            uint32_t w = word(p + 12), h = word(p + 16);
+            cap_output_mode_dims(&w, &h, o->output_transform);
+            set_word(p + 12, w);
+            set_word(p + 16, h);
+        }
+    } else if (type == OUTPUT && o->output && (op == 0 || op == 1 || op == 2 || op == 3)) {
+        return output_event(c, o, op, p, size, to, rights);
+    } else if (type == XDG_OUTPUT && op == 1 && can_cap(c)) {
+        if (size != 16) return false;
+        int32_t rw = (int32_t)word(p + 8), rh = (int32_t)word(p + 12);
+        int32_t cw, ch;
+        if (cap_size_pair(rw, rh, &cw, &ch)) {
+            set_word(p + 8, (uint32_t)cw);
+            set_word(p + 12, (uint32_t)ch);
+        }
+    } else if (type == TOPLEVEL && op == 0 && can_cap(c)) {
+        if (size < 20) return false;
+        int32_t rw = (int32_t)word(p + 8), rh = (int32_t)word(p + 12);
+        struct object *surface = lookup(c, o->surface);
+        if (rw > 0 && rh > 0) {
+            int32_t cw, ch;
+            bool capped = cap_size_pair(rw, rh, &cw, &ch);
+            if (surface && surface->type == SURFACE) {
+                if (surface->capped != capped || surface->real_w != rw || surface->real_h != rh)
+                    surface->vp_dirty = true;
+                surface->capped = capped;
+                surface->real_w = rw;
+                surface->real_h = rh;
+                surface->cap_w = cw;
+                surface->cap_h = ch;
+            }
+            if (capped) {
+                set_word(p + 8, (uint32_t)cw);
+                set_word(p + 12, (uint32_t)ch);
+            }
+        }
+    } else if (type == TOPLEVEL && op == 2 && can_cap(c)) {
+        /* xdg_toplevel.configure_bounds is event op 2; wm_capabilities is op 3. */
+        if (size != 16) return false;
+        int32_t rw = (int32_t)word(p + 8), rh = (int32_t)word(p + 12);
+        int32_t cw, ch;
+        if (cap_size_pair(rw, rh, &cw, &ch)) {
+            set_word(p + 8, (uint32_t)cw);
+            set_word(p + 12, (uint32_t)ch);
+        }
+    } else if (type == POINTER && op == 0 && size == 24) {
+        o->focus_surface = word(p + 12);
+        if (cap_height > 0) {
+            struct object *surface = lookup(c, o->focus_surface);
+            if (surface && surface->type == SURFACE && surface->vp_active) {
+                set_word(p + 16, scale_fixed(word(p + 16), surface->cap_w, surface->real_w));
+                set_word(p + 20, scale_fixed(word(p + 20), surface->cap_h, surface->real_h));
+            }
+        }
+    } else if (type == POINTER && op == 1 && size == 16) {
+        o->focus_surface = 0;
+    } else if (type == POINTER && op == 2 && size == 20 && cap_height > 0) {
+        struct object *surface = lookup(c, o->focus_surface);
+        if (surface && surface->type == SURFACE && surface->vp_active) {
+            set_word(p + 12, scale_fixed(word(p + 12), surface->cap_w, surface->real_w));
+            set_word(p + 16, scale_fixed(word(p + 16), surface->cap_h, surface->real_h));
+        }
+    } else if (type == TOUCH && op == 0 && size == 32) {
+        uint32_t sid = word(p + 16);
+        int32_t tid = (int32_t)word(p + 20);
+        touch_set(o->touch, tid, sid);
+        if (cap_height > 0) {
+            struct object *surface = lookup(c, sid);
+            if (surface && surface->type == SURFACE && surface->vp_active) {
+                set_word(p + 24, scale_fixed(word(p + 24), surface->cap_w, surface->real_w));
+                set_word(p + 28, scale_fixed(word(p + 28), surface->cap_h, surface->real_h));
+            }
+        }
+    } else if (type == TOUCH && op == 1 && size == 20) {
+        touch_clear_id(o->touch, (int32_t)word(p + 16));
+    } else if (type == TOUCH && op == 2 && size == 24 && cap_height > 0) {
+        uint32_t sid = touch_find(o->touch, (int32_t)word(p + 12));
+        struct object *surface = lookup(c, sid);
+        if (surface && surface->type == SURFACE && surface->vp_active) {
+            set_word(p + 16, scale_fixed(word(p + 16), surface->cap_w, surface->real_w));
+            set_word(p + 20, scale_fixed(word(p + 20), surface->cap_h, surface->real_h));
+        }
+    } else if (type == TOUCH && op == 4 && size == 8) {
+        touch_clear_all(o->touch);
+    } else if (type == TOUCH && op == 5 && size == 20 && cap_height > 0) {
+        uint32_t sid = touch_find(o->touch, (int32_t)word(p + 8));
+        struct object *surface = lookup(c, sid);
+        if (surface && surface->type == SURFACE && surface->vp_active) {
+            set_word(p + 12, scale_fixed(word(p + 12), surface->cap_w, surface->real_w));
+            set_word(p + 16, scale_fixed(word(p + 16), surface->cap_h, surface->real_h));
+        }
     } else if (hide_scale && ((type == SURFACE && op == 2) || (type == FRACTIONAL && op == 0))) {
         if (size != 12) return false;
         set_word(p + 8, type == SURFACE ? 1 : 120);
@@ -1323,11 +1737,20 @@ int main(int argc, char **argv)
             app_id = argv[i];
         else if (!strcmp(arg, "--frame-trace") && *argv[i])
             frame_trace_path = argv[i];
+        else if (!strcmp(arg, "--cap-height")) {
+            int v = fd_arg(argv[i]);
+            if (v < CAP_HEIGHT_MIN || v > CAP_HEIGHT_MAX) return 2;
+            cap_height = (uint32_t)v;
+            /* Performance capping always presents logical scale=1 so a native_scale
+             * client on 4K@2x cannot render 2560x1440 inside a 1280x720 window. */
+            hide_scale = true;
+        }
         else if (!strcmp(arg, "--upstream") && strlen(argv[i]) < sizeof(upstream.sun_path))
             strcpy(upstream.sun_path, argv[i]);
         else return 2;
     }
-    if (!upstream.sun_path[0] || nonblocking(listener) || nonblocking(notify) ||
+    if (!upstream.sun_path[0] || (prepare_mode && cap_height > 0) ||
+        nonblocking(listener) || nonblocking(notify) ||
         nonblocking(control)) return 2;
     if (frame_trace_path) {
         int tfd = open(frame_trace_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);

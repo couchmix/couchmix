@@ -292,7 +292,7 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(observed["form_factor"], "tv")
 
         # 2. --game-env overrides stay consistent between extra_env and hardware.json
-        _, override_kw = run_spawn([
+        override_sup, override_kw = run_spawn([
             "--game-env", "COUCHMIX_VRAM_BUDGET=134217728",
             "--game-env", "COUCHMIX_GPU_TIER=2",
             "--game-env", "COUCHMIX_CPU_TIER=1",
@@ -300,6 +300,7 @@ class SupervisorTests(unittest.TestCase):
             "--game-env", "COUCHMIX_MEMORY_MAX=536870912",
             "--game-env", "COUCHMIX_HARDWARE_MODE=performance",
         ])
+        self.assertTrue(override_sup.game.effective_performance_mode)
         self.assertEqual(override_kw["extra_env"]["COUCHMIX_VRAM_BUDGET"], "134217728")
         self.assertEqual(override_kw["extra_env"]["COUCHMIX_GPU_TIER"], "2")
         self.assertEqual(override_kw["extra_env"]["COUCHMIX_CPU_TIER"], "1")
@@ -312,6 +313,8 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(override_kw["hardware_snapshot"]["memory"]["game_max_mb"], 512)
         self.assertEqual(override_kw["hardware_snapshot"]["memory"]["vram_budget_mb"], 128)
         self.assertEqual(override_kw["hardware_snapshot"]["mode"], "performance")
+        self.assertEqual(override_kw["cap_height"], 720)
+        self.assertIsNone(jkw["cap_height"])
 
         # Non-integer COUCHMIX_VRAM_BUDGET falls back consistently in both env and snapshot.
         _, bad_vram_kw = run_spawn(["--game-env", "COUCHMIX_VRAM_BUDGET=notanint"])

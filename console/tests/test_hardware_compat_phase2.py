@@ -323,6 +323,64 @@ class Phase2StoreAndServiceTests(unittest.TestCase):
         # Must not raise so store.reconcile() never deletes existing itch installs.
         itch_package.validate_release(gid, "v1.0.0", asset, rel)
 
+    def test_performance_mode_setting_and_slow_session_suggestion(self):
+        home = self.tmp / "home"
+        sup = FakeSupervisor(self.profile)
+        svc = LibraryService(sup, home, poll_startup_delay=3600)
+        try:
+            _write_game_dir(svc.store.dev / "stutter3d", "stutter3d", hardware={"gpu_tier": {"min": 2}})
+            gid = svc.store.register("stutter3d")
+            rec = svc.store.game(gid)
+            rel_id = str(rec.get("asset_id") or "")
+
+            def fetch_game():
+                sem = threading.BoundedSemaphore(1)
+                sem.acquire()
+                svc.worker("game", {"cmd": "game", "id": gid}, object(), sem)
+                _, r = sup.replies[-1]
+                return r
+
+            # Default performance_mode is False and no suggestion before any slow run.
+            self.assertFalse(svc.store.performance_mode(gid))
+            page0 = fetch_game()
+            self.assertTrue(page0["ok"])
+            self.assertFalse(page0["game"]["performance_mode"])
+            self.assertFalse(page0["game"]["suggest_performance_mode"])
+
+            # Record a genuinely stuttering 30 s session -> surfaces suggest_performance_mode.
+            svc.record_performance(gid, {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 661, "active_frames": 660,
+                "idle_intervals": 0, "active_ms": 30000.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 120, 480, 60, 0, 0],
+                "jitter_buckets": [300, 150, 120, 80, 9, 0, 0, 0],
+            }, release_id=rel_id, performance_mode=False)
+            page1 = fetch_game()
+            self.assertTrue(page1["game"]["suggest_performance_mode"])
+
+            # Toggling set_performance_mode does NOT pin game_settings.internet:
+            # updating default_internet on the manifest still takes effect until set_internet is called.
+            toggled = svc.command("set_performance_mode", {"cmd": "set_performance_mode", "id": gid, "enabled": True}, None)
+            self.assertTrue(toggled["ok"] and toggled["performance_mode"])
+            self.assertTrue(svc.store.performance_mode(gid))
+            row_gs = svc.store.db.execute("SELECT 1 FROM game_settings WHERE game=?", (gid,)).fetchone()
+            self.assertIsNone(row_gs, "toggling performance_mode must not insert into game_settings")
+            with svc.store.db:
+                svc.store.db.execute("UPDATE games SET default_internet=1 WHERE id=?", (gid,))
+            self.assertTrue(svc.store.internet(gid))
+
+            # Performance mode persists across explicit set_internet and clears slow suggestion.
+            svc.command("set_internet", {"cmd": "set_internet", "id": gid, "enabled": False}, None)
+            self.assertTrue(svc.store.performance_mode(gid))
+            page2 = fetch_game()
+            self.assertTrue(page2["game"]["performance_mode"])
+            self.assertFalse(page2["game"]["suggest_performance_mode"])
+
+            # Removing the game cleans up game_performance_mode too.
+            svc.store.remove(gid)
+            self.assertFalse(svc.store.performance_mode(gid))
+        finally:
+            svc.close()
+
     def test_supervisor_read_proxy_notify_captures_map_and_frame_summary(self):
         mapped = []
         sup = object.__new__(sup_mod.Supervisor)

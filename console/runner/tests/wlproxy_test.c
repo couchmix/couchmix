@@ -1105,6 +1105,195 @@ static void frame_stats_test(const char *proxy)
     assert(!unlink(trace_path));
 }
 
+static void start_with_cap_height(const char *proxy, const char *cap)
+{
+    int notify[2], control[2];
+    assert(pipe2(notify, O_CLOEXEC) == 0 && pipe2(control, O_CLOEXEC) == 0);
+    client_listener = make_listener(&client_addr);
+    server_listener = make_listener(&server_addr);
+    executable_child = fork();
+    assert(executable_child >= 0);
+    if (!executable_child) {
+        char listen_s[16], notify_s[16], control_s[16];
+        assert(fcntl(client_listener, F_SETFD, 0) == 0);
+        assert(fcntl(notify[1], F_SETFD, 0) == 0);
+        assert(fcntl(control[0], F_SETFD, 0) == 0);
+        snprintf(listen_s, sizeof(listen_s), "%d", client_listener);
+        snprintf(notify_s, sizeof(notify_s), "%d", notify[1]);
+        snprintf(control_s, sizeof(control_s), "%d", control[0]);
+        execl(proxy, proxy, "--listen-fd", listen_s, "--notify-fd", notify_s,
+              "--control-fd", control_s, "--upstream", server_addr.sun_path,
+              "--app-id", "couchmix-game", "--hide-scale", "--cap-height", cap, (char *)NULL);
+        _exit(127);
+    }
+    close(client_listener);
+    close(notify[1]);
+    close(control[0]);
+    notify_fd = notify[0];
+    control_fd = control[1];
+}
+
+static void send_global_event(int fd, uint32_t reg, uint32_t name, const char *iface, uint32_t version)
+{
+    uint32_t len = (uint32_t)strlen(iface) + 1;
+    uint32_t pad = (len + 3u) & ~3u;
+    uint32_t size = 20u + pad;
+    uint8_t m[128] = {0};
+    memcpy(m, &reg, 4);
+    uint32_t hdr = (size << 16) | 0u;
+    memcpy(m + 4, &hdr, 4);
+    memcpy(m + 8, &name, 4);
+    memcpy(m + 12, &len, 4);
+    memcpy(m + 16, iface, len);
+    memcpy(m + 16 + pad, &version, 4);
+    write_all(fd, m, size);
+}
+
+static void expect_global_event(int fd, uint32_t reg, uint32_t name, const char *iface, uint32_t version)
+{
+    uint32_t len = (uint32_t)strlen(iface) + 1;
+    uint32_t pad = (len + 3u) & ~3u;
+    uint32_t size = 20u + pad;
+    uint8_t m[128] = {0};
+    memcpy(m, &reg, 4);
+    uint32_t hdr = (size << 16) | 0u;
+    memcpy(m + 4, &hdr, 4);
+    memcpy(m + 8, &name, 4);
+    memcpy(m + 12, &len, 4);
+    memcpy(m + 16, iface, len);
+    memcpy(m + 16 + pad, &version, 4);
+    expect(fd, m, size);
+}
+
+static void cap_height_test(const char *proxy)
+{
+    start_with_cap_height(proxy, "720");
+    int client, server;
+    pair(&client, &server);
+    registry(client, server);
+
+    /* Server announces wp_viewporter (name=42) followed by wl_seat (name=43).
+     * wp_viewporter must be hidden from the client; wl_seat must pass through. */
+    send_global_event(server, 2, 42, "wp_viewporter", 1);
+    send_global_event(server, 2, 43, "wl_seat", 9);
+    expect_global_event(client, 2, 43, "wl_seat", 9);
+
+    /* Borrow two client IDs via server delete_id(101) and delete_id(102).
+     * 101 immediately binds wp_viewporter on registry 2; 102 enters borrowed pool. */
+    EMIT(server, 1, HEADER(1, 3), 101);
+    /* Expect wl_registry#2.bind(42, "wp_viewporter", 1, 101) upstream (40 bytes). */
+    uint8_t bind_msg[64];
+    read_all(server, bind_msg, 40);
+    uint32_t w[10];
+    memcpy(w, bind_msg, 40);
+    assert(w[0] == 2 && w[1] == HEADER(0, 10) && w[2] == 42 && w[3] == 14);
+    assert(strcmp((const char *)(bind_msg + 16), "wp_viewporter") == 0);
+    assert(w[8] == 1 && w[9] == 101);
+    EMIT(server, 1, HEADER(1, 3), 102);
+
+    /* Output 10: 4K at scale=2 (--hide-scale + --cap-height 720) -> 1280x720, scale=1. */
+    bind_global(client, server, 10, "wl_output", 4);
+    EMIT(server, 10, HEADER(1, 6), 1u, 3840u, 2160u, 60000u);
+    EMIT(server, 10, HEADER(3, 3), 2u);
+    EMIT(server, 10, HEADER(2, 2));
+    expect(client, (uint32_t[]){10, HEADER(1, 6), 1u, 1280u, 720u, 60000u}, 24);
+    expect(client, (uint32_t[]){10, HEADER(3, 3), 1u}, 12);
+    expect(client, (uint32_t[]){10, HEADER(2, 2)}, 8);
+
+    /* Output 11: rotated portrait handheld 1080x1920 transform=90 (1), scale=1 -> 720x1280. */
+    bind_global(client, server, 11, "wl_output", 4);
+    uint32_t geom[12] = {11, HEADER(0, 12), 0, 0, 150, 85, 0, 2, 0x0041, 2, 0x0042, 1 /* 90 deg */};
+    write_all(server, geom, sizeof(geom));
+    expect(client, geom, sizeof(geom));
+    EMIT(server, 11, HEADER(1, 6), 1u, 1080u, 1920u, 120000u);
+    EMIT(server, 11, HEADER(2, 2));
+    expect(client, (uint32_t[]){11, HEADER(1, 6), 1u, 720u, 1280u, 120000u}, 24);
+    expect(client, (uint32_t[]){11, HEADER(2, 2)}, 8);
+
+    /* Bind zxdg_output_manager_v1 (15) -> zxdg_output_v1 (16): logical_size capped too. */
+    bind_global(client, server, 15, "zxdg_output_manager_v1", 3);
+    TRANSMIT(client, server, 15, HEADER(1, 4), 16u, 10u);
+    EMIT(server, 16, HEADER(1, 4), 1920u, 1080u);
+    expect(client, (uint32_t[]){16, HEADER(1, 4), 1280u, 720u}, 16);
+
+    /* Bind seat 12, get pointer 13 and touch 14. */
+    bind_global(client, server, 12, "wl_seat", 9);
+    TRANSMIT(client, server, 12, HEADER(0, 3), 13);
+    TRANSMIT(client, server, 12, HEADER(2, 3), 14);
+
+    /* Create surface 5, xdg_surface 7, toplevel 8. */
+    TRANSMIT(client, server, 3, HEADER(0, 3), 5);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 7, 5);
+    EMIT(client, 7, HEADER(1, 3), 8);
+    expect(server, (uint32_t[]){7, HEADER(1, 3), 8}, 12);
+    uint8_t app_msg[64];
+    read_all(server, app_msg, 28);
+
+    /* Server sends configure_bounds (op 2, 16 bytes), wm_capabilities (op 3, 28 bytes),
+     * and configure (op 0). configure_bounds is capped; wm_capabilities passes through untouched. */
+    EMIT(server, 8, HEADER(2, 4), 1920u, 1080u);
+    expect(client, (uint32_t[]){8, HEADER(2, 4), 1280u, 720u}, 16);
+    TRANSMIT(server, client, 8, HEADER(3, 7), 16u, 1u, 2u, 3u, 4u);
+    EMIT(server, 8, HEADER(0, 5), 1920u, 1080u, 0u);
+    expect(client, (uint32_t[]){8, HEADER(0, 5), 1280u, 720u, 0u}, 20);
+
+    /* Client sets capped geometry/damage/opaque_region/input_region and commits.
+     * opaque_region (op 4) passes through; input_region (op 5) clears to 0. */
+    EMIT(client, 7, HEADER(3, 6), 0u, 0u, 1280u, 720u);
+    expect(server, (uint32_t[]){7, HEADER(3, 6), 0u, 0u, 1920u, 1080u}, 24);
+    EMIT(client, 5, HEADER(2, 6), 1u, 1u, 10u, 10u);
+    expect(server, (uint32_t[]){5, HEADER(2, 6), 1u, 1u, 16u, 16u}, 24);
+    TRANSMIT(client, server, 5, HEADER(4, 3), 98u);
+    EMIT(client, 5, HEADER(5, 3), 99u);
+    expect(server, (uint32_t[]){5, HEADER(5, 3), 0u}, 12);
+
+    /* Pointer before viewport is active is NOT mis-scaled. */
+    TRANSMIT(server, client, 13, HEADER(0, 6), 1u, 5u, 1920u * 256u, 1080u * 256u);
+
+    TRANSMIT(client, server, 5, HEADER(1, 5), 88, 0, 0);
+    EMIT(client, 5, HEADER(6, 2));
+    /* Expect wp_viewporter#101.get_viewport(102, 5), wp_viewport#102.set_destination(1920, 1080), then commit. */
+    expect(server, (uint32_t[]){101, HEADER(1, 4), 102u, 5u}, 16);
+    expect(server, (uint32_t[]){102, HEADER(2, 4), 1920u, 1080u}, 16);
+    expect(server, (uint32_t[]){5, HEADER(6, 2)}, 8);
+    expect(notify_fd, "M\n", 2);
+
+    /* Pointer enter (1920, 1080) and motion (960, 540) rescale once viewport is active. */
+    EMIT(server, 13, HEADER(0, 6), 2u, 5u, 1920u * 256u, 1080u * 256u);
+    expect(client, (uint32_t[]){13, HEADER(0, 6), 2u, 5u, 1280u * 256u, 720u * 256u}, 24);
+    EMIT(server, 13, HEADER(2, 5), 10u, 960u * 256u, 540u * 256u);
+    expect(client, (uint32_t[]){13, HEADER(2, 5), 10u, 640u * 256u, 360u * 256u}, 20);
+
+    /* Touch down (1920, 540), motion (480, 1080), and shape (30, 30) rescale cleanly. */
+    EMIT(server, 14, HEADER(0, 8), 2u, 20u, 5u, 7u, 1920u * 256u, 540u * 256u);
+    expect(client, (uint32_t[]){14, HEADER(0, 8), 2u, 20u, 5u, 7u, 1280u * 256u, 360u * 256u}, 32);
+    EMIT(server, 14, HEADER(2, 6), 21u, 7u, 480u * 256u, 1080u * 256u);
+    expect(client, (uint32_t[]){14, HEADER(2, 6), 21u, 7u, 320u * 256u, 720u * 256u}, 24);
+    EMIT(server, 14, HEADER(5, 5), 7u, 30u * 256u, 30u * 256u);
+    expect(client, (uint32_t[]){14, HEADER(5, 5), 7u, 20u * 256u, 20u * 256u}, 20);
+    TRANSMIT(server, client, 14, HEADER(1, 5), 3u, 22u, 7u);
+
+    /* Reconfigure to native 720p (1280x720): uncapped, resets viewport destination to (-1, -1). */
+    EMIT(server, 8, HEADER(0, 5), 1280u, 720u, 0u);
+    expect(client, (uint32_t[]){8, HEADER(0, 5), 1280u, 720u, 0u}, 20);
+    EMIT(client, 5, HEADER(6, 2));
+    expect(server, (uint32_t[]){102, HEADER(2, 4), (uint32_t)-1, (uint32_t)-1}, 16);
+    expect(server, (uint32_t[]){5, HEADER(6, 2)}, 8);
+
+    /* Pointer motion on uncapped 720p passes through untouched. */
+    EMIT(server, 13, HEADER(2, 5), 30u, 640u * 256u, 360u * 256u);
+    expect(client, (uint32_t[]){13, HEADER(2, 5), 30u, 640u * 256u, 360u * 256u}, 20);
+
+    /* Destroying toplevel destroys wp_viewport#102 upstream cleanly. */
+    EMIT(client, 8, HEADER(0, 2));
+    expect(server, (uint32_t[]){102, HEADER(0, 2)}, 8);
+    expect(server, (uint32_t[]){8, HEADER(0, 2)}, 8);
+
+    close(client);
+    close(server);
+    stop_proxy();
+}
+
 int main(int argc, char **argv)
 {
     const char *proxy = argc >= 2 ? argv[1] : "./couchmix-wlproxy";
@@ -1151,6 +1340,7 @@ int main(int argc, char **argv)
     registry_coalesce_test(proxy, 1);
     prepare_mode_test(proxy);
     frame_stats_test(proxy);
+    cap_height_test(proxy);
     assert(!rmdir(dir));
     puts("Wayland proxy tests passed");
 }

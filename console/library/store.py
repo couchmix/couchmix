@@ -79,6 +79,7 @@ class Store:
                 );
                 CREATE TABLE IF NOT EXISTS current (slot INTEGER PRIMARY KEY CHECK(slot=1), profile TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS game_settings (game TEXT PRIMARY KEY, internet INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS game_performance_mode (game TEXT PRIMARY KEY, enabled INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS development_projects (game TEXT PRIMARY KEY, internet INTEGER NOT NULL);
                 CREATE TABLE IF NOT EXISTS library_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS game_channels (game TEXT PRIMARY KEY, channel TEXT NOT NULL);
@@ -459,6 +460,7 @@ class Store:
                                         (json.dumps(installed.hardware), row["id"]))
             self.db.execute("DELETE FROM game_updates WHERE game NOT IN (SELECT id FROM games WHERE source='github')")
             self.db.execute("DELETE FROM game_performance WHERE game NOT IN (SELECT id FROM games)")
+            self.db.execute("DELETE FROM game_performance_mode WHERE game NOT IN (SELECT id FROM games)")
         # The SSH guest may have exited after publishing the folder, before registration.
         # Reading its published directory under the same lock also refreshes old metadata.
         for path in self.dev.iterdir():
@@ -581,10 +583,12 @@ class Store:
     def games(self):
         rows = self.db.execute(
             """SELECT g.*, h.last_played, h.playtime_s, h.play_count, u.update_needed,
-                      COALESCE(s.internet, g.default_internet) AS internet
+                      COALESCE(s.internet, g.default_internet) AS internet,
+                      COALESCE(p.enabled, 0) AS performance_mode
             FROM installed_games g LEFT JOIN history h ON h.game=g.id AND h.profile=? AND h.account=''
             LEFT JOIN release_checks u ON u.game=g.id
             LEFT JOIN game_settings s ON s.game=g.id
+            LEFT JOIN game_performance_mode p ON p.game=g.id
             ORDER BY COALESCE(h.last_played,0) DESC, g.title COLLATE NOCASE""",
             (self.active,),
         )
@@ -594,6 +598,8 @@ class Store:
         game = self._game_fields(row)
         if "internet" in game:
             game["internet"] = bool(game["internet"])
+        if "performance_mode" in game:
+            game["performance_mode"] = bool(game["performance_mode"])
         game.pop("repo_id", None)
         game.pop("owner_id", None)
         if game["source"] == "itch":
@@ -637,6 +643,7 @@ class Store:
             shared_size = tree_size(shared)
             game.update(
                 internet=self.internet(gid),
+                performance_mode=self.performance_mode(gid),
                 data_bytes=usage.bytes if usage else None,
                 has_data=usage.has_data if usage else None,
                 save_path=str(save),
@@ -1016,6 +1023,30 @@ class Store:
             )
         return {"id": gid, "internet": enabled}
 
+    def performance_mode(self, gid):
+        gid = canonical_id(gid)
+        row = self.db.execute("SELECT enabled FROM game_performance_mode WHERE game=?", (gid,)).fetchone()
+        return bool(row[0]) if row else False
+
+    def set_performance_mode(self, gid, enabled):
+        gid = self.game(gid)["id"]
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be true or false.")
+        with self.db:
+            self.db.execute(
+                """INSERT INTO game_performance_mode(game,enabled) VALUES (?,?)
+                   ON CONFLICT(game) DO UPDATE SET enabled=excluded.enabled""",
+                (gid, 1 if enabled else 0),
+            )
+        return {"id": gid, "performance_mode": enabled}
+
+    def suggest_performance_mode(self, gid, *, release_id=None):
+        gid = canonical_id(gid)
+        if self.performance_mode(gid):
+            return False
+        history = self.performance_history(gid, performance_mode=False, limit=5)
+        return runner_hardware.suggest_performance_mode(history, current_release_id=release_id)
+
     def record_performance(self, gid, summary, *, release_id="", performance_mode=False,
                            recorded_at=None, keep=20):
         """Persist a compact per-run frame-interval histogram summary in SQLite."""
@@ -1139,6 +1170,7 @@ class Store:
             with self.db:
                 self.db.execute("DELETE FROM games WHERE id=?", (gid,))
                 self.db.execute("DELETE FROM game_settings WHERE game=?", (gid,))
+                self.db.execute("DELETE FROM game_performance_mode WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM development_projects WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM game_channels WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM game_performance WHERE game=?", (gid,))

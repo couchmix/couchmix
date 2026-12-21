@@ -571,6 +571,129 @@ class GraphicsProbe(unittest.TestCase):
         self.assertEqual(unmeasured["form_factor"], "tv")
         self.assertEqual(unmeasured["mode"], "default")
 
+    def test_slow_session_classifier_avoids_false_positives_and_flags_stutter(self):
+        # 1. Locked 60 fps on 60 Hz or 120 Hz panel -> NOT slow.
+        locked_60_on_120 = {
+            "v": 1, "refresh_hz": 120.0, "total_commits": 1801, "active_frames": 1800,
+            "idle_intervals": 0, "active_ms": 30000.0,
+            "dt_buckets": [0, 0, 1798, 2, 0, 0, 0, 0, 0, 0],
+            "jitter_buckets": [1790, 8, 1, 0, 0, 0, 0, 0],
+        }
+        self.assertFalse(hardware.is_slow_session(locked_60_on_120))
+
+        # 2. Locked 30 fps (33.3 ms in dt[5]) -> NOT slow.
+        locked_30 = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 901, "active_frames": 900,
+            "idle_intervals": 0, "active_ms": 30000.0,
+            "dt_buckets": [0, 0, 0, 0, 0, 895, 5, 0, 0, 0],
+            "jitter_buckets": [880, 15, 4, 0, 0, 0, 0, 0],
+        }
+        self.assertFalse(hardware.is_slow_session(locked_30))
+
+        # 3. Half 30 fps cutscene + half 60 fps gameplay (low consecutive jitter) -> NOT slow.
+        cutscene_then_play = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 1351, "active_frames": 1350,
+            "idle_intervals": 0, "active_ms": 30000.0,
+            "dt_buckets": [0, 0, 900, 0, 0, 450, 0, 0, 0, 0],
+            "jitter_buckets": [1340, 8, 0, 0, 0, 1, 0, 0],
+        }
+        self.assertFalse(hardware.is_slow_session(cutscene_then_play))
+
+        # 4. Dirty-repaint card game (frequent >200 ms idle gaps) -> NOT slow.
+        card_game = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 320, "active_frames": 260,
+            "idle_intervals": 55, "active_ms": 22000.0,
+            "dt_buckets": [0, 0, 40, 0, 0, 20, 60, 80, 60, 55],
+            "jitter_buckets": [50, 20, 20, 30, 40, 40, 30, 20],
+        }
+        self.assertFalse(hardware.is_slow_session(card_game))
+
+        # 5. Short smoke session (<15 s) -> NOT slow.
+        short_run = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 250, "active_frames": 245,
+            "idle_intervals": 0, "active_ms": 11000.0,
+            "dt_buckets": [0, 0, 0, 0, 0, 0, 245, 0, 0, 0],
+            "jitter_buckets": [244, 0, 0, 0, 0, 0, 0, 0],
+        }
+        self.assertFalse(hardware.is_slow_session(short_run))
+
+        # 5b. Steady low-fps and deliberate-pacing sessions -> NOT slow.
+        for label, summary in (
+            ("locked-24fps", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 721, "active_frames": 720,
+                "idle_intervals": 0, "active_ms": 30000.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 0, 720, 0, 0, 0],
+                "jitter_buckets": [719, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            ("locked-25fps-50hz-pal", {
+                "v": 1, "refresh_hz": 50.0, "total_commits": 751, "active_frames": 750,
+                "idle_intervals": 0, "active_ms": 30000.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 0, 750, 0, 0, 0],
+                "jitter_buckets": [749, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            ("locked-20fps", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 601, "active_frames": 600,
+                "idle_intervals": 0, "active_ms": 30000.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 0, 0, 600, 0, 0],
+                "jitter_buckets": [599, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            ("steady-12fps-sprite", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 361, "active_frames": 360,
+                "idle_intervals": 0, "active_ms": 30000.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 0, 0, 0, 360, 0],
+                "jitter_buckets": [359, 0, 0, 0, 0, 0, 0, 0],
+            }),
+            ("timer-30fps-with-30pct-37ms", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 901, "active_frames": 900,
+                "idle_intervals": 0, "active_ms": 30900.0,
+                "dt_buckets": [0, 0, 0, 0, 0, 630, 270, 0, 0, 0],
+                "jitter_buckets": [420, 420, 59, 0, 0, 0, 0, 0],
+            }),
+            ("60fps-with-15fps-menu", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 1441, "active_frames": 1440,
+                "idle_intervals": 0, "active_ms": 38400.0,
+                "dt_buckets": [0, 0, 1152, 0, 0, 0, 0, 288, 0, 0],
+                "jitter_buckets": [1437, 0, 0, 0, 0, 0, 0, 2],
+            }),
+            # Recorded Orange Pi 6 (labwc 1920x1080@60 Hz) smooth 60 Hz commit trace.
+            ("opi6-recorded-60hz", {
+                "v": 1, "refresh_hz": 60.0, "total_commits": 1200, "active_frames": 1199,
+                "idle_intervals": 0, "active_ms": 19986.4,
+                "dt_buckets": [0, 0, 1196, 3, 0, 0, 0, 0, 0, 0],
+                "jitter_buckets": [1192, 6, 0, 0, 0, 0, 0, 0],
+            }),
+        ):
+            with self.subTest(label=label):
+                self.assertFalse(hardware.is_slow_session(summary))
+
+        # 6. Genuinely struggling ~22 fps 3D game -> SLOW.
+        sluggish_22 = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 661, "active_frames": 660,
+            "idle_intervals": 0, "active_ms": 30000.0,
+            "dt_buckets": [0, 0, 0, 0, 0, 120, 480, 60, 0, 0],
+            "jitter_buckets": [300, 150, 120, 80, 9, 0, 0, 0],
+        }
+        self.assertTrue(hardware.is_slow_session(sluggish_22))
+
+        # 7. Frame-by-frame 16/33 ms judder (~42 fps, unstable pacing) -> SLOW.
+        juddery_42 = {
+            "v": 1, "refresh_hz": 60.0, "total_commits": 1261, "active_frames": 1260,
+            "idle_intervals": 0, "active_ms": 30000.0,
+            "dt_buckets": [0, 0, 630, 0, 0, 630, 0, 0, 0, 0],
+            "jitter_buckets": [200, 100, 100, 60, 0, 799, 0, 0],
+        }
+        self.assertTrue(hardware.is_slow_session(juddery_42))
+
+        # suggest_performance_mode respects release_id, ignores short runs & perf-mode runs.
+        self.assertTrue(hardware.suggest_performance_mode([
+            {"release_id": "v1", "performance_mode": True, "summary": locked_60_on_120},
+            {"release_id": "v1", "performance_mode": False, "summary": short_run},
+            {"release_id": "v1", "performance_mode": False, "summary": sluggish_22},
+        ], current_release_id="v1"))
+        self.assertFalse(hardware.suggest_performance_mode([
+            {"release_id": "v1", "performance_mode": False, "summary": sluggish_22},
+        ], current_release_id="v2"))
+
     def test_software_overrides_and_icd_mask(self):
         for env in ({"WLR_RENDERER": "pixman"}, {"WLR_BACKENDS": "headless"}, {"LIBGL_ALWAYS_SOFTWARE": "1"},
                     {"COUCHMIX_ALLOW_SOFTWARE_GPU": "1"}):

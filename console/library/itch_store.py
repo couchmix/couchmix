@@ -279,7 +279,7 @@ class ItchLibrary:
                             check()
                             if installed and record.default_internet and not store.internet(gid):
                                 # A new manifest request cannot silently raise the old permission.
-                                store.db.execute("INSERT OR IGNORE INTO game_settings VALUES (?,0)", (gid,))
+                                store.db.execute("INSERT OR IGNORE INTO game_settings(game,internet) VALUES (?,0)", (gid,))
                             store.db.execute("INSERT OR REPLACE INTO itch_projects VALUES (?,?,?)",
                                              (gid, row["project"], slug))
                             store._upsert(replace(record, install_dir=str(dest), cover=cover))

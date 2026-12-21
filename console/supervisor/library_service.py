@@ -22,7 +22,7 @@ from library.itch_store import validate_identity
 PROFILE_COMMANDS = {"profiles", "add_profile", "edit_profile", "set_profile", "delete_profile", "set_pad_profiles"}
 LIBRARY_COMMANDS = PROFILE_COMMANDS | ITCH_COMMANDS | {
     "library", "game", "github_search", "github_cover", "dev_register", "download", "update", "check_update",
-    "remove", "set_internet", "clear_save", "clear_shared_save", "clear_data", "storage",
+    "remove", "set_internet", "set_performance_mode", "clear_save", "clear_shared_save", "clear_data", "storage",
     "set_channel", "set_default_channel", "web_runtime", "install_web_runtime",
 }
 LIBRARY_MUTATIONS = LIBRARY_COMMANDS - {"profiles", "library", "game", "storage", "github_search", "github_cover",
@@ -255,7 +255,18 @@ class LibraryService:
         profile = getattr(self.sup, "hardware_profile", None)
         if not isinstance(profile, dict):
             return rec
-        rec["hardware_compat"] = runner_hardware.evaluate(rec.get("hardware"), profile)
+        compat = runner_hardware.evaluate(rec.get("hardware"), profile)
+        rec["hardware_compat"] = compat
+        gid = rec.get("id")
+        if rec.get("state") == "installed" and isinstance(gid, str) and gid:
+            if compat["status"] == "incompatible" or rec.get("performance_mode"):
+                rec["suggest_performance_mode"] = False
+            else:
+                rel_id = str(rec.get("asset_id") or rec.get("tag") or "")
+                try:
+                    rec["suggest_performance_mode"] = self.store.suggest_performance_mode(gid, release_id=rel_id)
+                except ERRORS:
+                    rec["suggest_performance_mode"] = False
         return rec
 
     def record_performance(self, gid, summary, *, release_id="", performance_mode=False):
@@ -412,6 +423,8 @@ class LibraryService:
                 if policy and self.sup.development.shared(gid):
                     return self.sup.development.set_internet(gid, msg.get("enabled"))
                 result = self.store.set_internet(gid, msg.get("enabled"))
+            elif cmd == "set_performance_mode":
+                result = self.store.set_performance_mode(gid, msg.get("enabled"))
             else:
                 result = getattr(self.store, cmd)(gid)
                 if cmd == "remove":

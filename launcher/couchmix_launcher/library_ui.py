@@ -264,9 +264,17 @@ def hardware_incompatible(rec):
     return hardware_compat(rec).get("status") == "incompatible"
 
 
-def hardware_warnings(rec):
+SLOW_PERFORMANCE_NOTE = "This game ran slowly last time. Try Performance mode."
+
+
+def hardware_warnings(rec, *, allow_performance_mode=True):
     compat = hardware_compat(rec)
-    return compat.get("warnings", []) if compat.get("status") in ("warn", "below_min", "below_best") else []
+    out = list(compat.get("warnings", [])) if compat.get("status") in ("warn", "below_min", "below_best") else []
+    if (allow_performance_mode and rec.get("state") == "installed"
+            and rec.get("suggest_performance_mode")
+            and not rec.get("performance_mode") and not hardware_incompatible(rec)):
+        out.append(SLOW_PERFORMANCE_NOTE)
+    return out
 
 
 def hardware_tone(rec):
@@ -754,6 +762,9 @@ def actions(rec, dl=None, *, support=False):
             out += release_actions(rec)
         if isinstance(rec.get("internet"), bool):
             out.append(("Block internet" if rec["internet"] else "Allow internet", "set_internet"))
+        if isinstance(rec.get("performance_mode"), bool):
+            out.append(("Turn off Performance mode" if rec["performance_mode"] else "Turn on Performance mode",
+                        "set_performance_mode"))
         if has_save(rec):
             out.append(("Clear save data", "clear_save"))
         if rec.get("has_shared_save"):

@@ -491,6 +491,7 @@ class Game:
         self.initial_data = None
         self.data_thread = None
         self.internet = True
+        self.performance_mode = False
         self.adult_run = True
         self.play_once_request = self.play_once = False
         self.release_identity = None
@@ -1219,6 +1220,7 @@ class Supervisor:
             self.game = g
             g.data_path = str(data_dir)
             g.internet = internet
+            g.performance_mode = store.performance_mode(game)
             g.dev_credential = sponsor
             g.dev_watch = watch.identity if watch else None
             g.play_once_request = g.play_once = once is not None
@@ -1501,7 +1503,11 @@ class Supervisor:
 
         form_factor = (g.form_factor if getattr(g, "form_factor", None) is not None
                        else hardware.resolve_form_factor(self.device, drm_root=self.args.drm, environ=env))
-        hardware_mode = "performance" if extra_env.get("COUCHMIX_HARDWARE_MODE") == "performance" else "default"
+        if "COUCHMIX_HARDWARE_MODE" in extra_env:
+            hardware_mode = "performance" if extra_env["COUCHMIX_HARDWARE_MODE"] == "performance" else "default"
+        else:
+            hardware_mode = "performance" if getattr(g, "performance_mode", False) else "default"
+        g.effective_performance_mode = hardware_mode == "performance"
         hardware_snapshot = hardware.game_snapshot(
             effective_profile,
             memory_max_bytes=effective_mem_max,
@@ -1530,6 +1536,7 @@ class Supervisor:
             "network": g.internet,
             "web_runtime": g.web_runtime,
             "hardware_snapshot": hardware_snapshot,
+            "cap_height": hardware.PERFORMANCE_CAP_HEIGHT if hardware_mode == "performance" else None,
         }
         if g.stem and ((gid or "").startswith("dev:") or frame_trace_requested
                        or getattr(self.args, "frame_trace", False)):
@@ -2559,8 +2566,12 @@ class Supervisor:
                 if game.release_identity:
                     rel_id = str(game.release_identity[1] or game.release_identity[0] or "")
                 try:
-                    self.library.record_performance(game.game_id, frame_summary,
-                                                    release_id=rel_id, performance_mode=False)
+                    self.library.record_performance(
+                        game.game_id, frame_summary,
+                        release_id=rel_id,
+                        performance_mode=bool(getattr(game, "effective_performance_mode",
+                                                      getattr(game, "performance_mode", False))),
+                    )
                 except Exception as exc:  # noqa: BLE001
                     self.events.write("frame_summary_store_failed", cart=game.cart,
                                       game=game.game_id, error=str(exc)[:200])

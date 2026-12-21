@@ -402,9 +402,12 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertIn("graphics hardware", inst_status["status"])
         self.assertIn("Update available (v2.0.0).", inst_status["detail"])
         self.assertNotIn("Play", inst_page["actions"])
-        self.assertIn("Update", inst_page["actions"])
-        self.assertIn("Clear save data", inst_page["actions"])
-        self.assertIn("Uninstall", inst_page["actions"])
+        c.page_details = True
+        inst_details = c.page_view()
+        self.assertIn("Update", inst_details["actions"])
+        self.assertIn("Clear save data", inst_details["actions"])
+        self.assertIn("Uninstall", inst_details["actions"])
+        c.page_details = False
 
         # Fallback-skipped hardware profile reports "Not measured" in Settings -> About.
         c.on_hardware_profile({"arch": "arm64", "graphics": {"gles": "3.1"},
@@ -416,6 +419,55 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         # during the 180 ms exit fade-out never flashes a red box.
         qml = (Path(__file__).resolve().parents[1] / "qml/HardwareBench.qml").read_text()
         self.assertIn('objectName: "hwbenchErrorRow"\n            visible: bench.bad', qml)
+
+    def test_performance_mode_toggle_and_slow_session_nudge_on_game_page(self):
+        c = self.make_console()
+        rec = {
+            "id": "github:alice/heavy3d/racer",
+            "source": "github",
+            "title": "Heavy Racer",
+            "state": "installed",
+            "internet": False,
+            "performance_mode": False,
+            "suggest_performance_mode": True,
+            "hardware_compat": {"status": "compatible", "reason": None, "detail": None, "warnings": []},
+        }
+        c.games = [rec]
+        c.page = rec["id"]
+        c.page_rec = rec
+        c.set_screen("game")
+        page = c.page_view()
+        self.assertIn("This game ran slowly last time. Try Performance mode.", page["hardwareNote"])
+        self.assertEqual(page["hardwareTone"], "dim")
+        self.assertIn({"label": "Performance mode", "value": "Off"}, page["facts"])
+        self.assertEqual(page["actions"], ["Play", "Details"])
+
+        # Performance mode toggle lives in Details alongside Internet and storage controls.
+        c.page_details = True
+        details_page = c.page_view()
+        self.assertIn("Turn on Performance mode", details_page["actions"])
+
+        # Restricted parental profiles cannot toggle Performance mode, so hide nudge, fact, and button.
+        c.controls = True
+        c.unlocked = False
+        self.assertTrue(c.restricted)
+        restricted_page = c.page_view()
+        self.assertEqual(restricted_page["hardwareNote"], "")
+        self.assertNotIn("Performance mode", {f["label"] for f in restricted_page["facts"]})
+        self.assertNotIn("Turn on Performance mode", restricted_page["actions"])
+        c.controls = False
+
+        # Press the Performance mode action -> sends set_performance_mode enabled=True.
+        c.page_sel = "set_performance_mode"
+        c.press_game("confirm")
+        self.assertEqual(self.sup.sent[-1], {"cmd": "set_performance_mode", "id": rec["id"], "enabled": True})
+
+        # Reply turns it on and clears the nudge.
+        c.on_sup({"reply_to": "set_performance_mode", "ok": True, "id": rec["id"], "performance_mode": True})
+        page_on = c.page_view()
+        self.assertEqual(page_on["hardwareNote"], "")
+        self.assertIn({"label": "Performance mode", "value": "On"}, page_on["facts"])
+        self.assertIn("Turn off Performance mode", page_on["actions"])
 
     def test_game_page_below_min_below_best_and_unknown_requirements(self):
         c = self.make_console()

@@ -23,6 +23,11 @@ GRAPHICS_APIS = {"gles": "OpenGL ES", "gl": "OpenGL", "vulkan": "Vulkan"}
 MEMORY_RESERVE = 512 << 20
 MEMORY_MAX_FALLBACK = 3584 << 20
 HARDWARE_SNAPSHOT_VERSION = 1
+PERFORMANCE_CAP_HEIGHT = 720
+SLOW_MIN_ACTIVE_MS = 15_000.0
+SLOW_MIN_ACTIVE_FRAMES = 240
+SLOW_MAX_IDLE_RATIO = 0.05
+SLOW_MIN_AVG_FPS = 10.0
 INTERNAL_CONNECTORS = ("DSI-", "eDP-", "LVDS-")
 DRM_CONNECTOR_RE = re.compile(r"^card\d+-(.+)$")
 
@@ -779,6 +784,80 @@ def game_snapshot(profile, *, memory_max_bytes=None, vram_budget_bytes=0,
         "form_factor": "handheld" if form_factor == "handheld" else "tv",
         "mode": "performance" if mode == "performance" else "default",
     }
+
+
+def is_slow_session(summary):
+    """Classify one wlproxy frame-interval summary as genuinely slow or stuttering.
+
+    Designed so locked 30 fps games, 60 fps games on 120 Hz panels, steady
+    30/60 transitions, short runs, and dirty-repaint card games are never flagged.
+    """
+    if not isinstance(summary, dict):
+        return False
+    active_frames = summary.get("active_frames")
+    idle_intervals = summary.get("idle_intervals")
+    active_ms = summary.get("active_ms")
+    dt = summary.get("dt_buckets")
+    jitter = summary.get("jitter_buckets")
+    if (type(active_frames) is not int or active_frames < SLOW_MIN_ACTIVE_FRAMES
+            or type(idle_intervals) is not int or idle_intervals < 0
+            or isinstance(active_ms, bool) or not isinstance(active_ms, (int, float))
+            or active_ms < SLOW_MIN_ACTIVE_MS
+            or not isinstance(dt, list) or len(dt) < 9
+            or not isinstance(jitter, list) or len(jitter) < 8):
+        return False
+    if any(type(v) is not int or v < 0 for v in (*dt[:9], *jitter[:8])):
+        return False
+
+    # Dirty-repaint / turn-based games submit bursts separated by >200 ms idle gaps.
+    if idle_intervals / active_frames >= SLOW_MAX_IDLE_RATIO:
+        return False
+    avg_fps = active_frames / (active_ms / 1000.0)
+    if avg_fps < SLOW_MIN_AVG_FPS:
+        return False
+
+    # Signature A: sustained sub-30 fps (>= 36 ms) or sub-20 fps (>= 50 ms) frames
+    # paired with real frame-to-frame timing variance (>= 4 ms consecutive delta >= 15%).
+    # Requiring timing variance prevents false positives on intentionally locked
+    # 20/24/25/30 fps games, 50 Hz PAL half-rate games, steady 12 fps sprite games,
+    # and 60 fps gameplay with steady 15 fps menus.
+    total_jitter = sum(jitter[:8])
+    if total_jitter <= 0:
+        return False
+    med_jitter_frac = sum(jitter[2:8]) / total_jitter
+    sub30_frac = (dt[6] + dt[7] + dt[8]) / active_frames
+    sub20_frac = (dt[7] + dt[8]) / active_frames
+    if med_jitter_frac >= 0.15 and (sub30_frac >= 0.35 or sub20_frac >= 0.25):
+        return True
+
+    # Signature B: frame-by-frame pacing judder (>= 8 ms consecutive delta >= 15%)
+    # paired with frequent missed-60 frames (>= 18 ms >= 25%).
+    high_jitter_frac = sum(jitter[4:8]) / total_jitter
+    missed_60_frac = sum(dt[3:9]) / active_frames
+    if high_jitter_frac >= 0.15 and missed_60_frac >= 0.25:
+        return True
+    return False
+
+
+def suggest_performance_mode(history, *, current_release_id=None):
+    """Whether the latest qualifying non-performance run for this release was slow."""
+    if not history:
+        return False
+    for row in history:
+        if not isinstance(row, dict) or row.get("performance_mode"):
+            continue
+        if current_release_id is not None and str(row.get("release_id") or "") != str(current_release_id):
+            continue
+        summary = row.get("summary")
+        if not isinstance(summary, dict):
+            continue
+        af = summary.get("active_frames")
+        ams = summary.get("active_ms")
+        if (type(af) is int and af >= SLOW_MIN_ACTIVE_FRAMES
+                and not isinstance(ams, bool) and isinstance(ams, (int, float))
+                and ams >= SLOW_MIN_ACTIVE_MS):
+            return is_slow_session(summary)
+    return False
 
 
 def probe(allow_software=False, memory_max_mb=None, *, home=None, cache_path=None,

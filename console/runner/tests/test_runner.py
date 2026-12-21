@@ -564,6 +564,10 @@ class Command(unittest.TestCase):
         self.assertIn("--hide-scale", self.jail().proxy_flags())
         m = manifest.Manifest({"exec": ["bin/game"], "native_scale": True})
         self.assertNotIn("--hide-scale", jail.Jail("/games/x", "/saves/x", m).proxy_flags())
+        # Performance-mode height capping always implies --hide-scale so HiDPI games don't overscale.
+        capped_flags = jail.Jail("/games/x", "/saves/x", m, cap_height=720).proxy_flags()
+        self.assertIn("--hide-scale", capped_flags)
+        self.assertIn("--cap-height", capped_flags)
 
     def test_env(self):
         e = self.jail(fullscreen=True).env()
