@@ -6,6 +6,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from couchmix_launcher.console import Console  # noqa: E402
+from couchmix_launcher.hwbench import HWBENCH_RETRY_SETTLE_S, HWBENCH_SETTLE_S  # noqa: E402
 
 
 class FakeSocket:
@@ -36,16 +37,31 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.system = FakeSocket()
         self.clock = FakeClock()
         self.logs = []
+        self.timers = []
+
+        def schedule(delay, fn):
+            self.timers.append((self.clock() + delay, fn))
+
         c = Console(
             self.sup, self.inp, self.bt,
             lambda event, **fields: self.logs.append((event, fields)),
-            lambda delay, fn: None,
+            schedule,
             clock=self.clock,
             system=self.system,
         )
         c.on_profiles({"reply_to": "profiles", "ok": True, "active": "p1",
                        "profiles": [{"id": "p1", "name": "Player 1", "avatar": "fox"}]})
         return c
+
+    def advance(self, seconds):
+        self.clock.t += seconds
+        while True:
+            due = [item for item in self.timers if item[0] <= self.clock.t]
+            if not due:
+                break
+            self.timers = [item for item in self.timers if item[0] > self.clock.t]
+            for _, fn in due:
+                fn()
 
     def _connect_system_ready(self, c, *, setup_wanted=False):
         c.on_system({
@@ -67,22 +83,49 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self._connect_system_ready(c, setup_wanted=True)
         c.on_sup({
             "reply_to": "status", "ok": True, "state": "idle",
-            "hardware": {"arch": "arm64", "graphics": {"gles": "3.1"},
-                         "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False},
+            "hardware": {
+                "arch": "arm64",
+                "memory_total_mb": 7716,
+                "memory_max_mb": 7204,
+                "graphics": {"gles": "3.1", "vulkan": "1.4"},
+                "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False,
+                "details": {
+                    "gl_renderer": "Mali-G720 MC10 (Panfrost)",
+                    "vulkan_device": "Mali-G720 MC10",
+                    "cpu_model": "CIX P1 CD8180",
+                    "cpu_cores": 12,
+                },
+            },
         })
         # Built-in pad, clean TV, online -> profile is step 1 of 2, bench is step 2 of 2.
         self.assertEqual(c.screen, "profile")
         self.assertEqual(c.setup_active_steps(), ("profile", "bench"))
         self.assertEqual(c.step_text(), "Step 1 of 2")
 
-        # Profile saved -> advances to static hwbench step.
+        # Active controller-connected toast from pairing must clear on entering hwbench.
+        c.toast = "8BitDo Ultimate (player 1) connected."
+
+        # Profile saved -> advances to static hwbench step and waits settle window before measuring.
         c.setup_profile_saved()
         self.assertEqual(c.screen, "hwbench")
+        self.assertIsNone(c.toast)
         self.assertEqual(c.step_text(), "Step 2 of 2")
+        self.assertNotIn({"cmd": "run_hardware_bench"}, self.sup.sent)
+
+        # Once Fader settle completes, run_hardware_bench is sent.
+        self.advance(HWBENCH_SETTLE_S + 0.01)
         self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
+
         view = c.hwbench_view()
         self.assertEqual(view["state"], "running")
         self.assertEqual(view["buttons"], [])
+        self.assertEqual(len(view["cards"]), 3)
+        self.assertEqual(view["cards"][0], {"kind": "gpu", "label": "Graphics",
+                                            "value": "Mali-G720 MC10", "detail": "Vulkan 1.4 · GLES 3.1"})
+        self.assertEqual(view["cards"][1], {"kind": "cpu", "label": "Processor",
+                                            "value": "CIX P1 CD8180", "detail": "12 cores · ARM64"})
+        self.assertEqual(view["cards"][2], {"kind": "memory", "label": "Memory",
+                                            "value": "8 GB RAM", "detail": "7.0 GB for games"})
 
         # Input ignored while running so nothing disturbs measurement.
         c.press("back", "pad")
@@ -111,6 +154,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         c.setup_profile_saved()
         self.assertEqual(c.screen, "home")
         self.assertIsNone(c.setup)
+        self.advance(1.0)
         self.assertNotIn({"cmd": "run_hardware_bench"}, self.sup.sent)
 
     def test_pre_home_recheck_on_fingerprint_mismatch_and_throttle_warning(self):
@@ -122,9 +166,10 @@ class HardwareBenchLauncherTests(unittest.TestCase):
                          "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False},
         })
         self.assertEqual(c.screen, "hwbench")
+        self.advance(HWBENCH_SETTLE_S + 0.01)
         self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
 
-        # Throttled run shows warning with Try again / Continue anyway.
+        # Throttled run shows warning with Try again / Continue anyway and measured tier summary.
         c.on_sup({
             "event": "hardware_bench", "state": "warning",
             "gpu_tier": 2, "cpu_tier": 1, "throttled": True,
@@ -136,11 +181,15 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertEqual(view["buttons"], ["Try again", "Continue anyway"])
         self.assertEqual(view["focus"], 0)
         self.assertIn("under-voltage", view["line"])
+        self.assertEqual(view["tierSummary"], "GPU tier 2 · CPU tier 1")
+        self.assertEqual(view["cards"], [])
 
-        # Confirm on button 0 retries.
+        # Confirm on button 0 retries after brief settle.
+        self.sup.sent.clear()
         c.press("confirm", "pad")
-        self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
         self.assertEqual(c.hwbench_view()["state"], "running")
+        self.advance(HWBENCH_RETRY_SETTLE_S + 0.01)
+        self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
 
         # Warning again -> select "Continue anyway" -> accepts degraded result and enters Home.
         c.on_sup({
@@ -158,13 +207,23 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertEqual(c.screen, "home")
         self.assertEqual(c.hardware_performance_label(), "GPU tier 2 · CPU tier 1 (throttled)")
 
-    def test_settings_about_rerun_and_back_preserves_previous_cache(self):
+    def test_settings_about_rerun_returns_straight_to_settings_on_done(self):
         c = self.make_console()
         self._connect_system_ready(c, setup_wanted=False)
         c.on_sup({
             "reply_to": "status", "ok": True, "state": "idle",
-            "hardware": {"arch": "amd64", "graphics": {"gles": "3.2", "vulkan": "1.3"},
-                         "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False},
+            "hardware": {
+                "arch": "amd64",
+                "memory_total_mb": 31800,
+                "memory_max_mb": 31288,
+                "graphics": {"gles": "3.2", "vulkan": "1.4"},
+                "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False,
+                "details": {
+                    "gl_renderer": "AMD Radeon 780M Graphics (radeonsi, phoenix, ACO, DRM 3.61)",
+                    "cpu_model": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+                    "cpu_cores": 16,
+                },
+            },
         })
         self.assertEqual(c.screen, "home")
         groups = c.about_groups()
@@ -176,18 +235,22 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         # Trigger Settings -> About -> Re-run performance test.
         c.open_hwbench("settings")
         self.assertEqual(c.screen, "hwbench")
+        view = c.hwbench_view()
+        self.assertEqual(view["cards"][0]["value"], "AMD Radeon 780M")
+        self.assertEqual(view["cards"][1]["value"], "AMD Ryzen 7 7840HS")
+        self.assertEqual(view["cards"][1]["detail"], "16 cores · x86-64")
+        self.assertEqual(view["cards"][2]["value"], "32 GB RAM")
+
+        self.advance(HWBENCH_SETTLE_S + 0.01)
         self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
 
-        # Clean result in Settings shows Done button with updated tiers.
-        updated_hw = {"arch": "amd64", "graphics": {"gles": "3.2", "vulkan": "1.3"},
+        # Clean completion returns straight to Settings (no intermediate "complete" screen).
+        updated_hw = {"arch": "amd64", "graphics": {"gles": "3.2", "vulkan": "1.4"},
                       "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False}
         c.on_sup({"event": "hardware_bench", "state": "done", "hardware": updated_hw, "gpu_tier": 4, "cpu_tier": 3})
-        view = c.hwbench_view()
-        self.assertEqual(view["state"], "done")
-        self.assertEqual(view["buttons"], ["Done"])
-        self.assertIn("GPU tier 4 · CPU tier 3", view["line"])
-        c.press("confirm", "pad")
         self.assertEqual(c.screen, "settings")
+        self.assertIsNone(c.hwbench)
+        self.assertIn("Performance updated: GPU tier 4 · CPU tier 3.", c.toasts_said)
 
     def test_status_before_system_waits_for_setup_state(self):
         c = self.make_console()
@@ -198,6 +261,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
                          "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False},
         })
         self.assertEqual(c.screen, "home")
+        self.advance(1.0)
         self.assertNotIn({"cmd": "run_hardware_bench"}, self.sup.sent)
 
         # Once system arrives with setup wanted=True, first-boot setup runs (not standalone recheck).
@@ -225,6 +289,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         c.whos = None
         c.set_screen("home")
         self.assertEqual(c.screen, "hwbench")
+        self.advance(HWBENCH_SETTLE_S + 0.01)
         self.assertEqual(self.sup.sent[-1], {"cmd": "run_hardware_bench"})
 
     def test_no_pad_waits_for_running_bench_and_done_never_clobbers_pairing(self):

@@ -185,7 +185,7 @@ Item {
         atBottom: root.tabFocus !== ""
         leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
         rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
-        shown: root.screens && !itch.visible && !report.visible && !connected.visible
+        shown: root.screens && !itch.visible && !report.visible && !connected.visible && root.screen !== "hwbench"
     }
 
     ParentPanel {

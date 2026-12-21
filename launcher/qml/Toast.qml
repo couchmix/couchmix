@@ -38,7 +38,7 @@ Rectangle {
             }
         } else {
             into.stop()
-            if (root.frozen || backend.header.restricted) {
+            if (root.frozen || backend.header.restricted || root.screen === "hwbench") {
                 label.text = ""
                 opacity = 0
                 offset = 40 * u

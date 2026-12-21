@@ -652,6 +652,8 @@ def probe(allow_software=False, memory_max_mb=None, *, home=None, cache_path=Non
         "gl_renderer": gl.name if gl else None,
         "max_texture_size": gl.max_texture if gl else None,
         "vulkan_device": vk.name if vk else None,
+        "cpu_model": fp_inputs["cpu"].get("model") or None,
+        "cpu_cores": fp_inputs.get("online_cpus"),
     }
     if "vulkan" in errors:
         details["vulkan_error"] = errors["vulkan"]

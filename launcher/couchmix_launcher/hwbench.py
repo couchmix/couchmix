@@ -5,6 +5,104 @@ completely static (no animated spinner) so Qt Quick uses zero GPU/CPU while
 `couchmix-hw-bench` measures the console.
 """
 
+import re
+
+# Wait past Fader.qml's 180 ms screen crossfade before starting measurement so
+# Qt Quick does not composite frames against the GPU benchmark.
+HWBENCH_SETTLE_S = 0.35
+HWBENCH_RETRY_SETTLE_S = 0.12
+
+_NOMINAL_RAM_GB = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
+_ARCH_LABELS = {"arm64": "ARM64", "aarch64": "ARM64", "amd64": "x86-64", "x86_64": "x86-64"}
+
+
+def _clean_gpu_name(name):
+    """Strip Mesa/driver parentheticals so a GPU name fits cleanly on a card."""
+    if not isinstance(name, str) or not name.strip():
+        return ""
+    text = re.sub(r"\s*\([^)]*\)\s*", " ", name).strip()
+    text = re.sub(r"\s+", " ", text)
+    if len(text) > 22 and text.endswith(" Graphics"):
+        text = text[:-9].strip()
+    return text
+
+
+def _clean_cpu_name(name):
+    """Trim trademark markers and integrated-GPU suffixes from a CPU model."""
+    if not isinstance(name, str) or not name.strip():
+        return ""
+    text = name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "")
+    text = re.sub(r"\s+w/\s+.*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+CPU\s*@.*$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+\d+-Core\s+Processor$", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\s+Processor$", "", text, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _format_ram_gb(total_mb):
+    """Format total RAM MiB into a clean living-room label like '8 GB RAM'."""
+    if type(total_mb) is not int or total_mb <= 0:
+        return ""
+    gib = total_mb / 1024.0
+    for nominal in _NOMINAL_RAM_GB:
+        if nominal * 0.82 <= gib <= nominal * 1.05:
+            return f"{nominal} GB RAM"
+    if gib >= 10:
+        return f"{round(gib)} GB RAM"
+    return f"{gib:.1f} GB RAM"
+
+
+def _hardware_cards(hw, safe):
+    """Build the three static hardware cards (Graphics, Processor, Memory)."""
+    details = hw.get("details") if isinstance(hw.get("details"), dict) else {}
+    graphics = hw.get("graphics") if isinstance(hw.get("graphics"), dict) else {}
+
+    gpu_raw = details.get("vulkan_device") or details.get("gl_renderer") or ""
+    gpu_val = safe(_clean_gpu_name(gpu_raw), 48) or "Hardware GPU"
+    api_parts = []
+    if isinstance(graphics.get("vulkan"), str) and graphics["vulkan"]:
+        api_parts.append(f"Vulkan {graphics['vulkan']}")
+    if isinstance(graphics.get("gles"), str) and graphics["gles"]:
+        api_parts.append(f"GLES {graphics['gles']}")
+    elif isinstance(graphics.get("gl"), str) and graphics["gl"]:
+        api_parts.append(f"GL {graphics['gl']}")
+    gpu_sub = safe(" · ".join(api_parts), 48) or "Shader & texture speed"
+
+    arch_label = _ARCH_LABELS.get((hw.get("arch") or "").lower(), (hw.get("arch") or "").upper())
+    cpu_model = safe(_clean_cpu_name(details.get("cpu_model") or ""), 48)
+    cores = details.get("cpu_cores") if type(details.get("cpu_cores")) is int and details["cpu_cores"] > 0 else None
+    if cpu_model:
+        cpu_val = cpu_model
+        cpu_parts = []
+        if cores:
+            cpu_parts.append(f"{cores} core" if cores == 1 else f"{cores} cores")
+        if arch_label:
+            cpu_parts.append(arch_label)
+        cpu_sub = safe(" · ".join(cpu_parts), 48) or "Single & multi-core"
+    elif cores and arch_label:
+        cpu_val = f"{cores}-core {arch_label}"
+        cpu_sub = "Single & multi-core"
+    elif arch_label:
+        cpu_val = arch_label
+        cpu_sub = "Single & multi-core"
+    else:
+        cpu_val = "Console CPU"
+        cpu_sub = "Single & multi-core"
+
+    total_mb = hw.get("memory_total_mb")
+    max_mb = hw.get("memory_max_mb")
+    mem_val = _format_ram_gb(total_mb) or "System memory"
+    if type(max_mb) is int and max_mb > 0:
+        mem_sub = f"{max_mb / 1024.0:.1f} GB for games"
+    else:
+        mem_sub = "Game memory budget"
+
+    return [
+        {"kind": "gpu", "label": "Graphics", "value": gpu_val, "detail": gpu_sub},
+        {"kind": "cpu", "label": "Processor", "value": cpu_val, "detail": cpu_sub},
+        {"kind": "memory", "label": "Memory", "value": mem_val, "detail": mem_sub},
+    ]
+
 
 def clean_hardware(hw):
     """Sanitize a supervisor `hardware` profile dict before views read it."""
@@ -17,7 +115,7 @@ def clean_hardware(hw):
         out["graphics"] = dict(hw["graphics"])
     elif "graphics" in hw and hw["graphics"] is None:
         out["graphics"] = None
-    for key in ("gpu_tier", "cpu_tier", "memory_max_mb", "memory_total_mb"):
+    for key in ("gpu_tier", "cpu_tier", "memory_total_mb", "memory_max_mb"):
         val = hw.get(key)
         if type(val) is int:
             out[key] = val
@@ -28,6 +126,16 @@ def clean_hardware(hw):
             out[key] = bool(hw[key])
     if isinstance(hw.get("preferred_graphics"), str):
         out["preferred_graphics"] = hw["preferred_graphics"]
+    if isinstance(hw.get("details"), dict):
+        d = hw["details"]
+        clean_d = {}
+        for key in ("gl_renderer", "vulkan_device", "cpu_model"):
+            if isinstance(d.get(key), str) and d[key].strip():
+                clean_d[key] = d[key].strip()[:120]
+        if type(d.get("cpu_cores")) is int and d["cpu_cores"] > 0:
+            clean_d["cpu_cores"] = d["cpu_cores"]
+        if clean_d:
+            out["details"] = clean_d
     return out
 
 
@@ -39,6 +147,7 @@ class HardwareBenchScreen:
         self.hardware = {}
         self.hwbench = None
         self.hwbench_dismissed = False
+        self.hwbench_seq = 0
 
     def on_hardware_profile(self, hw):
         if isinstance(hw, dict):
@@ -84,6 +193,9 @@ class HardwareBenchScreen:
         if source == "settings" and self.state != "idle":
             self.say("Close the running game before testing performance.")
             return
+        # Clear any active toast so its fade-out animation cannot fire during
+        # the GPU measurement passes.
+        self.toast = None
         self.hwbench = {
             "source": source,
             "state": "running",
@@ -96,15 +208,26 @@ class HardwareBenchScreen:
         self.picker = None
         self.set_screen("hwbench")
         self.log("hwbench_open", source=source)
-        self.start_hwbench()
+        self.start_hwbench(settle=HWBENCH_SETTLE_S)
 
-    def start_hwbench(self):
+    def start_hwbench(self, settle=0.0):
         b = self.hwbench
         if not b:
             return
+        self.hwbench_seq += 1
+        seq = self.hwbench_seq
         b["state"] = "running"
         b["focus"] = 0
         b["detail"] = ""
+        if settle > 0:
+            self.timer(settle, lambda s=seq: self._send_hwbench_start(s))
+        else:
+            self._send_hwbench_start(seq)
+
+    def _send_hwbench_start(self, seq):
+        b = self.hwbench
+        if seq != self.hwbench_seq or self.screen != "hwbench" or not b or b["state"] != "running":
+            return
         if not self.sup.send(cmd="run_hardware_bench"):
             b["state"] = "error"
             b["detail"] = "Couldn't reach the console service."
@@ -141,17 +264,17 @@ class HardwareBenchScreen:
             b["state"] = "running"
             b["detail"] = ""
         elif state == "done":
-            b["gpu_tier"] = msg.get("gpu_tier") if type(msg.get("gpu_tier")) is int else self.hardware.get("gpu_tier")
-            b["cpu_tier"] = msg.get("cpu_tier") if type(msg.get("cpu_tier")) is int else self.hardware.get("cpu_tier")
+            gpu = msg.get("gpu_tier") if type(msg.get("gpu_tier")) is int else self.hardware.get("gpu_tier")
+            cpu = msg.get("cpu_tier") if type(msg.get("cpu_tier")) is int else self.hardware.get("cpu_tier")
+            b["gpu_tier"] = gpu
+            b["cpu_tier"] = cpu
             b["throttled"] = bool(msg.get("throttled"))
             b["focus"] = 0
             if msg.get("save_error"):
                 self.say("Performance measured, but couldn't save results to storage.")
-            if b["source"] in ("setup", "recheck"):
-                self._finish_hwbench()
-            else:
-                b["state"] = "done"
-                self.check_no_pad()
+            elif b["source"] == "settings" and type(gpu) is int and type(cpu) is int:
+                self.say(f"Performance updated: GPU tier {gpu} · CPU tier {cpu}.", quiet=True)
+            self._finish_hwbench()
         elif state == "warning":
             b["state"] = "warning"
             b["gpu_tier"] = msg.get("gpu_tier") if type(msg.get("gpu_tier")) is int else None
@@ -174,6 +297,7 @@ class HardwareBenchScreen:
         b = self.hwbench
         if not b:
             return
+        self.hwbench_seq += 1
         on_screen = self.screen == "hwbench"
         source = b["source"]
         self.hwbench = None
@@ -193,8 +317,6 @@ class HardwareBenchScreen:
         source = b["source"]
         if state == "running":
             return []
-        if state == "done":
-            return ["Done"]
         if state == "warning":
             return ["Try again", "Keep result" if source == "settings" else "Continue anyway"]
         return ["Try again", "Back" if source == "settings" else "Skip for now"]
@@ -209,17 +331,14 @@ class HardwareBenchScreen:
         elif action == "right" and buttons:
             b["focus"] = min(len(buttons) - 1, b["focus"] + 1)
         elif action == "back":
-            if b["state"] == "done":
-                self._finish_hwbench()
-            elif b["source"] == "settings":
+            if b["source"] == "settings":
+                self.hwbench_seq += 1
                 self.hwbench = None
                 self.set_screen("settings")
         elif action == "confirm" and buttons:
             idx = max(0, min(b["focus"], len(buttons) - 1))
-            if b["state"] == "done":
-                self._finish_hwbench()
-            elif idx == 0:
-                self.start_hwbench()
+            if idx == 0:
+                self.start_hwbench(settle=HWBENCH_RETRY_SETTLE_S)
             elif b["state"] == "warning":
                 if not self.sup.send(cmd="accept_hardware_bench"):
                     b["state"] = "error"
@@ -227,6 +346,7 @@ class HardwareBenchScreen:
                     b["detail"] = "Couldn't reach the console service."
             else:
                 if b["source"] == "settings":
+                    self.hwbench_seq += 1
                     self.hwbench = None
                     self.set_screen("settings")
                 else:
@@ -244,26 +364,29 @@ class HardwareBenchScreen:
         tier_summary = f"GPU tier {gpu} · CPU tier {cpu}" if type(gpu) is int and type(cpu) is int else ""
         if state == "running":
             title = "Checking console performance"
-            line = "Measuring graphics and processor speed. This takes about 10 seconds."
+            subtitle = "Matching games to your hardware so everything runs smoothly."
+            line = "Measuring graphics and processor speed · about 10 seconds"
             tone = ""
-        elif state == "done":
-            title = "Performance check complete"
-            line = tier_summary or "Console performance updated."
-            tone = "ok"
+            cards = _hardware_cards(self.hardware, self.safe_text)
         elif state == "warning":
             title = "Performance check interrupted"
+            subtitle = "We couldn't get a steady reading right now."
             line = b["detail"]
-            if tier_summary:
-                line = f"{line} Measured {tier_summary}."
             tone = "bad"
+            cards = []
         else:
             title = "Performance check unavailable"
+            subtitle = "We couldn't measure this console's hardware."
             line = b["detail"] or "Couldn't measure console performance."
             tone = "bad"
+            cards = []
         return {
             "state": state,
             "title": title,
+            "subtitle": subtitle,
             "line": self.safe_text(line, 300),
+            "tierSummary": tier_summary,
+            "cards": cards,
             "tone": tone,
             "buttons": buttons,
             "focus": max(0, min(b["focus"], len(buttons) - 1)) if buttons else 0,

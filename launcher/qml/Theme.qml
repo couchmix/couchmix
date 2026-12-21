@@ -70,7 +70,13 @@ QtObject {
         eye: "M2.5 12C4.7 8 8 6 12 6s7.3 2 9.5 6c-2.2 4-5.5 6-9.5 6s-7.3-2-9.5-6zM12 9a3 3 0 1 0 0 6a3 3 0 1 0 0-6z",
         eyeOff: "M3 3l18 18M10.2 10.2a2.6 2.6 0 0 0 3.6 3.6M6.2 7.2C4.5 8.5 3.2 10.2 2.5 12c2.2 4 5.5 6 9.5 6c1.6 0 3.1-.3 4.4-.9M19.8 15.2c.7-.9 1.3-2 1.7-3.2c-2.2-4-5.5-6-9.5-6c-.9 0-1.8.1-2.6.3",
         caretLeft: "M15 6l-6 6 6 6",
-        caretRight: "M9 6l6 6-6 6"
+        caretRight: "M9 6l6 6-6 6",
+        // Hardware performance check: speedometer gauge, GPU layers, CPU die, RAM stick, clock.
+        gauge: "M4.64 17.75A8.5 8.5 0 1 1 19.36 17.75M12 14.7L16.3 9.8M12 13.5a1.2 1.2 0 1 1 0 2.4a1.2 1.2 0 1 1 0-2.4z",
+        gpu: "M12 3.5L3.5 8L12 12.5L20.5 8ZM3.5 12.5L12 17L20.5 12.5M3.5 17L12 21.5L20.5 17",
+        cpu: "M7.5 7.5h9v9h-9zM10 10h4v4h-4zM9.5 4v3.5M14.5 4v3.5M9.5 16.5v3.5M14.5 16.5v3.5M4 9.5h3.5M4 14.5h3.5M16.5 9.5h3.5M16.5 14.5h3.5",
+        memory: "M3.5 6.5h17v8.5h-17zM7.5 9.5v2.5M12 9.5v2.5M16.5 9.5v2.5M6.5 15v3M10.2 15v3M13.8 15v3M17.5 15v3",
+        clock: "M12 3.5a8.5 8.5 0 1 1 0 17a8.5 8.5 0 1 1 0-17zM12 7.5v4.5l3 2"
     })
 
     // How wide to make a wrapping text so it takes no more lines than it
