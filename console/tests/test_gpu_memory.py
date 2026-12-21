@@ -670,6 +670,7 @@ class SupervisorTests(unittest.TestCase):
         sup.back_to_idle = lambda: None
         sup.save_failures = lambda _k: None
         sup.release_install = lambda _g: None
+        sup.library.close()
         sup.library = types.SimpleNamespace(collect_dev_stages=lambda _gid: None, add_playtime=lambda *a: None)
         g.mem_peak = 160 << 20
         g.gpu_mem_peak = 40 << 20

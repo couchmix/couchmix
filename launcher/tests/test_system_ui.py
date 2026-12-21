@@ -213,7 +213,9 @@ class Screens(Driver, unittest.TestCase):
         self.tap("a")
         self.tap("down")
         self.tap("a")
-        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        visible = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        self.assertIn("labwc", visible)
+        facts = {r["label"]: r["detail"] for r in la.technical_rows()}
         self.assertEqual((facts["labwc"], facts["Throttled"]), ("0.8.4", "No"))
         self.both("settings-technical", lambda m: self.on_screen("setPane"))
         self.tap("b")

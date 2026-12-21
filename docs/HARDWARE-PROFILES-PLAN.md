@@ -600,7 +600,7 @@ rest on measured data rather than paper TFLOPS. Then land the schema break
 *before* wiring catalogs and UI so nothing gets built twice, and ship the
 headless frame recorder early to gather real pacing data.
 
-### Phase 0 — `hw_bench` spike & real-board calibration *(3 consoles calibrated; thresholds provisional until Pi 5 + real-game check)*
+### Phase 0 — `hw_bench` spike & real-board calibration *(4 consoles calibrated; Pi 5 Tier 1→2 threshold provisional)*
 
 - Implemented standalone [hw_bench.c](../console/runner/hw_bench.c) (GLES 3.0
   GPU pass + SMT-aware pinned CPU 1T/4T passes, adaptive ~100 ms batching,
@@ -608,14 +608,15 @@ headless frame recorder early to gather real pacing data.
   `drm_render_node` reporting, stability + system-load gating, JSON output)
   and wired it into [console/runner/Makefile](../console/runner/Makefile) and
   [test_hw_bench.py](../console/runner/tests/test_hw_bench.py).
-- Calibrated on three live Couchmix consoles (**Mesa `26.1.6-1~bpo13+1`**,
-  `--strict`, two back-to-back runs each, ~8.3–8.7 s, all `stable: true` on
+- Calibrated on four live Couchmix consoles (**Mesa `26.1.6-1~bpo13+1`**,
+  `--strict`, two back-to-back runs each, ~8.2–8.7 s, all `stable: true` on
   attempt 1; re-run anchors whenever an OS image bumps Mesa across a major
   compiler/driver change):
 
 | Board | `drm_render_node` | GPU 512 (`best_mpix_s`, CV) | CPU 1T (`best`, CV, pinned) | CPU 4T (`best`, CV, pinned) | Anchor rung |
 | --- | --- | --- | --- | --- | --- |
 | **Orange Pi 5B** (`rk3588`) | `/dev/dri/renderD130` | **682.5** (0.36–0.43%) | **1,836** (0.03–0.04%, `[4..7]`) | **7,334** (0.03%, `[4..7]`) | GPU 2 · CPU 1 |
+| **AYN Odin 2 Portal** (`sm8550`, Adreno 740 / FD740) | `/dev/dri/renderD128` | **1,374** (0.44–0.92%; `1024`: 1,407) | **4,736** (1.5–2.2%, `[7]`) | **13,843** (0.03–0.15%, `[7,3,4,5]`) | GPU 3 · CPU 2 |
 | **Orange Pi 6** (`sky1`) | `/dev/dri/renderD128` | **1,717** (2.1–2.5%) | **3,257** (0.07–0.08%, `[0,1]`) | **12,782** (0.12–0.16%, `[0,1,10,11]`) | GPU 3 · CPU 2 |
 | **UM780L Slim** (`x86_64`, 780M) | `/dev/dri/renderD128` | **8,312** (0.06–0.70%) | **5,057** (0.90–0.98%) | **19,925** (1.4–2.0%, `[0..3]`) | GPU 4 · CPU 3 |
 | *Host Strix Halo (8060S, Mesa 25.0 + ACO, ~66 W PPT)* | `/dev/dri/renderD128` | *15,745 (0.21%)* | *6,442 (0.04%)* | *25,765 (1.8%)* | *ref only* |
@@ -670,7 +671,7 @@ headless frame recorder early to gather real pacing data.
   1T floor.
 - Settings re-run updates cached tiers and broadcasts `hardware_changed`.
 
-### Phase 2 — Pre-download compatibility & headless frame-histogram recorder
+### Phase 2 — Pre-download compatibility & headless frame-histogram recorder *(implemented & verified on OPi 6 / Odin 2 Portal)*
 
 - Carry `hardware` in GitHub catalog snapshots (`catalog.py`,
   `dev/catalog/publish.py`) and persist `hardware` uniformly on installed
@@ -692,7 +693,7 @@ headless frame recorder early to gather real pacing data.
 - Running `probe`, `time-trial`, and `time-trial-web` records valid commit
   interval histograms excluding paused (`frozen`) intervals.
 
-### Phase 3 — Runtime `hardware.json` & `window.couchmix.hardware`
+### Phase 3 — Runtime `hardware.json` & `window.couchmix.hardware` *(implemented, `web-runtime-v2` published & verified on OPi 6 / Odin 2 Portal)*
 
 - Mount `/run/couchmix/hardware.json` in `jail.py`, set `COUCHMIX_GPU_TIER`,
   `COUCHMIX_CPU_TIER`, `COUCHMIX_HARDWARE_MODE`, and `COUCHMIX_HARDWARE_FILE`
@@ -711,7 +712,7 @@ headless frame recorder early to gather real pacing data.
 - Docked Odin 2 Portal reports `"form_factor": "tv"`; undocked reports
   `"handheld"`.
 
-### Phase 4 — Spike & ship `wp_viewporter` resolution cap, Performance mode & calibrated slow-game prompt
+### Phase 4 — Spike & ship `wp_viewporter` resolution cap, Performance mode & calibrated slow-game prompt *(implemented & verified across SDL2, SDL3, Electron, Godot 4 Vulkan + GLES3 on OPi 6 & Odin 2 Portal)*
 
 - **Spike first:** Prototype `--cap-height 720` in `wlproxy.c` (including
   `wp_viewporter` coexistence and `wl_pointer` + `wl_touch` coordinate
@@ -731,7 +732,7 @@ headless frame recorder early to gather real pacing data.
 - Genuinely stuttering sessions (verified against recorded board traces)
   surface the Performance mode suggestion on `GamePage`.
 
-### Phase 5 — Developer tooling & docs
+### Phase 5 — Developer tooling & docs *(implemented & verified on OPi 6)*
 
 - Add post-playtest summary (`memory_mb` + `graphics` suggestion and paired
   console tiers with slowest-tested reminder) to `couchmix dev` /

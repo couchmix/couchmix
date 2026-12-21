@@ -178,8 +178,11 @@ class Headless(Driver, unittest.TestCase):
         self.tap("a")
         self.tap("down")
         self.tap("a")
-        facts = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
-        self.assertIn("Launcher", facts)
+        visible = {r["label"]: r["detail"] for r in la.settings_view()["groups"][0]["rows"]}
+        self.assertIn("Launcher", visible)
+        # Headless CI containers without a GPU emit a Hardware warning row at the
+        # top of Technical details, pushing Throttled onto page 2; check all rows.
+        facts = {r["label"]: r["detail"] for r in la.technical_rows()}
         self.assertEqual((facts["labwc"], facts["Throttled"]), ("0.8.4", "No"))
 
     def test_volume_and_mute_through_couchmix_system(self):
