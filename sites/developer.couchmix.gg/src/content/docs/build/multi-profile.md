@@ -99,9 +99,9 @@ for a complete game.
 ## Web games
 
 Ordinary browsers leave `window.couchmix` undefined, and single-profile web
-games receive `window.couchmix.hardware` without session fields (starting
-with web runtime v2). Check for `window.couchmix?.players` before using the
-session API and fall back to temporary players with the Gamepad API.
+games receive `window.couchmix.hardware` without session fields. Check for
+`window.couchmix?.players` before using the session API and fall back to
+temporary players with the Gamepad API.
 
 For opted-in games, `window.couchmix` provides `version`, `generation`,
 `primaryProfile`, `players`, `avatarUrl`, `addEventListener`,

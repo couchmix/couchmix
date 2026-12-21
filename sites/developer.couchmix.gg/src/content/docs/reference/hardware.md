@@ -84,10 +84,10 @@ you also require a specific native graphics API.
 
 Couchmix mounts a read-only JSON snapshot of the console’s capabilities at
 `/run/couchmix/hardware.json` (and sets `COUCHMIX_HARDWARE_FILE` to that path)
-for every native game. Starting with **web runtime v2**, the same frozen object
-is exposed on `window.couchmix.hardware` for both single-profile and
-multi-profile web games (older web runtimes and desktop browsers leave
-`window.couchmix?.hardware` undefined).
+for every native game. For web games, the same frozen object is exposed on
+`window.couchmix.hardware` for both single-profile and multi-profile games
+(older web runtimes and desktop browsers leave `window.couchmix?.hardware`
+undefined).
 
 ```json title="/run/couchmix/hardware.json"
 {
