@@ -1052,13 +1052,12 @@ class NetSetup:
         """The current step's screen."""
         s = self.setup
         self.picker = None
+        self.pform = None
         if s["step"] == "pairing":
-            self.pform = None
             if self.screen != "pairing":
                 self.open_pairing("setup")
             self.pair_return = "setup"  # up already (no pad), it's the first step now
         elif s["step"] == "tv":
-            self.pform = None
             self.setup_sel = 0
             self.setup_settle_at = self.clock()
             self.set_screen("setuptv")
@@ -1072,7 +1071,6 @@ class NetSetup:
                 self.ask_countries()
             self.setup_wifi_items()  # what it shows, from now: finding's clock starts
         elif s["step"] == "bench":
-            self.pform = None
             if not self.hardware_bench_needed():
                 self.setup_go("done")
             else:

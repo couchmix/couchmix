@@ -999,6 +999,7 @@ class Setup(NetBase):
         self.assertEqual((c.screen, c.step_text()), ("profile", "Step 3 of 3"))
         self.press("back")
         self.assertEqual((c.screen, c.step_text()), ("setupwifi", "Step 2 of 3"))
+        self.assertIsNone(c.pform)
 
     def test_a_second_a_on_next_isnt_taken(self):
         """A pressed twice on step 1's Next: the second lands on step 2 as

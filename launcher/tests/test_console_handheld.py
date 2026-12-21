@@ -13,6 +13,7 @@ sys.path.insert(0, HERE)
 
 from test_console import TO_GEAR  # noqa: E402
 from test_console_network import NetBase, network  # noqa: E402
+from test_console_profiles import ONE, profiles_msg  # noqa: E402
 from test_console_settings import SystemBase, system_state  # noqa: E402
 
 
@@ -252,8 +253,9 @@ class HandheldFirstSetup(NetBase):
         self.press("back")
         self.assertEqual(c.screen, "setupwifi")
 
-    def test_builtin_pad_already_online_lands_on_profile_step_1_of_1(self):
-        c = self.connect()
+    def test_back_keeps_the_profile_form_when_it_is_the_only_setup_step(self):
+        c = self.connect(games=[])
+        c.on_sup(profiles_msg(ONE))
         msg = system_state()
         msg["device"] = ODIN_DEVICE
         msg["display"] = ODIN_DSI_DISPLAY
@@ -263,6 +265,23 @@ class HandheldFirstSetup(NetBase):
 
         self.assertEqual(c.screen, "profile")
         self.assertEqual(c.header_view()["step"], "Step 1 of 1")
+
+        # With no previous step, Back must leave the keyboard and draft intact.
+        self.pad("x")
+        draft = c.pform_view()
+        self.pad("back")
+        self.assertEqual(c.pform_view(), draft)
+        self.pad("confirm")
+        self.assertEqual(c.screen, "profile")
+        self.assertNotEqual(c.pform_view()["text"], draft["text"])
+
+        self.pad("start")
+        self.assertEqual(self.sup.last("edit_profile")["name"], c.pform_view()["text"])
+        c.on_sup({"reply_to": "edit_profile", "ok": True})
+        self.assertEqual(c.screen, "home")
+        self.assertNotIn("step", c.header_view())
+        self.pad(*TO_GEAR, "confirm")
+        self.assertEqual(c.screen, "settings")
 
     def test_docked_handheld_still_skips_pairing_but_keeps_tv_check_when_not_1080p60(self):
         c = self.connect()

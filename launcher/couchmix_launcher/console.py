@@ -2484,7 +2484,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return
         if action == "back":
             if f.setup:
-                self.pform = None
                 return self.setup_back()
             return self.close_pform("cancel")
         if f.pending:
