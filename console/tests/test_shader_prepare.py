@@ -62,7 +62,7 @@ class ShaderPrepareSupervisorTests(unittest.TestCase):
             "--drm", "",
             "--oom-score-adj", "0",
             "--prepare-timeout", "5.0",
-            "--hardware-profile", '{"graphics":{"gles":"3.1","vulkan":"1.3"},"tier":"standard"}',
+            "--hardware-profile", '{"graphics":{"gles":"3.1","vulkan":"1.3"},"gpu_tier":3,"cpu_tier":2}',
         ])
         self.sup = couchmix_supervisor.Supervisor(args)
         self.responses = {
@@ -663,6 +663,50 @@ sys.stdout.buffer.flush()
         self.assertEqual((cache / "web/GPUCache/index").read_text().strip(), "gpu-blob")
         self.assertTrue(any(e["state"] == "preparing_shaders"
                             for e in self.c.events("download", mark, id=gid)))
+
+    def test_prepare_exposes_hardware_snapshot_and_refuses_incompatible_game(self):
+        gid = self.publish_release(
+            "v1.0.0",
+            {"title": "HW Prep", "exec": ["bin/game"], "prepare_shaders": ["bin/prep"]},
+            [("bin/game", "#!/bin/sh\nexit 0\n", 0o755),
+             ("bin/prep",
+              "#!/bin/sh\nset -e\n"
+              "test -z \"${COUCHMIX_HARDWARE_TIER:-}\"\n"
+              "test \"$COUCHMIX_GPU_TIER\" = \"3\"\n"
+              "test \"$COUCHMIX_CPU_TIER\" = \"2\"\n"
+              "test \"$COUCHMIX_HARDWARE_FILE\" = \"/run/couchmix/hardware.json\"\n"
+              "cat \"$COUCHMIX_HARDWARE_FILE\" > \"$COUCHMIX_SHADER_CACHE_DIR/hw.json\"\n"
+              "echo 'COUCHMIX_PROGRESS 1/1'\n",
+              0o755)],
+        )
+        self.install_and_wait(gid)
+        hw = json.loads((self.shared_cache(gid) / "shaders/hw.json").read_text())
+        self.assertEqual(hw["gpu_tier"], 3)
+        self.assertEqual(hw["cpu_tier"], 2)
+        self.assertEqual(hw["mode"], "default")
+
+        # Hard-incompatible game (needs Vulkan 1.4 on a Vulkan 1.3 console) is refused.
+        incompat_dir = self.sup.library.store.dev / "too-new"
+        (incompat_dir / "bin").mkdir(parents=True)
+        for name in ("game", "prep"):
+            p = incompat_dir / "bin" / name
+            p.write_text("#!/bin/sh\nexit 0\n")
+            p.chmod(0o755)
+        (incompat_dir / "couchmix.json").write_text(json.dumps({
+            "games": {
+                "too-new": {
+                    "title": "Too New",
+                    "exec": ["bin/game"],
+                    "prepare_shaders": ["bin/prep"],
+                    "hardware": {"graphics": {"vulkan": "1.4"}},
+                },
+            },
+        }))
+        self.sup.library.store.register("too-new")
+        res = self.sup.prepare_shaders("dev:too-new", trigger="dev", force=True)
+        self.assertEqual(res["status"], "incompatible")
+        self.assertEqual(res["reason"], "hardware_graphics")
+        self.assertFalse(res["ran"])
 
 
 if __name__ == "__main__":

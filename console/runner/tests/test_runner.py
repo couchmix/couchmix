@@ -1541,9 +1541,10 @@ class PrepareShadersRunner(unittest.TestCase):
             }}))
             man = manifest.load_tree(native)
             j = jail.Jail(native, None, man, shared_cache_dir=shared, fullscreen=True, dri=[],
-                          extra_env={"COUCHMIX_HARDWARE_TIER": "standard", "COUCHMIX_DEV_TRACE": "1",
+                          extra_env={"COUCHMIX_GPU_TIER": "3", "COUCHMIX_CPU_TIER": "2",
+                                     "COUCHMIX_DEV_TRACE": "1",
                                      "COUCHMIX_PREPARE_SHADERS": "0"},
-                          prepare=True)
+                          prepare=True, cap_height=720)
             self.assertFalse(j.network)
             self.assertIsNone(j.shim)
             self.assertEqual(j.proxy_flags(), ["--app-id", "couchmix-prepare", "--hide-cursor",
@@ -1555,7 +1556,8 @@ class PrepareShadersRunner(unittest.TestCase):
             self.assertEqual(env["XDG_CACHE_HOME"], "/tmp/.cache")
             self.assertEqual(env["HOME"], "/save")
             self.assertEqual(env["SDL_APP_ID"], "couchmix-prepare")
-            self.assertEqual(env["COUCHMIX_HARDWARE_TIER"], "standard")
+            self.assertEqual(env["COUCHMIX_GPU_TIER"], "3")
+            self.assertEqual(env["COUCHMIX_CPU_TIER"], "2")
             self.assertNotIn("COUCHMIX_SESSION_FILE", env)
             self.assertNotIn("COUCHMIX_SHARED_SAVE_DIR", env)
             self.assertNotIn("COUCHMIX_DATA_DIR", env)

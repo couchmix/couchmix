@@ -227,7 +227,7 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
             return {"status": "not_declared", "ran": False, "reason": None, "log": ""}
 
         compat = hardware.evaluate(man.hardware, sup.hardware_profile)
-        if compat["status"] == "refuse":
+        if compat["status"] == "incompatible":
             return {"status": "incompatible", "ran": False, "reason": compat["reason"],
                     "detail": compat["detail"], "log": ""}
 
@@ -315,11 +315,34 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
             extra_env[k] = v
         extra_env.pop("COUCHMIX_DEV_TRACE", None)
         extra_env.pop("COUCHMIX_CRASH_TRACE", None)
-        if getattr(sup, "vram_budget", 0) > 0:
-            extra_env.setdefault("COUCHMIX_VRAM_BUDGET", str(sup.vram_budget))
-        extra_env.setdefault("COUCHMIX_HARDWARE_TIER", sup.hardware_profile["tier"])
-        extra_env.setdefault("COUCHMIX_PREFERRED_GRAPHICS", sup.hardware_profile["preferred_graphics"])
-        extra_env.setdefault("COUCHMIX_MEMORY_MAX", str(sup.mem_max))
+        vram_budget = getattr(sup, "vram_budget", 0)
+        if "COUCHMIX_VRAM_BUDGET" in extra_env:
+            try:
+                parsed_vram = int(extra_env["COUCHMIX_VRAM_BUDGET"])
+                effective_vram_budget = parsed_vram if parsed_vram > 0 else 0
+            except ValueError:
+                effective_vram_budget = vram_budget
+        else:
+            effective_vram_budget = vram_budget
+            if vram_budget <= 0:
+                env.pop("COUCHMIX_VRAM_BUDGET", None)
+        if effective_vram_budget > 0:
+            extra_env["COUCHMIX_VRAM_BUDGET"] = str(effective_vram_budget)
+        else:
+            extra_env.pop("COUCHMIX_VRAM_BUDGET", None)
+        form_factor = hardware.resolve_form_factor(sup.device, drm_root=sup.args.drm, environ=env)
+        hardware_snapshot = hardware.game_snapshot(
+            sup.hardware_profile,
+            memory_max_bytes=sup.mem_max,
+            vram_budget_bytes=effective_vram_budget,
+            form_factor=form_factor,
+            mode="default",
+        )
+        extra_env["COUCHMIX_GPU_TIER"] = str(hardware_snapshot["gpu_tier"])
+        extra_env["COUCHMIX_CPU_TIER"] = str(hardware_snapshot["cpu_tier"])
+        extra_env["COUCHMIX_HARDWARE_MODE"] = hardware_snapshot["mode"]
+        extra_env["COUCHMIX_PREFERRED_GRAPHICS"] = hardware_snapshot["graphics"]["preferred"]
+        extra_env["COUCHMIX_MEMORY_MAX"] = str(sup.mem_max)
         if show_stats:
             extra_env["MESA_SHADER_CACHE_SHOW_STATS"] = "true"
 
@@ -336,6 +359,7 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
                 shared_cache_dir=shared_cache,
                 web_runtime=web_runtime_str,
                 prepare=True,
+                hardware_snapshot=hardware_snapshot,
             )
             jail_cmd, fds = jail.build()
             initial_cache = cache_usage(jail.cache_dirs) if jail.cache_dirs else None

@@ -351,8 +351,10 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         status = c.page_status_view()
         self.assertEqual(status["tone"], "bad")
         self.assertIn("more memory", status["status"])
-        self.assertIn("16,384 MiB", status["detail"])
         self.assertNotIn("Install", page["actions"])
+        c.page_details = True
+        self.assertIn("16,384 MiB", c.page_status_view()["detail"])
+        c.page_details = False
 
         # Itch pre-download incompatible disables Install demo / Install full / Buy.
         itch_rec = {
@@ -400,9 +402,9 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         inst_status = c.page_status_view()
         self.assertEqual(inst_status["tone"], "bad")
         self.assertIn("graphics hardware", inst_status["status"])
-        self.assertIn("Update available (v2.0.0).", inst_status["detail"])
         self.assertNotIn("Play", inst_page["actions"])
         c.page_details = True
+        self.assertIn("Update available (v2.0.0).", c.page_status_view()["detail"])
         inst_details = c.page_view()
         self.assertIn("Update", inst_details["actions"])
         self.assertIn("Clear save data", inst_details["actions"])

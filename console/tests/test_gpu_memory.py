@@ -546,6 +546,11 @@ class SupervisorTests(unittest.TestCase):
                 captured_jail.update(kwargs)
                 self.proxy = None
                 self.child_pid = 7101
+                self.mesa_cache_dir = None
+                self.shader_cache_dir = None
+                self.web_cache_dir = None
+                self.xdg_cache_dir = None
+                self.cache_dirs = ()
 
             def build(self):
                 return ["/bin/true"], []
