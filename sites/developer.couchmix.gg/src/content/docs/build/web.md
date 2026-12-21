@@ -100,8 +100,9 @@ assets. The [multi-profile guide](/docs/build/multi-profile/#web-games)
 shows how to match controller slots to players, load avatar images,
 and keep player settings separate from family scores.
 
-In desktop browsers, check for `window.couchmix` at startup and let players use
-local guest slots when it is absent.
+In desktop browsers (or single-profile runs), check for
+`window.couchmix?.players` at startup and let players use local guest slots
+when it is absent.
 
 ## Save progress and load assets
 

@@ -495,6 +495,7 @@ class Game:
         self.play_once_request = self.play_once = False
         self.release_identity = None
         self.release_channel = None
+        self.form_factor = None
         self.dev_credential = self.dev_watch = None
         self.dev_expired = False
         self.quit_after_discovery = False
@@ -1329,6 +1330,8 @@ class Supervisor:
                                     "state": "failed", "got": 0, "total": 0})
             if game.data_path and initial is None:
                 initial = data_usage(game.data_path)
+            if not game.kill_reason:
+                game.form_factor = hardware.resolve_form_factor(self.device, drm_root=self.args.drm)
         except cartmanifest.Refused as exc:
             problem = (exc.reason, exc.detail)
         except ReleaseError as exc:
@@ -1459,12 +1462,58 @@ class Supervisor:
             extra_env["COUCHMIX_DEV_TRACE"] = "1"
         elif g.crash_trace:
             extra_env["COUCHMIX_CRASH_TRACE"] = "1"
-        if getattr(self, "vram_budget", 0) > 0:
-            extra_env.setdefault("COUCHMIX_VRAM_BUDGET", str(self.vram_budget))
-        extra_env.setdefault("COUCHMIX_GPU_TIER", str(self.hardware_profile.get("gpu_tier") or 1))
-        extra_env.setdefault("COUCHMIX_CPU_TIER", str(self.hardware_profile.get("cpu_tier") or 1))
-        extra_env.setdefault("COUCHMIX_PREFERRED_GRAPHICS", self.hardware_profile["preferred_graphics"])
-        extra_env.setdefault("COUCHMIX_MEMORY_MAX", str(self.mem_max))
+        vram_budget = getattr(self, "vram_budget", 0)
+        if "COUCHMIX_VRAM_BUDGET" in extra_env:
+            try:
+                parsed_vram = int(extra_env["COUCHMIX_VRAM_BUDGET"])
+                effective_vram_budget = parsed_vram if parsed_vram > 0 else 0
+            except ValueError:
+                effective_vram_budget = vram_budget
+        else:
+            effective_vram_budget = vram_budget
+            if vram_budget <= 0:
+                env.pop("COUCHMIX_VRAM_BUDGET", None)
+        if effective_vram_budget > 0:
+            extra_env["COUCHMIX_VRAM_BUDGET"] = str(effective_vram_budget)
+        else:
+            extra_env.pop("COUCHMIX_VRAM_BUDGET", None)
+
+        effective_mem_max = self.mem_max
+        if "COUCHMIX_MEMORY_MAX" in extra_env:
+            try:
+                parsed_mem = int(extra_env["COUCHMIX_MEMORY_MAX"])
+                if parsed_mem >= 0:
+                    effective_mem_max = parsed_mem
+            except ValueError:
+                pass
+
+        effective_profile = dict(self.hardware_profile or {})
+        for env_key, prof_key in (("COUCHMIX_GPU_TIER", "gpu_tier"), ("COUCHMIX_CPU_TIER", "cpu_tier")):
+            if env_key in extra_env:
+                try:
+                    parsed_tier = int(extra_env[env_key])
+                    if parsed_tier >= 1:
+                        effective_profile[prof_key] = parsed_tier
+                except ValueError:
+                    pass
+        if extra_env.get("COUCHMIX_PREFERRED_GRAPHICS") in ("gles", "vulkan"):
+            effective_profile["preferred_graphics"] = extra_env["COUCHMIX_PREFERRED_GRAPHICS"]
+
+        form_factor = (g.form_factor if getattr(g, "form_factor", None) is not None
+                       else hardware.resolve_form_factor(self.device, drm_root=self.args.drm, environ=env))
+        hardware_mode = "performance" if extra_env.get("COUCHMIX_HARDWARE_MODE") == "performance" else "default"
+        hardware_snapshot = hardware.game_snapshot(
+            effective_profile,
+            memory_max_bytes=effective_mem_max,
+            vram_budget_bytes=effective_vram_budget,
+            form_factor=form_factor,
+            mode=hardware_mode,
+        )
+        extra_env["COUCHMIX_GPU_TIER"] = str(hardware_snapshot["gpu_tier"])
+        extra_env["COUCHMIX_CPU_TIER"] = str(hardware_snapshot["cpu_tier"])
+        extra_env["COUCHMIX_HARDWARE_MODE"] = hardware_snapshot["mode"]
+        extra_env["COUCHMIX_PREFERRED_GRAPHICS"] = hardware_snapshot["graphics"]["preferred"]
+        extra_env["COUCHMIX_MEMORY_MAX"] = str(effective_mem_max)
         shared_cache = (g.shared_cache_path
                         or (str(self.library.store.shared_cache_dir(gid)) if gid and g.cache_path else None))
         jail_kwargs = {
@@ -1480,6 +1529,7 @@ class Supervisor:
             "data_dir": g.data_path,
             "network": g.internet,
             "web_runtime": g.web_runtime,
+            "hardware_snapshot": hardware_snapshot,
         }
         if g.stem and ((gid or "").startswith("dev:") or frame_trace_requested
                        or getattr(self.args, "frame_trace", False)):

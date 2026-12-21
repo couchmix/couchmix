@@ -25,7 +25,7 @@ function leaderboard() {
   for (const {name, slug, ms} of [...records.values()].sort((a, b) => a.ms - b.ms).slice(0, 8)) {
     const row = document.createElement('li')
     const img = new Image()
-    avatar(img, cm?.avatarUrl(slug))
+    avatar(img, cm?.avatarUrl?.(slug))
     const label = document.createElement('span')
     label.className = 'name'
     label.textContent = name
@@ -46,7 +46,7 @@ function join(player) {
   const slot = player.slot
   if (lanes.has(slot)) return
   const el = document.querySelector('template').content.firstElementChild.cloneNode(true)
-  const prefs = cm?.storage.forSlot(slot) // Guests have no personal storage.
+  const prefs = cm?.storage?.forSlot(slot) // Guests have no personal storage.
   const lane = {el, prefs, player, taps: 0, time: 0, changed: false}
   lanes.set(slot, lane)
   el.style.order = slot
@@ -102,7 +102,7 @@ function frame(now) {
 }
 
 async function start() {
-  if (cm) {
+  if (cm?.players) {
     try {
       const saved = JSON.parse(await cm.storage.shared.get('records')) || []
       for (const entry of saved) records.set(entry.id, entry)

@@ -98,14 +98,18 @@ for a complete game.
 
 ## Web games
 
-Ordinary browsers leave `window.couchmix` undefined. Check for it before using
-the API and fall back to temporary players with the Gamepad API.
+Ordinary browsers leave `window.couchmix` undefined, and single-profile web
+games receive `window.couchmix.hardware` without session fields (starting
+with web runtime v2). Check for `window.couchmix?.players` before using the
+session API and fall back to temporary players with the Gamepad API.
 
-For opted-in games the frozen object is available to the first page
-script. It exposes `version`, `generation`, `primaryProfile` and
-`players`. Each player has `slot`, `kind`, `id`, `name`, `avatar`,
-`avatarIndex` and `avatarUrl`. Match `slot` to `Gamepad.index`.
-There may be gaps in slot numbers.
+For opted-in games, `window.couchmix` adds `generation`, `primaryProfile`,
+`players`, `avatarUrl`, `addEventListener`, `removeEventListener`, and
+`storage` alongside `version` and `hardware`. Single-profile web games still
+receive `window.couchmix.version` and `window.couchmix.hardware`, so check
+`window.couchmix?.players` before reading session state. Each player has
+`slot`, `kind`, `id`, `name`, `avatar`, `avatarIndex` and `avatarUrl`. Match
+`slot` to `Gamepad.index`. There may be gaps in slot numbers.
 
 ```js
 const cm = window.couchmix
@@ -117,7 +121,7 @@ function readPlayers() {
   }
 }
 
-if (cm?.version === 1) {
+if (cm?.players) {
   readPlayers()
   cm.addEventListener("playerschange", readPlayers)
 }

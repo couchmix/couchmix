@@ -201,35 +201,131 @@ class SupervisorTests(unittest.TestCase):
                 res = sup.spawn_game(g)
                 self.assertTrue(res["ok"])
                 sup.find_game(g)
-            return sup, captured_jail_kwargs["extra_env"]
+            return sup, captured_jail_kwargs
 
-        # 1. Default --vram-budget auto with --memory-max 1024M -> 512 MiB, and oom_score_adj=300 on all 3 PIDs
-        _, extra_env = run_spawn(["--hardware-profile", '{"graphics":{"gles":"3.1"},"gpu_tier":4,"cpu_tier":3}'])
+        # 1. Default --vram-budget auto with --memory-max 1024M -> 512 MiB, hardware_snapshot, and oom_score_adj=300
+        _, jkw = run_spawn(["--hardware-profile",
+                            '{"arch":"arm64","memory_total_mb":4096,"graphics":{"gles":"3.1"},"gpu_tier":4,"cpu_tier":3,"details":{"cpu_cores":8,"max_texture_size":16384}}'])
+        extra_env = jkw["extra_env"]
+        snap = jkw["hardware_snapshot"]
         self.assertEqual(extra_env["COUCHMIX_MEMORY_MAX"], str(1024 << 20))
         self.assertEqual(extra_env["COUCHMIX_GPU_TIER"], "4")
         self.assertEqual(extra_env["COUCHMIX_CPU_TIER"], "3")
+        self.assertEqual(extra_env["COUCHMIX_HARDWARE_MODE"], "default")
         self.assertNotIn("COUCHMIX_HARDWARE_TIER", extra_env)
         self.assertEqual(extra_env["COUCHMIX_PREFERRED_GRAPHICS"], "gles")
         self.assertEqual(extra_env["COUCHMIX_VRAM_BUDGET"], str(512 << 20))
+        self.assertEqual(snap, {
+            "version": 1,
+            "gpu_tier": 4,
+            "cpu_tier": 3,
+            "memory": {"total_mb": 4096, "game_max_mb": 1024, "vram_budget_mb": 512},
+            "cpu": {"arch": "arm64", "cores": 8},
+            "graphics": {"preferred": "gles", "apis": {"gles": "3.1"}, "max_texture_size": 16384},
+            "form_factor": "tv",
+            "mode": "default",
+        })
         for pid in (7100, 7101, 7102):
             with open(os.path.join(self.proc_root, str(pid), "oom_score_adj")) as f:
                 self.assertEqual(f.read(), "300\n")
 
-        # 1b. Uncalibrated profile (None tiers) still exports tier 1 fallback env vars.
-        _, uncal_env = run_spawn(["--hardware-profile",
-                                  '{"graphics":{"gles":"3.1"},"gpu_tier":null,"cpu_tier":null,"bench_needed":true}'])
+        # 1b. Uncalibrated profile (None tiers) still exports tier 1 fallback env vars & snapshot.
+        _, uncal_kw = run_spawn(["--hardware-profile",
+                                 '{"graphics":{"gles":"3.1"},"gpu_tier":null,"cpu_tier":null,"bench_needed":true}'])
+        uncal_env = uncal_kw["extra_env"]
         self.assertEqual(uncal_env["COUCHMIX_GPU_TIER"], "1")
         self.assertEqual(uncal_env["COUCHMIX_CPU_TIER"], "1")
+        self.assertEqual((uncal_kw["hardware_snapshot"]["gpu_tier"], uncal_kw["hardware_snapshot"]["cpu_tier"]), (1, 1))
 
-        # 2. --game-env COUCHMIX_VRAM_BUDGET=... overrides --vram-budget auto
-        _, extra_env_override = run_spawn(["--game-env", "COUCHMIX_VRAM_BUDGET=134217728"])
-        self.assertEqual(extra_env_override["COUCHMIX_VRAM_BUDGET"], "134217728")
+        # 1c. Docked vs undocked handheld resolves form_factor hermetically (no WAYLAND_DISPLAY)
+        # and start_when_ready() resolves game.form_factor off self.lock.
+        drm_dir = os.path.join(self.root, "drm-handheld")
+        os.makedirs(os.path.join(drm_dir, "card0-DSI-1"))
+        os.makedirs(os.path.join(drm_dir, "card0-DP-1"))
+        with open(os.path.join(drm_dir, "card0-DSI-1", "status"), "w") as f:
+            f.write("connected\n")
+        with open(os.path.join(drm_dir, "card0-DSI-1", "enabled"), "w") as f:
+            f.write("enabled\n")
+        with open(os.path.join(drm_dir, "card0-DP-1", "status"), "w") as f:
+            f.write("disconnected\n")
+        with open(os.path.join(drm_dir, "card0-DP-1", "enabled"), "w") as f:
+            f.write("disabled\n")
+        handheld_profile = sup_mod.device_profile.profile_for("odin2portal")
+        clean_env = {k: v for k, v in os.environ.items() if k != "WAYLAND_DISPLAY"}
+        with mock.patch.dict(os.environ, clean_env, clear=True), \
+             mock.patch.object(sup_mod.device_profile, "load_profile", return_value=handheld_profile):
+            _, undocked_kw = run_spawn(["--drm", drm_dir])
+            self.assertEqual(undocked_kw["hardware_snapshot"]["form_factor"], "handheld")
+            with open(os.path.join(drm_dir, "card0-DP-1", "status"), "w") as f:
+                f.write("connected\n")
+            with open(os.path.join(drm_dir, "card0-DP-1", "enabled"), "w") as f:
+                f.write("enabled\n")
+            with open(os.path.join(drm_dir, "card0-DSI-1", "enabled"), "w") as f:
+                f.write("disabled\n")
+            _, docked_kw = run_spawn(["--drm", drm_dir])
+            self.assertEqual(docked_kw["hardware_snapshot"]["form_factor"], "tv")
 
-        # 3. --vram-budget 0 and --oom-score-adj 0 omit COUCHMIX_VRAM_BUDGET and skip /proc writes
+            # Verify start_when_ready resolves game.form_factor before calling start_game().
+            sup_swr = self.make_supervisor(["--drm", drm_dir, "--hardware-profile",
+                                            '{"graphics":{"gles":"3.1"},"gpu_tier":3,"cpu_tier":2}'])
+            game_dir = os.path.join(self.root, "swr-game")
+            os.makedirs(game_dir, exist_ok=True)
+            exe = os.path.join(game_dir, "play")
+            with open(exe, "w") as f:
+                f.write("#!/bin/sh\nexit 0\n")
+            os.chmod(exe, 0o755)
+            with open(os.path.join(game_dir, "couchmix.json"), "w") as f:
+                f.write('{"games":{"swr":{"exec":["play"]}}}')
+            g_swr = sup_swr.new_game(key="dev:swr", gid="dev:swr", profile="default", label="swr",
+                                     save_dir=os.path.join(self.root, "saves", "swr"),
+                                     cache_dir=os.path.join(self.root, "saves", "cache"),
+                                     tree=game_dir)
+            g_swr.pads_due = 0.0
+            g_swr.go.set()
+            sup_swr.game = g_swr
+            observed = {}
+            def fake_start_game(game):
+                observed["form_factor"] = game.form_factor
+                return {"ok": True}
+            with mock.patch.object(sup_swr, "start_game", side_effect=fake_start_game):
+                sup_swr.start_when_ready(g_swr, None, "swr")
+            self.assertEqual(observed["form_factor"], "tv")
+
+        # 2. --game-env overrides stay consistent between extra_env and hardware.json
+        _, override_kw = run_spawn([
+            "--game-env", "COUCHMIX_VRAM_BUDGET=134217728",
+            "--game-env", "COUCHMIX_GPU_TIER=2",
+            "--game-env", "COUCHMIX_CPU_TIER=1",
+            "--game-env", "COUCHMIX_PREFERRED_GRAPHICS=vulkan",
+            "--game-env", "COUCHMIX_MEMORY_MAX=536870912",
+            "--game-env", "COUCHMIX_HARDWARE_MODE=performance",
+        ])
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_VRAM_BUDGET"], "134217728")
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_GPU_TIER"], "2")
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_CPU_TIER"], "1")
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_PREFERRED_GRAPHICS"], "vulkan")
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_MEMORY_MAX"], "536870912")
+        self.assertEqual(override_kw["extra_env"]["COUCHMIX_HARDWARE_MODE"], "performance")
+        self.assertEqual(override_kw["hardware_snapshot"]["gpu_tier"], 2)
+        self.assertEqual(override_kw["hardware_snapshot"]["cpu_tier"], 1)
+        self.assertEqual(override_kw["hardware_snapshot"]["graphics"]["preferred"], "vulkan")
+        self.assertEqual(override_kw["hardware_snapshot"]["memory"]["game_max_mb"], 512)
+        self.assertEqual(override_kw["hardware_snapshot"]["memory"]["vram_budget_mb"], 128)
+        self.assertEqual(override_kw["hardware_snapshot"]["mode"], "performance")
+
+        # Non-integer COUCHMIX_VRAM_BUDGET falls back consistently in both env and snapshot.
+        _, bad_vram_kw = run_spawn(["--game-env", "COUCHMIX_VRAM_BUDGET=notanint"])
+        self.assertEqual(bad_vram_kw["extra_env"]["COUCHMIX_VRAM_BUDGET"], str(512 << 20))
+        self.assertEqual(bad_vram_kw["hardware_snapshot"]["memory"]["vram_budget_mb"], 512)
+
+        # 3. --vram-budget 0 and --oom-score-adj 0 omit COUCHMIX_VRAM_BUDGET (even if host env had it)
         for pid in (7100, 7101, 7102):
             os.remove(os.path.join(self.proc_root, str(pid), "oom_score_adj"))
-        _, extra_env_off = run_spawn(["--vram-budget", "0", "--oom-score-adj", "0"])
-        self.assertNotIn("COUCHMIX_VRAM_BUDGET", extra_env_off)
+        with mock.patch.dict(os.environ, {"COUCHMIX_VRAM_BUDGET": "999999999"}):
+            _, off_kw = run_spawn(["--vram-budget", "0", "--oom-score-adj", "0"])
+        self.assertNotIn("COUCHMIX_VRAM_BUDGET", off_kw["extra_env"])
+        self.assertNotIn("COUCHMIX_VRAM_BUDGET", off_kw["environ"])
+        self.assertIsNone(off_kw["hardware_snapshot"]["memory"]["vram_budget_mb"])
         for pid in (7100, 7101, 7102):
             self.assertFalse(os.path.exists(os.path.join(self.proc_root, str(pid), "oom_score_adj")))
 

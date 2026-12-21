@@ -96,6 +96,12 @@ class WebRuntime(unittest.TestCase):
         self.assertTrue(web_runtime.PREPARE_FILES <= web_runtime.REQUIRED)
         self.assertTrue(web_runtime.supports_sessions(None))
         self.assertTrue(web_runtime.supports_prepare(None))
+        # HARDWARE_FILES stays optional on v1 and is required for non-v1 runtimes.
+        self.assertIn("resources/app/hardware.cjs", web_runtime.HARDWARE_FILES)
+        if pins.RELEASE == "web-runtime-v1":
+            self.assertFalse(web_runtime.HARDWARE_FILES <= web_runtime.REQUIRED)
+        else:
+            self.assertTrue(web_runtime.HARDWARE_FILES <= web_runtime.REQUIRED)
 
     def test_bootstrap_once_and_repair_missing_file_on_reinstall(self):
         events = []

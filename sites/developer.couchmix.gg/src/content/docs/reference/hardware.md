@@ -82,25 +82,91 @@ you also require a specific native graphics API.
 
 ## Choose quality at launch
 
-Native games can read these environment variables at startup.
+Couchmix mounts a read-only JSON snapshot of the console’s capabilities at
+`/run/couchmix/hardware.json` (and sets `COUCHMIX_HARDWARE_FILE` to that path)
+for every native game. Starting with **web runtime v2**, the same frozen object
+is exposed on `window.couchmix.hardware` for both single-profile and
+multi-profile web games (older web runtimes and desktop browsers leave
+`window.couchmix?.hardware` undefined).
+
+```json title="/run/couchmix/hardware.json"
+{
+  "version": 1,
+  "gpu_tier": 3,
+  "cpu_tier": 2,
+  "memory": {
+    "total_mb": 8192,
+    "game_max_mb": 7680,
+    "vram_budget_mb": 3840
+  },
+  "cpu": {
+    "arch": "arm64",
+    "cores": 8
+  },
+  "graphics": {
+    "preferred": "vulkan",
+    "apis": {
+      "gles": "3.2",
+      "vulkan": "1.4"
+    },
+    "max_texture_size": 16384
+  },
+  "form_factor": "handheld",
+  "mode": "default"
+}
+```
+
+- **`gpu_tier` / `cpu_tier`** — Positive integers (`1` upward) on independent
+  ladders for choosing initial graphics and simulation presets. Both fall back
+  to `1` if the console has not been benchmarked yet.
+- **`memory`** — Total console RAM (`total_mb`, or `null` if unavailable),
+  game cgroup allowance (`game_max_mb`), and clamped Vulkan heap budget
+  (`vram_budget_mb`, or `null` when disabled), all in MiB.
+- **`cpu` / `graphics`** — Architecture, logical core count, preferred native
+  renderer (`gles` or `vulkan`), detected native graphics API versions (`apis`,
+  or `{}` if the startup probe failed), and `max_texture_size` (`null` if
+  unavailable — guard against `null` before passing to `Math.min`). For web
+  games, `graphics.preferred` and `graphics.apis` describe the console’s native
+  graphics stack; web games still render through WebGL2.
+- **`form_factor`** — `"handheld"` when launching onto an internal handheld
+  panel, or `"tv"` on TV consoles and docked handhelds. Use it for UI font
+  scale and HUD margins.
+- **`mode`** — `"default"` or `"performance"`. When `"performance"` is set, the
+  platform has already applied any resolution cap; reduce non-resolution costs
+  (shadows, LOD, post-FX, particles) instead of double-downscaling resolution
+  on top of the window size Wayland gives you.
+
+Web games can read the same fields directly from `window.couchmix?.hardware`:
+
+```js
+const hw = window.couchmix?.hardware
+const shadows = hw && hw.gpu_tier >= 3 && hw.mode !== "performance"
+```
+
+Flat environment variables are also exported for shell wrappers and minimal
+native games:
 
 | Variable | Value |
 | --- | --- |
+| `COUCHMIX_HARDWARE_FILE` | Path to the read-only hardware JSON snapshot (`/run/couchmix/hardware.json`) |
 | `COUCHMIX_GPU_TIER` | Detected GPU tier integer (`1` upward) |
 | `COUCHMIX_CPU_TIER` | Detected CPU tier integer (`1` upward) |
+| `COUCHMIX_HARDWARE_MODE` | `"default"` or `"performance"` |
 | `COUCHMIX_PREFERRED_GRAPHICS` | Preferred renderer, `gles` or `vulkan` |
 | `COUCHMIX_MEMORY_MAX` | Total game memory limit in bytes |
 | `COUCHMIX_VRAM_BUDGET` | Vulkan heap budget in bytes, when enabled |
 
-Use `COUCHMIX_GPU_TIER` and `COUCHMIX_CPU_TIER` to choose initial settings,
-then check that the renderer supports the features you use. For example, start
-with smaller textures and fewer shadows on GPU tier 1 devices.
+Use `hardware.json` (or `window.couchmix.hardware`) for startup choices that
+are expensive to swap mid-frame — initial visual presets, simulation density,
+texture mip caps, and handheld vs. TV UI scale — and combine them with
+closed-loop frame timing (dynamic resolution or adaptive LOD) to handle scene
+spikes and sustained thermal throttling at runtime.
 
 The console normally keeps 512 MiB of system memory for itself. GPU buffers
 count toward the game’s limit. The default Vulkan budget is half the game
-limit and comes out of that same allowance. Read `COUCHMIX_MEMORY_MAX`
-for the actual budget, since two devices with the same GPU can have
-different amounts of memory.
+limit and comes out of that same allowance. Read `memory.game_max_mb` or
+`COUCHMIX_MEMORY_MAX` for the actual budget, since two devices with the same
+GPU can have different amounts of memory.
 
 ## Measure on the device
 

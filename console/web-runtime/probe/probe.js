@@ -15,7 +15,8 @@ function failure(message) {
 
 log('start', {origin: location.origin, crossOriginIsolated,
     sharedMemory: typeof SharedArrayBuffer === 'function',
-    nodeGlobals: typeof process !== 'undefined' || typeof require !== 'undefined'});
+    nodeGlobals: typeof process !== 'undefined' || typeof require !== 'undefined',
+    hardware: window.couchmix?.hardware ?? null});
 if (!crossOriginIsolated) failure('Missing cross-origin isolation');
 window.addEventListener('error', e => failure(e.message));
 window.addEventListener('unhandledrejection', e => failure(e.reason));
@@ -32,7 +33,7 @@ async function probePlayers() {
     await Promise.all([storage.shared, ...areas].map(area => area.set(key, token)));
     log('players', {generation, count: players.length, oldShared, previous, token});
 }
-if (window.couchmix) {
+if (window.couchmix?.players) {
     window.couchmix.addEventListener('playerschange', probePlayers);
     probePlayers();
 }

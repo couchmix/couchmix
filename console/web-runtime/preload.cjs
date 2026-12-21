@@ -114,14 +114,28 @@ ipcRenderer.on('pad', (_event, state) => update(state))
 
 // Keep the getters in the page world. Copying a live object across the
 // context bridge would freeze its initial generation for the entire run.
-function installSession({session, slugs}, request) {
-  const listeners = new Set()
+function installCouchmix(sessionInit, hardware, request) {
+  // Top-level window.couchmix bridge contract version. Individual namespaces
+  // (e.g. hardware.version) carry their own schema version independently.
+  const BRIDGE_VERSION = 1
   const freeze = value => {
     for (const item of Object.values(value)) {
       if (item && (typeof item === 'object' || typeof item === 'function')) freeze(item)
     }
     return Object.freeze(value)
   }
+  const frozenHardware = hardware ? freeze(hardware) : null
+  if (!sessionInit) {
+    Object.defineProperty(window, 'couchmix', {
+      value: freeze({
+        version: BRIDGE_VERSION,
+        hardware: frozenHardware,
+      }),
+    })
+    return null
+  }
+  const {session, slugs} = sessionInit
+  const listeners = new Set()
   let current = freeze(session)
   const areas = new Map()
   function area(id) {
@@ -137,7 +151,7 @@ function installSession({session, slugs}, request) {
   function forProfile(id) {
     return typeof id === 'string' && current.players.some(p => p.id === id) ? area(id) : null
   }
-  Object.defineProperty(window, 'couchmix', {value: freeze({
+  const api = {
     version: current.version,
     primaryProfile: current.primaryProfile,
     get generation() { return current.generation },
@@ -154,7 +168,9 @@ function installSession({session, slugs}, request) {
       forProfile,
       forSlot: slot => forProfile(current.players.find(p => p.slot === slot)?.id),
     },
-  })})
+  }
+  if (frozenHardware) api.hardware = frozenHardware
+  Object.defineProperty(window, 'couchmix', {value: freeze(api)})
   return next => {
     if (next.generation <= current.generation) return
     current = freeze(next)
@@ -164,14 +180,21 @@ function installSession({session, slugs}, request) {
   }
 }
 
-if (process.isMainFrame && process.argv.includes('--couchmix-session')) {
-  const initial = ipcRenderer.sendSync('couchmix:session')
-  if (initial) {
+if (process.isMainFrame) {
+  const initialSession = process.argv.includes('--couchmix-session')
+    ? ipcRenderer.sendSync('couchmix:session') : null
+  const initialHardware = process.argv.includes('--couchmix-hardware')
+    ? ipcRenderer.sendSync('couchmix:hardware') : null
+  if (initialSession || initialHardware) {
     const changed = contextBridge.executeInMainWorld({
-      func: installSession,
-      args: [initial, (...args) => ipcRenderer.invoke('couchmix:storage', ...args)],
+      func: installCouchmix,
+      args: [
+        initialSession,
+        initialHardware,
+        initialSession ? (...args) => ipcRenderer.invoke('couchmix:storage', ...args) : null,
+      ],
     })
-    ipcRenderer.on('couchmix:players', (_event, snapshot) => changed(snapshot))
+    if (changed) ipcRenderer.on('couchmix:players', (_event, snapshot) => changed(snapshot))
   }
 }
 

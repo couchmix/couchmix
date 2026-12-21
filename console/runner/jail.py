@@ -50,6 +50,7 @@ SHM_BYTES = 256 << 20
 RUN_BYTES = 16 << 20
 GUEST_SAVE_BYTES = 64 << 20
 JAIL_SESSION = "/run/couchmix/session"
+JAIL_HARDWARE = "/run/couchmix/hardware.json"
 AVATAR_PLACES = (
     "/opt/couchmix/launcher/assets/avatars",
     os.path.expanduser("~/couchmix-launcher/assets/avatars"),
@@ -272,7 +273,7 @@ class Jail:
                  die_with_parent=True, cache_dir=None, shared_cache_dir=None, allow_software_gpu=None,
                  network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
                  shared_save_dir=None, player_saves=None, session=None, avatars_dir=None,
-                 prepare=False, frame_trace_path=None):
+                 prepare=False, frame_trace_path=None, hardware_snapshot=None):
         self.root = os.path.abspath(root)
         self.prepare = bool(prepare)
         self.save_dir = os.path.abspath(save_dir) if save_dir else None
@@ -331,12 +332,15 @@ class Jail:
         self.pass_prefixes = PASS_PREFIXES + tuple(gpu_prefixes)
         self.fullscreen = fullscreen
         self.frame_trace_path = os.path.abspath(frame_trace_path) if frame_trace_path else None
+        self.hardware_snapshot = dict(hardware_snapshot) if isinstance(hardware_snapshot, dict) else None
+        self.hardware_fd = None
         self.environ = dict(os.environ if environ is None else environ)
         self.allow_software_gpu = (hardware.software_gpu_allowed(self.environ) if allow_software_gpu is None
                                    else allow_software_gpu)
         self.extra_env = dict(extra_env or {})
         for name in ("COUCHMIX_SESSION_FILE", "COUCHMIX_SHARED_SAVE_DIR",
-                     "COUCHMIX_SHADER_CACHE_DIR", "COUCHMIX_PREPARE_SHADERS"):
+                     "COUCHMIX_SHADER_CACHE_DIR", "COUCHMIX_PREPARE_SHADERS",
+                     "COUCHMIX_HARDWARE_FILE"):
             self.extra_env.pop(name, None)
         budget = self.extra_env.get("COUCHMIX_VRAM_BUDGET", self.environ.get("COUCHMIX_VRAM_BUDGET"))
         self.vram_layer = find_vram_layer() if budget and budget != "0" else None
@@ -406,6 +410,8 @@ class Jail:
         if self.man.multi_profile and not self.prepare:
             e["COUCHMIX_SHARED_SAVE_DIR"] = "/shared"
             e["COUCHMIX_SESSION_FILE"] = JAIL_SESSION + "/session.json"
+        if self.hardware_snapshot is not None:
+            e["COUCHMIX_HARDWARE_FILE"] = JAIL_HARDWARE
         if self.shim:
             e["LD_PRELOAD"] = JAIL_SHIM
         if self.mesa_cache_dir:
@@ -548,6 +554,8 @@ class Jail:
             a += ["--ro-bind", self.session_dir, JAIL_SESSION]
             if self.avatars_dir:
                 a += ["--ro-bind-try", self.avatars_dir, "/run/couchmix/avatars"]
+        if self.hardware_fd is not None:
+            a += ["--perms", "0444", "--ro-bind-data", str(self.hardware_fd), JAIL_HARDWARE]
         way = self.wayland_socket()
         if way:
             a += ["--ro-bind", way, f"{rt}/wayland-0"]
@@ -641,6 +649,10 @@ class Jail:
         self.fds.append(pw)
         gr = _memfd("couchmix-group", group)
         self.fds.append(gr)
+        if self.hardware_snapshot is not None:
+            hw_bytes = (json.dumps(self.hardware_snapshot, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+            self.hardware_fd = _memfd("couchmix-hardware", hw_bytes)
+            self.fds.append(self.hardware_fd)
         self.info_r, info_w = os.pipe()
         self.fds.append(info_w)
         if self.network:

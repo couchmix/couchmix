@@ -22,6 +22,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 GRAPHICS_APIS = {"gles": "OpenGL ES", "gl": "OpenGL", "vulkan": "Vulkan"}
 MEMORY_RESERVE = 512 << 20
 MEMORY_MAX_FALLBACK = 3584 << 20
+HARDWARE_SNAPSHOT_VERSION = 1
+INTERNAL_CONNECTORS = ("DSI-", "eDP-", "LVDS-")
+DRM_CONNECTOR_RE = re.compile(r"^card\d+-(.+)$")
 
 BENCH_VERSION = 1
 BENCH_INNER_TIMEOUT_S = 35
@@ -613,6 +616,169 @@ def evaluate(requirements, profile):
         return {**base, "status": "below_best", "warnings": [msg]}
 
     return base
+
+
+def _is_internal_connector(name):
+    return isinstance(name, str) and name.startswith(INTERNAL_CONNECTORS)
+
+
+def resolve_form_factor(device_profile, *, drm_root="/sys/class/drm", environ=None,
+                        run=subprocess.run):
+    """Resolve the active launch form factor: 'handheld' or 'tv'.
+
+    Returns 'handheld' when the board's profile is 'handheld' and the active
+    output is an internal panel (DSI-/eDP-/LVDS-), or when no compositor or
+    DRM connectors can be read on a handheld board. A docked handheld
+    outputting to HDMI/DP reports 'tv'; TV consoles always report 'tv'.
+    """
+    if not isinstance(device_profile, dict) or device_profile.get("form_factor") != "handheld":
+        return "tv"
+
+    env = os.environ if environ is None else environ
+    if env.get("WAYLAND_DISPLAY") and run is not None:
+        try:
+            proc = run(["wlr-randr", "--json"], capture_output=True, text=True,
+                       timeout=1.5, env=env)
+            if proc.returncode == 0 and proc.stdout:
+                outputs = json.loads(proc.stdout)
+                if isinstance(outputs, list):
+                    enabled_internal = False
+                    enabled_external = False
+                    for item in outputs:
+                        if not isinstance(item, dict) or not item.get("enabled"):
+                            continue
+                        name = item.get("name")
+                        if not isinstance(name, str) or not name:
+                            continue
+                        if name.lower().startswith(("headless-", "writeback-")):
+                            continue
+                        if _is_internal_connector(name):
+                            enabled_internal = True
+                        else:
+                            enabled_external = True
+                    if enabled_external:
+                        return "tv"
+                    if enabled_internal:
+                        return "handheld"
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+
+    if drm_root:
+        try:
+            entries = sorted(os.listdir(drm_root))
+        except OSError:
+            entries = []
+        enabled_internal = False
+        enabled_external = False
+        connected_internal = False
+        connected_external = False
+        for entry in entries:
+            m = DRM_CONNECTOR_RE.match(entry)
+            if not m:
+                continue
+            conn = m.group(1)
+            if conn.lower().startswith("writeback"):
+                continue
+            base_dir = os.path.join(drm_root, entry)
+            try:
+                status = Path(base_dir, "status").read_text(encoding="utf-8").strip()
+            except OSError:
+                continue
+            if status != "connected":
+                continue
+            internal = _is_internal_connector(conn)
+            if internal:
+                connected_internal = True
+            else:
+                connected_external = True
+            try:
+                en = Path(base_dir, "enabled").read_text(encoding="utf-8").strip()
+            except OSError:
+                en = ""
+            if en == "enabled":
+                if internal:
+                    enabled_internal = True
+                else:
+                    enabled_external = True
+        if enabled_external:
+            return "tv"
+        if enabled_internal:
+            return "handheld"
+        if connected_external:
+            return "tv"
+        if connected_internal:
+            return "handheld"
+
+    return "handheld"
+
+
+def game_snapshot(profile, *, memory_max_bytes=None, vram_budget_bytes=0,
+                  form_factor="tv", mode="default"):
+    """Build the immutable /run/couchmix/hardware.json contract for a launched game.
+
+    Exposes only stable v1 capability fields — never raw benchmark scores,
+    renderer/CPU model strings, hardware fingerprints, or memory.unified.
+    """
+    prof = profile if isinstance(profile, dict) else {}
+    details = prof.get("details") if isinstance(prof.get("details"), dict) else {}
+
+    raw_gpu = prof.get("gpu_tier")
+    raw_cpu = prof.get("cpu_tier")
+    gpu_tier = raw_gpu if type(raw_gpu) is int and raw_gpu >= 1 else 1
+    cpu_tier = raw_cpu if type(raw_cpu) is int and raw_cpu >= 1 else 1
+
+    raw_total = prof.get("memory_total_mb")
+    total_mb = raw_total if type(raw_total) is int and raw_total >= 0 else None
+    if type(memory_max_bytes) is int and memory_max_bytes >= 0:
+        game_max_mb = memory_max_bytes >> 20
+    else:
+        raw_max = prof.get("memory_max_mb")
+        game_max_mb = raw_max if type(raw_max) is int and raw_max >= 0 else 0
+    if type(vram_budget_bytes) is int and vram_budget_bytes > 0:
+        vram_budget_mb = vram_budget_bytes >> 20
+    else:
+        vram_budget_mb = None
+
+    arch = prof.get("arch")
+    if not isinstance(arch, str) or not arch:
+        arch = load_profile()["arch"]
+    cores = details.get("cpu_cores")
+    if type(cores) is not int or cores < 1:
+        cores = os.cpu_count() or 1
+
+    preferred = prof.get("preferred_graphics")
+    if preferred not in ("gles", "vulkan"):
+        preferred = "gles"
+    raw_apis = prof.get("graphics") if isinstance(prof.get("graphics"), dict) else {}
+    apis = {
+        k: v for k, v in sorted(raw_apis.items())
+        if isinstance(k, str) and re.fullmatch(r"[a-z][a-z0-9_]*", k)
+        and isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+", v)
+    }
+    max_tex = details.get("max_texture_size")
+    max_texture_size = max_tex if type(max_tex) is int and max_tex > 0 else None
+
+    return {
+        "version": HARDWARE_SNAPSHOT_VERSION,
+        "gpu_tier": gpu_tier,
+        "cpu_tier": cpu_tier,
+        "memory": {
+            "total_mb": total_mb,
+            "game_max_mb": game_max_mb,
+            "vram_budget_mb": vram_budget_mb,
+        },
+        "cpu": {
+            "arch": arch,
+            "cores": cores,
+        },
+        "graphics": {
+            "preferred": preferred,
+            "apis": apis,
+            "max_texture_size": max_texture_size,
+        },
+        "form_factor": "handheld" if form_factor == "handheld" else "tv",
+        "mode": "performance" if mode == "performance" else "default",
+    }
 
 
 def probe(allow_software=False, memory_max_mb=None, *, home=None, cache_path=None,

@@ -459,6 +459,118 @@ class GraphicsProbe(unittest.TestCase):
             with self.assertRaises(ProcessLookupError):
                 os.kill(child_pid, 0)
 
+    def test_resolve_form_factor_tv_vs_handheld_docked_and_undocked(self):
+        import json as _json
+        import tempfile
+
+        tv_dev = {"board": "opi6", "form_factor": "tv"}
+        handheld_dev = {"board": "odin2portal", "form_factor": "handheld"}
+
+        # TV consoles always return "tv" without running wlr-randr.
+        called = mock.Mock()
+        self.assertEqual(hardware.resolve_form_factor(tv_dev, environ={"WAYLAND_DISPLAY": "wayland-0"}, run=called), "tv")
+        called.assert_not_called()
+
+        # Undocked handheld via wlr-randr (internal DSI-1 enabled).
+        undocked_out = _json.dumps([{"name": "DSI-1", "enabled": True}])
+        self.assertEqual(
+            hardware.resolve_form_factor(
+                handheld_dev,
+                environ={"WAYLAND_DISPLAY": "wayland-0"},
+                run=mock.Mock(return_value=mock.Mock(returncode=0, stdout=undocked_out)),
+            ),
+            "handheld",
+        )
+
+        # Docked handheld via wlr-randr (external DP-1 enabled, DSI-1 disabled).
+        docked_out = _json.dumps([{"name": "DSI-1", "enabled": False}, {"name": "DP-1", "enabled": True}])
+        self.assertEqual(
+            hardware.resolve_form_factor(
+                handheld_dev,
+                environ={"WAYLAND_DISPLAY": "wayland-0"},
+                run=mock.Mock(return_value=mock.Mock(returncode=0, stdout=docked_out)),
+            ),
+            "tv",
+        )
+
+        # Fallback to DRM sysfs when wlr-randr is absent: undocked vs docked vs disabled external.
+        with tempfile.TemporaryDirectory() as tmp:
+            drm = Path(tmp)
+            (drm / "card0-DSI-1").mkdir()
+            (drm / "card0-DSI-1/status").write_text("connected\n")
+            (drm / "card0-DSI-1/enabled").write_text("enabled\n")
+            (drm / "card0-DP-1").mkdir()
+            (drm / "card0-DP-1/status").write_text("disconnected\n")
+            (drm / "card0-DP-1/enabled").write_text("disabled\n")
+            self.assertEqual(hardware.resolve_form_factor(handheld_dev, drm_root=str(drm), environ={}), "handheld")
+
+            # Docked: DP-1 connected and enabled, DSI-1 disabled.
+            (drm / "card0-DP-1/status").write_text("connected\n")
+            (drm / "card0-DP-1/enabled").write_text("enabled\n")
+            (drm / "card0-DSI-1/enabled").write_text("disabled\n")
+            self.assertEqual(hardware.resolve_form_factor(handheld_dev, drm_root=str(drm), environ={}), "tv")
+
+            # External cable plugged in but disabled while internal panel is active -> handheld.
+            (drm / "card0-DP-1/enabled").write_text("disabled\n")
+            (drm / "card0-DSI-1/enabled").write_text("enabled\n")
+            self.assertEqual(hardware.resolve_form_factor(handheld_dev, drm_root=str(drm), environ={}), "handheld")
+
+        # No wlr-randr and empty drm_root on handheld defaults to handheld.
+        self.assertEqual(hardware.resolve_form_factor(handheld_dev, drm_root="", environ={}), "handheld")
+
+    def test_game_snapshot_schema_defaults_and_privacy(self):
+        profile = {
+            "arch": "arm64",
+            "memory_total_mb": 8192,
+            "memory_max_mb": 7680,
+            "graphics": {"gles": "3.2", "vulkan": "1.4"},
+            "preferred_graphics": "vulkan",
+            "gpu_tier": 3,
+            "cpu_tier": 2,
+            "bench_fingerprint": "secret-fp",
+            "bench": {"gpu": {"best_mpix_s": 1716.8}},
+            "details": {
+                "gl_renderer": "Mali-G720 MC10 (Panfrost)",
+                "vulkan_device": "Mali-G720 MC10",
+                "cpu_model": "CIX P1",
+                "cpu_cores": 12,
+                "max_texture_size": 16384,
+            },
+        }
+        snap = hardware.game_snapshot(
+            profile,
+            memory_max_bytes=7680 << 20,
+            vram_budget_bytes=3840 << 20,
+            form_factor="handheld",
+            mode="performance",
+        )
+        self.assertEqual(snap, {
+            "version": 1,
+            "gpu_tier": 3,
+            "cpu_tier": 2,
+            "memory": {"total_mb": 8192, "game_max_mb": 7680, "vram_budget_mb": 3840},
+            "cpu": {"arch": "arm64", "cores": 12},
+            "graphics": {"preferred": "vulkan", "apis": {"gles": "3.2", "vulkan": "1.4"}, "max_texture_size": 16384},
+            "form_factor": "handheld",
+            "mode": "performance",
+        })
+        self.assertNotIn("unified", snap["memory"])
+        self.assertNotIn("bench", snap)
+        self.assertNotIn("bench_fingerprint", snap)
+        self.assertNotIn("details", snap)
+
+        # Unmeasured tiers default to 1; disabled VRAM budget maps to None.
+        unmeasured = hardware.game_snapshot(
+            {"arch": "amd64", "memory_total_mb": 4096, "graphics": {"gles": "3.1"},
+             "preferred_graphics": "gles", "gpu_tier": None, "cpu_tier": None, "details": {"cpu_cores": 4}},
+            memory_max_bytes=3584 << 20,
+            vram_budget_bytes=0,
+        )
+        self.assertEqual((unmeasured["gpu_tier"], unmeasured["cpu_tier"]), (1, 1))
+        self.assertIsNone(unmeasured["memory"]["vram_budget_mb"])
+        self.assertEqual(unmeasured["form_factor"], "tv")
+        self.assertEqual(unmeasured["mode"], "default")
+
     def test_software_overrides_and_icd_mask(self):
         for env in ({"WLR_RENDERER": "pixman"}, {"WLR_BACKENDS": "headless"}, {"LIBGL_ALWAYS_SOFTWARE": "1"},
                     {"COUCHMIX_ALLOW_SOFTWARE_GPU": "1"}):

@@ -1000,6 +1000,75 @@ Path("/shared/results").touch()
                     self.assertEqual((player_saves["leo"] / "webdata/prefs").exists(), bool(primary))
 
     @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
+    def test_hardware_snapshot_mounted_read_only_in_sandbox(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "game"
+            save = root / "save"
+            game.mkdir()
+            save.mkdir()
+            script = game / "play"
+            script.write_text("""#!/usr/bin/python3
+import json, os, stat
+from pathlib import Path
+
+hw_path = Path(os.environ["COUCHMIX_HARDWARE_FILE"])
+assert str(hw_path) == "/run/couchmix/hardware.json", str(hw_path)
+assert stat.S_IMODE(hw_path.stat().st_mode) == 0o444
+data = json.loads(hw_path.read_text(encoding="utf-8"))
+assert data["version"] == 1
+assert data["gpu_tier"] == 3 and data["cpu_tier"] == 2
+assert data["memory"] == {"total_mb": 8192, "game_max_mb": 7680, "vram_budget_mb": 3840}
+assert "unified" not in data["memory"]
+assert data["form_factor"] == "handheld"
+assert data["mode"] == "default"
+assert os.environ["COUCHMIX_GPU_TIER"] == "3"
+assert os.environ["COUCHMIX_CPU_TIER"] == "2"
+assert os.environ["COUCHMIX_HARDWARE_MODE"] == "default"
+
+for action in (lambda: hw_path.write_text("tamper"), lambda: hw_path.unlink()):
+    try:
+        action()
+    except OSError:
+        pass
+    else:
+        raise AssertionError("hardware.json must be read-only and immutable")
+""")
+            script.chmod(0o755)
+            (game / "couchmix.json").write_text(json.dumps({"games": {"probe": {"exec": ["play"]}}}))
+            snap = {
+                "version": 1,
+                "gpu_tier": 3,
+                "cpu_tier": 2,
+                "memory": {"total_mb": 8192, "game_max_mb": 7680, "vram_budget_mb": 3840},
+                "cpu": {"arch": "arm64", "cores": 8},
+                "graphics": {"preferred": "vulkan", "apis": {"gles": "3.2", "vulkan": "1.4"}, "max_texture_size": 16384},
+                "form_factor": "handheld",
+                "mode": "default",
+            }
+            j = jail.Jail(
+                game,
+                root / "save",
+                manifest.load_tree(game),
+                environ={"XDG_RUNTIME_DIR": tmp},
+                extra_env={
+                    "COUCHMIX_HARDWARE_FILE": "/tmp/forged.json",
+                    "COUCHMIX_GPU_TIER": "3",
+                    "COUCHMIX_CPU_TIER": "2",
+                    "COUCHMIX_HARDWARE_MODE": "default",
+                },
+                dri=[],
+                hardware_snapshot=snap,
+            )
+            try:
+                argv, fds = j.build()
+                result = subprocess.run(argv, pass_fds=fds, text=True, capture_output=True, timeout=10)
+                j.close()
+                self.assertEqual(result.returncode, 0, result.stderr)
+            finally:
+                j.release()
+
+    @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
     def test_launch_script_in_the_game_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             script = os.path.join(tmp, "play")

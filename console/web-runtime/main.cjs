@@ -5,6 +5,7 @@ const {origin, serve, sameOrigin} = require('./server.cjs')
 const startPads = require('./pads.cjs')
 const GameSession = require('./session.cjs')
 const {attachPrepare, parseArgs} = require('./prepare.cjs')
+const {loadHardware, attachHardware} = require('./hardware.cjs')
 
 const profile = '/save/webdata'
 fs.mkdirSync(profile, {recursive: true})
@@ -15,7 +16,7 @@ app.setName(process.argv.slice(1, -1).includes('--prepare') ? 'couchmix-prepare'
 process.noAsar = true
 
 let closing = false
-let window, server, stopPads, game
+let window, server, stopPads, game, hardware
 let drained = false
 function shutdown(event, failed = false) {
   if (drained) return
@@ -56,6 +57,9 @@ async function start() {
   if (!prepare && process.env.COUCHMIX_SESSION_FILE) {
     game = new GameSession(process.env.COUCHMIX_SESSION_FILE)
   }
+  if (process.env.COUCHMIX_HARDWARE_FILE) {
+    hardware = loadHardware(process.env.COUCHMIX_HARDWARE_FILE)
+  }
   server = await serve('/app', game?.avatars)
   const ses = session.defaultSession
   ses.setCodeCachePath(path.join(process.env.XDG_CACHE_HOME, 'code'))
@@ -66,6 +70,7 @@ async function start() {
   const extraArgs = []
   if (prepare) extraArgs.push('--couchmix-prepare')
   else if (game) extraArgs.push('--couchmix-session')
+  if (hardware) extraArgs.push('--couchmix-hardware')
   window = new BrowserWindow({
     frame: false, fullscreen: true, backgroundColor: '#000000',
     webPreferences: {
@@ -109,6 +114,7 @@ async function start() {
     if (!graphicsCheck) graphicsCheck = checkGraphics(page)
     return graphicsCheck
   }
+  if (hardware) attachHardware(page, hardware)
   if (prepare) {
     attachPrepare(page, {
       onDone: () => ensureGraphics().then(() => { if (!closing) app.quit() }, fail),

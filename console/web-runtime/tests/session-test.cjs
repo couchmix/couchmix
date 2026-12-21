@@ -8,6 +8,7 @@ const http = require('node:http')
 const {EventEmitter, once} = require('node:events')
 const startPads = require('./pads.cjs')
 const GameSession = require('./session.cjs')
+const {loadHardware, attachHardware} = require('./hardware.cjs')
 const {handler} = require('./server.cjs')
 
 module.exports = async function testSessions(fail) {
@@ -31,11 +32,20 @@ module.exports = async function testSessions(fail) {
   const root = fs.mkdtempSync(path.join(__dirname, 'session-'))
   const app = path.join(root, 'app')
   const file = path.join(root, 'session.json')
+  const hwFile = path.join(root, 'hardware.json')
   const avatars = path.join(root, 'avatars')
   fs.mkdirSync(app)
   fs.mkdirSync(avatars)
   fs.copyFileSync(path.join(__dirname, 'fox.png'), path.join(avatars, 'fox.png'))
   fs.cpSync(path.join(__dirname, 'time-trial-web'), path.join(app, 'race'), {recursive: true})
+  fs.writeFileSync(hwFile, JSON.stringify({
+    version: 1, gpu_tier: 3, cpu_tier: 2,
+    memory: {total_mb: 8192, game_max_mb: 7680, vram_budget_mb: 3840},
+    cpu: {arch: 'arm64', cores: 8},
+    graphics: {preferred: 'vulkan', apis: {gles: '3.2', vulkan: '1.4'}, max_texture_size: 16384},
+    form_factor: 'handheld', mode: 'default',
+  }))
+  const hwSnapshot = loadHardware(hwFile)
   fs.writeFileSync(path.join(app, 'index.html'), `<script>
     const cm = window.couchmix
     const seen = [cm.generation]
@@ -64,20 +74,23 @@ module.exports = async function testSessions(fail) {
     fs.renameSync(file + '.tmp', file)
   }
 
-  async function launch(players, test, {usePads = false, entry = ''} = {}) {
+  async function launch(players, test, {usePads = false, entry = '', withHardware = true} = {}) {
     publish(players)
     const game = new GameSession(file, {avatars, shared: path.join(root, 'shared'), profiles: path.join(root, 'saves')})
+    const args = ['--couchmix-session']
+    if (withHardware) args.push('--couchmix-hardware')
     const window = new BrowserWindow({
       show: Boolean(entry),
       webPreferences: {
         preload: path.join(__dirname, 'preload.cjs'),
         contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
-        additionalArguments: ['--couchmix-session'],
+        additionalArguments: args,
       },
     })
     const page = window.webContents
     page.on('preload-error', (e, file, error) => fail(error))
     game.attach(page, fail)
+    if (withHardware) attachHardware(page, hwSnapshot)
     const stop = usePads && startPads(page, fail, game)
     try {
       await page.loadURL(url + entry)
@@ -92,9 +105,11 @@ module.exports = async function testSessions(fail) {
   await launch([p1, guest], async (run, game) => {
     assert.deepEqual(await run(`[
       cm.version, cm.primaryProfile, cm.players.map(p => p.id), cm.storage.forSlot(1), cm.storage.forProfile('p2'),
-      [cm, cm.players, cm.players[0], cm.storage, cm.storage.shared, cm.storage.forSlot(3)].every(Object.isFrozen),
+      [cm, cm.players, cm.players[0], cm.storage, cm.storage.shared, cm.storage.forSlot(3),
+       cm.hardware, cm.hardware.memory, cm.hardware.graphics.apis].every(Object.isFrozen),
+      cm.hardware.gpu_tier, cm.hardware.form_factor,
       typeof process, typeof require, typeof ipcRenderer, crossOriginIsolated, cm.avatarUrl('../fox')
-    ]`), [1, 'p1', ['p1', null], null, null, true, 'undefined', 'undefined', 'undefined', true, null])
+    ]`), [1, 'p1', ['p1', null], null, null, true, 3, 'handheld', 'undefined', 'undefined', 'undefined', true, null])
     assert.equal(await run(`(async () => {
       const frame = document.createElement('iframe')
       const loaded = new Promise(resolve => { frame.onload = resolve })
@@ -174,6 +189,31 @@ module.exports = async function testSessions(fail) {
       return [...document.querySelectorAll('.driver .name')].map(el => el.textContent)
     })()`), ['Chris', 'Leo'])
   }, race)
+  // Single-profile web game (no --couchmix-session) still gets frozen window.couchmix.hardware.
+  const soloWin = new BrowserWindow({
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false,
+      additionalArguments: ['--couchmix-hardware'],
+    },
+  })
+  const soloPage = soloWin.webContents
+  soloPage.on('preload-error', (e, f, error) => fail(error))
+  attachHardware(soloPage, hwSnapshot)
+  try {
+    await soloPage.loadURL(url)
+    assert.deepEqual(await soloPage.executeJavaScript(`(() => {
+      'use strict'
+      const cm = window.couchmix
+      let threw = false
+      try { cm.hardware.gpu_tier = 9 } catch (e) { threw = e instanceof TypeError }
+      return [cm.version, typeof cm.players, cm.hardware.gpu_tier, cm.hardware.cpu_tier,
+        Object.isFrozen(cm), Object.isFrozen(cm.hardware), Object.isFrozen(cm.hardware.memory), threw]
+    })()`), [1, 'undefined', 3, 2, true, true, true, true])
+  } finally {
+    soloWin.destroy()
+  }
   server.close()
-  console.log('PASS synchronous session, avatar canvas, playerschange before SDL join, solo and guest saves, Time Trial Web')
+  console.log('PASS synchronous session, hardware bridge, avatar canvas, playerschange before SDL join, solo and guest saves, Time Trial Web')
 }

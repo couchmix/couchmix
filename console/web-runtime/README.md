@@ -97,7 +97,8 @@ or AAC is available after replacing the library.
    Put them and the release tag (`web-runtime-vN`) in
    `console/runner/web_runtime_pins.py` and land the change. The installer
    requires `resources/app/session.cjs`, `resources/app/storage.cjs`, and
-   `resources/app/prepare.cjs`. Multi-profile web games refuse to start on an
+   `resources/app/prepare.cjs`, plus `resources/app/hardware.cjs` starting
+   with `web-runtime-v2`. Multi-profile web games refuse to start on an
    outdated runtime without the session bridge so players cannot lose records
    to a desktop fallback.
 3. Dispatch the workflow on main again with the original run ID in
