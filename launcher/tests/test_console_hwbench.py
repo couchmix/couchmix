@@ -402,6 +402,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         inst_status = c.page_status_view()
         self.assertEqual(inst_status["tone"], "bad")
         self.assertIn("graphics hardware", inst_status["status"])
+        self.assertIn("An update is available in Details.", inst_status["status"])
         self.assertNotIn("Play", inst_page["actions"])
         c.page_details = True
         self.assertIn("Update available (v2.0.0).", c.page_status_view()["detail"])

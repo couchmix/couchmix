@@ -189,7 +189,9 @@ module.exports = async function testSessions(fail) {
       return [...document.querySelectorAll('.driver .name')].map(el => el.textContent)
     })()`), ['Chris', 'Leo'])
   }, race)
-  // Single-profile web game (no --couchmix-session) still gets frozen window.couchmix.hardware.
+  // Single-profile web game (no --couchmix-session) still gets frozen window.couchmix.hardware
+  // without top-level `version` (so legacy `window.couchmix?.version === 1` guards stay false).
+  fs.writeFileSync(path.join(app, 'solo.html'), '<!doctype html><title>solo</title>')
   const soloWin = new BrowserWindow({
     show: false,
     webPreferences: {
@@ -202,15 +204,15 @@ module.exports = async function testSessions(fail) {
   soloPage.on('preload-error', (e, f, error) => fail(error))
   attachHardware(soloPage, hwSnapshot)
   try {
-    await soloPage.loadURL(url)
+    await soloPage.loadURL(url + 'solo.html')
     assert.deepEqual(await soloPage.executeJavaScript(`(() => {
       'use strict'
       const cm = window.couchmix
       let threw = false
       try { cm.hardware.gpu_tier = 9 } catch (e) { threw = e instanceof TypeError }
-      return [cm.version, typeof cm.players, cm.hardware.gpu_tier, cm.hardware.cpu_tier,
+      return [typeof cm.version, cm.hardware.version, typeof cm.players, cm.hardware.gpu_tier, cm.hardware.cpu_tier,
         Object.isFrozen(cm), Object.isFrozen(cm.hardware), Object.isFrozen(cm.hardware.memory), threw]
-    })()`), [1, 'undefined', 3, 2, true, true, true, true])
+    })()`), ['undefined', 1, 'undefined', 3, 2, true, true, true, true])
   } finally {
     soloWin.destroy()
   }

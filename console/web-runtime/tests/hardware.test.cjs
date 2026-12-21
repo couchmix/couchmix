@@ -146,7 +146,7 @@ test('preload exposes deeply frozen window.couchmix.hardware for single-profile 
   const plain = runPreload({argv: []})
   assert.equal(vm.runInContext('typeof window.couchmix', plain.pageContext), 'undefined')
 
-  // 2. Single-profile game with --couchmix-hardware: version + frozen hardware, no session API.
+  // 2. Single-profile game with --couchmix-hardware: frozen hardware, no session API or top-level version.
   const single = runPreload({argv: ['--couchmix-hardware'], hardware: hw})
   assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify((() => {
     'use strict'
@@ -156,7 +156,8 @@ test('preload exposes deeply frozen window.couchmix.hardware for single-profile 
     try { cm.hardware.gpu_tier = 9 } catch (e) { threwTier = e instanceof TypeError }
     try { cm.hardware.graphics.apis.vulkan = '9.9' } catch (e) { threwNested = e instanceof TypeError }
     return {
-      version: cm.version,
+      version: typeof cm.version,
+      hwVersion: cm.hardware.version,
       players: typeof cm.players,
       storage: typeof cm.storage,
       frozen: [cm, cm.hardware, cm.hardware.memory, cm.hardware.cpu, cm.hardware.graphics, cm.hardware.graphics.apis]
@@ -167,7 +168,8 @@ test('preload exposes deeply frozen window.couchmix.hardware for single-profile 
       mode: cm.hardware.mode,
     }
   })())`, single.pageContext)), {
-    version: 1,
+    version: 'undefined',
+    hwVersion: 1,
     players: 'undefined',
     storage: 'undefined',
     frozen: true,
@@ -175,6 +177,24 @@ test('preload exposes deeply frozen window.couchmix.hardware for single-profile 
     gpu_tier: 3,
     form_factor: 'handheld',
     mode: 'default',
+  })
+
+  // 2b. Shader preparation (--couchmix-prepare + --couchmix-hardware): exposes both
+  // window.couchmixPrepare and frozen window.couchmix.hardware, while keeping
+  // legacy `window.couchmix?.version === 1` session guards false.
+  const prep = runPreload({argv: ['--couchmix-prepare', '--couchmix-hardware'], hardware: hw})
+  assert.deepEqual(JSON.parse(vm.runInContext(`JSON.stringify({
+    hasPrepare: typeof window.couchmixPrepare?.done === 'function',
+    legacySessionGuard: window.couchmix?.version === 1,
+    players: typeof window.couchmix?.players,
+    hwTier: window.couchmix?.hardware?.gpu_tier,
+    hwFrozen: Object.isFrozen(window.couchmix?.hardware),
+  })`, prep.pageContext)), {
+    hasPrepare: true,
+    legacySessionGuard: false,
+    players: 'undefined',
+    hwTier: 3,
+    hwFrozen: true,
   })
 
   // 3. Child iframe never receives window.couchmix.

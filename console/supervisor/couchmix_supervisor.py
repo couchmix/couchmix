@@ -1601,6 +1601,7 @@ class Supervisor:
             extra_env["COUCHMIX_VRAM_BUDGET"] = str(effective_vram_budget)
         else:
             extra_env.pop("COUCHMIX_VRAM_BUDGET", None)
+            env.pop("COUCHMIX_VRAM_BUDGET", None)
 
         effective_profile = dict(self.hardware_profile or {})
         for env_key, prof_key in (("COUCHMIX_GPU_TIER", "gpu_tier"), ("COUCHMIX_CPU_TIER", "cpu_tier")):
@@ -3699,9 +3700,9 @@ class Supervisor:
                 return DENIED
             if gid in self.library.installing:
                 return {"ok": False, "error": "downloading", "detail": "Wait for this installation to finish."}
-            if self.game or self.preparing:
+            if self.game or self.preparing or self.bench_running:
                 return {"ok": False, "error": "busy",
-                        "detail": "Close the current game or wait for shader preparation to finish."}
+                        "detail": "Close the current game or wait for background work to finish."}
             if not self.library.slots.acquire(blocking=False):
                 return {"ok": False, "error": "busy", "detail": "Library is busy. Try again shortly."}
             show_stats = bool(msg.get("show_stats", False))
@@ -3803,6 +3804,8 @@ class Supervisor:
         if cmd == "run_hardware_bench":
             if self.game:
                 return {"ok": False, "error": "busy", "detail": "Close the running game before testing performance."}
+            if self.preparing:
+                return {"ok": False, "error": "busy", "detail": "Wait for shader preparation to finish before testing performance."}
             if self.bench_running:
                 return {"ok": False, "error": "busy", "detail": "Performance test is already running."}
             self.bench_running = True

@@ -3934,6 +3934,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 sentence = "Older release available in Details." if older else "Update available in Details."
             elif tone == "dim" and rec.get("latest_prerelease_tag") and rec.get("release_status") != "unsupported_arch":
                 sentence = "Only a pre-release is available. See Details."
+            elif tone == "bad" and lib.hardware_incompatible(rec) and lib.update_info(rec).get("state") == "available":
+                sentence = f"{sentence} An update is available in Details."
         if not self.restricted and self.page.startswith("itch:") and rec.get("itch_note") and frac is None:
             detail = rec["itch_note"]
         icon = {"busy": "busy", "bad": "bad"}.get(tone, "")

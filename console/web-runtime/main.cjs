@@ -58,7 +58,12 @@ async function start() {
     game = new GameSession(process.env.COUCHMIX_SESSION_FILE)
   }
   if (process.env.COUCHMIX_HARDWARE_FILE) {
-    hardware = loadHardware(process.env.COUCHMIX_HARDWARE_FILE)
+    try {
+      hardware = loadHardware(process.env.COUCHMIX_HARDWARE_FILE)
+    } catch (error) {
+      // Fail soft so future OS snapshot additions never break a pinned runtime.
+      console.warn('[couchmix-web] Ignoring incompatible hardware snapshot:', error?.message || error)
+    }
   }
   server = await serve('/app', game?.avatars)
   const ses = session.defaultSession

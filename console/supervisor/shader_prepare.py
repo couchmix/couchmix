@@ -278,15 +278,24 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
             elif trigger == "install":
                 if sup.game is not None:
                     defer_reason = "game_running"
+                elif getattr(sup, "bench_running", False):
+                    defer_reason = "benchmark"
                 elif sup.preparing is not None:
                     defer_reason = "busy"
             elif trigger == "launch":
                 if game is None or game.kill_reason or sup.game is not game:
                     return {"status": "deferred", "ran": False, "reason": "cancelled", "log": ""}
+                if getattr(sup, "bench_running", False):
+                    return {"status": "deferred", "ran": False, "reason": "benchmark", "log": ""}
                 if sup.preparing is not None:
                     return {"status": "deferred", "ran": False, "reason": "busy", "log": ""}
             elif trigger == "dev":
-                if sup.game is not None or sup.preparing is not None:
+                if getattr(sup, "bench_running", False):
+                    busy_result = {
+                        "status": "busy", "ran": False, "reason": "busy",
+                        "detail": "Wait for the performance test to finish.", "log": "",
+                    }
+                elif sup.game is not None or sup.preparing is not None:
                     busy_result = {
                         "status": "busy", "ran": False, "reason": "busy",
                         "detail": "Close the current game or wait for shader preparation to finish.", "log": "",
@@ -330,19 +339,40 @@ def run_prepare(sup, gid, *, trigger, progress=None, game=None, man=None, rec=No
             extra_env["COUCHMIX_VRAM_BUDGET"] = str(effective_vram_budget)
         else:
             extra_env.pop("COUCHMIX_VRAM_BUDGET", None)
+            env.pop("COUCHMIX_VRAM_BUDGET", None)
+        advertised_mem_max = sup.mem_max
+        if "COUCHMIX_MEMORY_MAX" in extra_env:
+            try:
+                parsed_mem = int(extra_env["COUCHMIX_MEMORY_MAX"])
+                if parsed_mem >= 0:
+                    advertised_mem_max = parsed_mem
+            except ValueError:
+                pass
+        effective_profile = dict(sup.hardware_profile or {})
+        for env_key, prof_key in (("COUCHMIX_GPU_TIER", "gpu_tier"), ("COUCHMIX_CPU_TIER", "cpu_tier")):
+            if env_key in extra_env:
+                try:
+                    parsed_tier = int(extra_env[env_key])
+                    if parsed_tier >= 1:
+                        effective_profile[prof_key] = parsed_tier
+                except ValueError:
+                    pass
+        if extra_env.get("COUCHMIX_PREFERRED_GRAPHICS") in ("gles", "vulkan"):
+            effective_profile["preferred_graphics"] = extra_env["COUCHMIX_PREFERRED_GRAPHICS"]
+        hardware_mode = "performance" if extra_env.get("COUCHMIX_HARDWARE_MODE") == "performance" else "default"
         form_factor = hardware.resolve_form_factor(sup.device, drm_root=sup.args.drm, environ=env)
         hardware_snapshot = hardware.game_snapshot(
-            sup.hardware_profile,
-            memory_max_bytes=sup.mem_max,
+            effective_profile,
+            memory_max_bytes=advertised_mem_max,
             vram_budget_bytes=effective_vram_budget,
             form_factor=form_factor,
-            mode="default",
+            mode=hardware_mode,
         )
         extra_env["COUCHMIX_GPU_TIER"] = str(hardware_snapshot["gpu_tier"])
         extra_env["COUCHMIX_CPU_TIER"] = str(hardware_snapshot["cpu_tier"])
         extra_env["COUCHMIX_HARDWARE_MODE"] = hardware_snapshot["mode"]
         extra_env["COUCHMIX_PREFERRED_GRAPHICS"] = hardware_snapshot["graphics"]["preferred"]
-        extra_env["COUCHMIX_MEMORY_MAX"] = str(sup.mem_max)
+        extra_env["COUCHMIX_MEMORY_MAX"] = str(advertised_mem_max)
         if show_stats:
             extra_env["MESA_SHADER_CACHE_SHOW_STATS"] = "true"
 

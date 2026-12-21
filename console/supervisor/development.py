@@ -317,9 +317,9 @@ class Development:
             if not isinstance(gid, str) or not gid.startswith("dev:") or not self.sup.parental.installed(gid):
                 return INVALID
             gid = ":".join(parts(gid))
-            if (game or self.sup.preparing or watch.upload
+            if (game or self.sup.preparing or self.sup.bench_running or watch.upload
                     or watch.project and watch.project != gid):
-                return {"ok": False, "error": "Close the current game on the console first."}
+                return {"ok": False, "error": "Close the current game or wait for background work to finish."}
             if not self.sup.library.slots.acquire(blocking=False):
                 return {"ok": False, "error": "Library is busy. Try again shortly."}
             watch.project = gid

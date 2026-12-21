@@ -103,10 +103,10 @@ games receive `window.couchmix.hardware` without session fields (starting
 with web runtime v2). Check for `window.couchmix?.players` before using the
 session API and fall back to temporary players with the Gamepad API.
 
-For opted-in games, `window.couchmix` adds `generation`, `primaryProfile`,
-`players`, `avatarUrl`, `addEventListener`, `removeEventListener`, and
-`storage` alongside `version` and `hardware`. Single-profile web games still
-receive `window.couchmix.version` and `window.couchmix.hardware`, so check
+For opted-in games, `window.couchmix` provides `version`, `generation`,
+`primaryProfile`, `players`, `avatarUrl`, `addEventListener`,
+`removeEventListener`, and `storage` alongside `hardware`. Single-profile web
+games only receive `window.couchmix.hardware`, so check
 `window.couchmix?.players` before reading session state. Each player has
 `slot`, `kind`, `id`, `name`, `avatar`, `avatarIndex` and `avatarUrl`. Match
 `slot` to `Gamepad.index`. There may be gaps in slot numbers.

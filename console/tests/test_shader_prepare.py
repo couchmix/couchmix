@@ -708,6 +708,27 @@ sys.stdout.buffer.flush()
         self.assertEqual(res["reason"], "hardware_graphics")
         self.assertFalse(res["ran"])
 
+        # Benchmark and shader preparation are mutually exclusive.
+        self.sup.bench_running = True
+        try:
+            deferred = self.sup.prepare_shaders(gid, trigger="install", force=True)
+            self.assertEqual(deferred["status"], "deferred")
+            self.assertEqual(deferred["reason"], "benchmark")
+            self.assertFalse(deferred["ran"])
+            busy = self.c.call("prepare_shaders", id=gid)
+            self.assertFalse(busy["ok"])
+            self.assertEqual(busy["error"], "busy")
+        finally:
+            self.sup.bench_running = False
+
+        self.sup.preparing = object()
+        try:
+            bench_busy = self.c.call("run_hardware_bench")
+            self.assertFalse(bench_busy["ok"])
+            self.assertEqual(bench_busy["error"], "busy")
+        finally:
+            self.sup.preparing = None
+
 
 if __name__ == "__main__":
     unittest.main()

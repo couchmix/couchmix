@@ -115,9 +115,6 @@ ipcRenderer.on('pad', (_event, state) => update(state))
 // Keep the getters in the page world. Copying a live object across the
 // context bridge would freeze its initial generation for the entire run.
 function installCouchmix(sessionInit, hardware, request) {
-  // Top-level window.couchmix bridge contract version. Individual namespaces
-  // (e.g. hardware.version) carry their own schema version independently.
-  const BRIDGE_VERSION = 1
   const freeze = value => {
     for (const item of Object.values(value)) {
       if (item && (typeof item === 'object' || typeof item === 'function')) freeze(item)
@@ -126,9 +123,11 @@ function installCouchmix(sessionInit, hardware, request) {
   }
   const frozenHardware = hardware ? freeze(hardware) : null
   if (!sessionInit) {
+    // Omit top-level `version` when session APIs are absent (single-profile
+    // games and --prepare runs) so existing `window.couchmix?.version === 1`
+    // session guards stay false. `hardware.version` versions the hardware block.
     Object.defineProperty(window, 'couchmix', {
       value: freeze({
-        version: BRIDGE_VERSION,
         hardware: frozenHardware,
       }),
     })
