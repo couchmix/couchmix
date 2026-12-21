@@ -5676,7 +5676,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                    if self.hardware_bench_available() else [])
         details = R("action", SETTING_DETAILS["technical"], "Hardware warning" if device.get("warnings") else "",
                     ("technical",), tone="bad" if device.get("warnings") else "")
-        return [G(rows=facts), G(rows=[dev, *rebench, details, *report])]
+        return [G(rows=facts), G(rows=[dev, details, *rebench, *report])]
 
     def technical_rows(self):
         """The diagnostic values on About's read-only second level."""

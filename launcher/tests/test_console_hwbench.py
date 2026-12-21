@@ -231,7 +231,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         facts = {r["label"]: r["detail"] for r in groups[0]["rows"]}
         self.assertEqual(facts["Performance"], "GPU tier 4 · CPU tier 3")
         action_labels = [r["label"] for r in groups[1]["rows"]]
-        self.assertEqual(action_labels[:2], ["Developer mode", "Re-run performance test"])
+        self.assertEqual(action_labels[:3], ["Developer mode", "Technical details", "Re-run performance test"])
 
         # Trigger Settings -> About -> Re-run performance test.
         c.open_hwbench("settings")
