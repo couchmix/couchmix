@@ -970,6 +970,141 @@ static void prepare_mode_test(const char *proxy)
     stop_proxy();
 }
 
+static void start_with_trace(const char *proxy, const char *trace_path)
+{
+    int notify[2], control[2];
+    assert(pipe2(notify, O_CLOEXEC) == 0 && pipe2(control, O_CLOEXEC) == 0);
+    client_listener = make_listener(&client_addr);
+    server_listener = make_listener(&server_addr);
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (pid == 0) {
+        char l[16], n[16], c[16];
+        assert(fcntl(client_listener, F_SETFD, 0) == 0);
+        assert(fcntl(notify[1], F_SETFD, 0) == 0);
+        assert(fcntl(control[0], F_SETFD, 0) == 0);
+        snprintf(l, sizeof(l), "%d", client_listener);
+        snprintf(n, sizeof(n), "%d", notify[1]);
+        snprintf(c, sizeof(c), "%d", control[0]);
+        execl(proxy, proxy, "--listen-fd", l, "--upstream", server_addr.sun_path,
+              "--control-fd", c, "--notify-fd", n, "--app-id", "couchmix-game",
+              "--frame-trace", trace_path, (char *)NULL);
+        _exit(127);
+    }
+    executable_child = pid;
+    close(client_listener);
+    close(notify[1]);
+    close(control[0]);
+    notify_fd = notify[0];
+    control_fd = control[1];
+}
+
+static void frame_stats_test(const char *proxy)
+{
+    char trace_path[256];
+    snprintf(trace_path, sizeof(trace_path), "%s/run.frames", dir);
+    start_with_trace(proxy, trace_path);
+    int client, server;
+    pair(&client, &server);
+    registry(client, server);
+    bind_global(client, server, 10, "wl_output", 4);
+    /* Current mode 60.000 Hz (flags=1), plus non-current 120 Hz mode (flags=0). */
+    TRANSMIT(server, client, 10, HEADER(1, 6), 1u, 1920u, 1080u, 60000u);
+    TRANSMIT(server, client, 10, HEADER(1, 6), 0u, 1920u, 1080u, 120000u);
+
+    /* Create cursor surface (id 6, no toplevel) and game surface (id 5, with toplevel 8). */
+    TRANSMIT(client, server, 3, HEADER(0, 3), 5);
+    TRANSMIT(client, server, 3, HEADER(0, 3), 6);
+    TRANSMIT(client, server, 4, HEADER(2, 4), 7, 5);
+    EMIT(client, 7, HEADER(1, 3), 8);
+    expect(server, (uint32_t[]){7, HEADER(1, 3), 8}, 12);
+    /* Expect forced app_id after get_toplevel. */
+    uint8_t app_msg[64];
+    read_all(server, app_msg, 28);
+
+    /* Non-toplevel commit and unattached commit must be ignored. */
+    TRANSMIT(client, server, 6, HEADER(1, 5), 99, 0, 0);
+    TRANSMIT(client, server, 6, HEADER(6, 2));
+    TRANSMIT(client, server, 5, HEADER(6, 2));
+
+    /* First attached toplevel commit: maps window (total_commits=1, no dt yet). */
+    TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
+    TRANSMIT(client, server, 5, HEADER(6, 2));
+    expect(notify_fd, "M\n", 2);
+
+    /* Three active frames (~15 ms apart -> 3 active intervals, 2 jitter deltas). */
+    for (int i = 0; i < 3; i++) {
+        usleep(15000);
+        TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
+        TRANSMIT(client, server, 5, HEADER(6, 2));
+    }
+
+    /* Freeze across 240 ms: paused time must NOT count as idle_intervals or dt. */
+    freeze_sync(server, client, 501);
+    usleep(240000);
+    write_all(control_fd, "T", 1);
+
+    /* Post-thaw baseline commit + one active frame (~15 ms). */
+    TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
+    TRANSMIT(client, server, 5, HEADER(6, 2));
+    usleep(15000);
+    TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
+    TRANSMIT(client, server, 5, HEADER(6, 2));
+
+    /* Real unpaused idle gap (>200 ms) -> counts as 1 idle_interval. */
+    usleep(225000);
+    TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
+    TRANSMIT(client, server, 5, HEADER(6, 2));
+
+    close(client);
+    close(server);
+
+    /* Closing control_fd causes proxy to flush P {...}\n on notify_fd and exit. */
+    close(control_fd);
+    char buf[2048];
+    size_t got = 0;
+    while (got + 1 < sizeof(buf)) {
+        ssize_t n = read(notify_fd, buf + got, sizeof(buf) - 1 - got);
+        if (n <= 0) break;
+        got += (size_t)n;
+    }
+    buf[got] = '\0';
+    int status;
+    assert(waitpid(executable_child, &status, 0) == executable_child);
+    assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
+    close(notify_fd);
+    close(server_listener);
+    assert(!unlink(client_addr.sun_path) && !unlink(server_addr.sun_path));
+
+    assert(strncmp(buf, "P {", 3) == 0);
+    assert(strstr(buf, "\"v\":1") != NULL);
+    assert(strstr(buf, "\"refresh_hz\":60.000") != NULL);
+    /* Commits: 1 map + 3 active + 1 post-thaw baseline + 1 active + 1 post-idle = 7. */
+    assert(strstr(buf, "\"total_commits\":7") != NULL);
+    /* Active intervals: 3 pre-freeze + 1 post-thaw = 4. */
+    assert(strstr(buf, "\"active_frames\":4") != NULL);
+    /* Only the unpaused 225 ms gap counts as idle; the 240 ms freeze was excluded. */
+    assert(strstr(buf, "\"idle_intervals\":1") != NULL);
+    assert(strstr(buf, "\"dt_buckets\":[") != NULL);
+    assert(strstr(buf, "\"jitter_buckets\":[") != NULL);
+
+    /* Verify raw --frame-trace recorded header, pause marker, and 5 intervals. */
+    FILE *tf = fopen(trace_path, "r");
+    assert(tf != NULL);
+    char line[128];
+    assert(fgets(line, sizeof(line), tf) != NULL);
+    assert(strstr(line, "# v=1 refresh_hz=60.000") != NULL);
+    int pauses = 0, intervals = 0;
+    while (fgets(line, sizeof(line), tf)) {
+        if (strcmp(line, "P\n") == 0) pauses++;
+        else intervals++;
+    }
+    fclose(tf);
+    assert(pauses == 1);
+    assert(intervals == 5);
+    assert(!unlink(trace_path));
+}
+
 int main(int argc, char **argv)
 {
     const char *proxy = argc >= 2 ? argv[1] : "./couchmix-wlproxy";
@@ -1015,6 +1150,7 @@ int main(int argc, char **argv)
     registry_coalesce_test(proxy, 0);
     registry_coalesce_test(proxy, 1);
     prepare_mode_test(proxy);
+    frame_stats_test(proxy);
     assert(!rmdir(dir));
     puts("Wayland proxy tests passed");
 }

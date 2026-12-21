@@ -22,7 +22,9 @@ enum { MAX_CLIENTS = 32, BUCKETS = 257, MAX_OBJECTS = 16384,
        MAX_MESSAGE = 65532, BLOCK_SIZE = 8192, MAX_QUEUE = 4 << 20,
        MAX_RIGHTS = 253, MAX_QUEUED_FDS = 2 * MAX_RIGHTS, /* Linux SCM_MAX_FD is 253 per sendmsg */
        TEARDOWN_PING_MS = 200, MAX_TEARDOWN_PINGS = 8,
-       PREPARE_FRAME_MS = 4, MAX_PREPARE_FRAMES = 256 };
+       PREPARE_FRAME_MS = 4, MAX_PREPARE_FRAMES = 256,
+       DT_BUCKETS = 10, JITTER_BUCKETS = 8, IDLE_GAP_US = 200000,
+       MAX_FRAME_TRACE_SAMPLES = 100000 };
 static const uint32_t SYNTHETIC_PING_BASE = 0xc0000000u;
 
 struct rights {
@@ -96,20 +98,162 @@ struct connection {
     struct prepare_frame *frames, *frames_tail;
 };
 
+struct frame_stats {
+    uint64_t total_commits;
+    uint64_t active_frames;
+    uint64_t idle_intervals;
+    uint64_t active_us;
+    uint64_t dt_buckets[DT_BUCKETS];
+    uint64_t jitter_buckets[JITTER_BUCKETS];
+    uint64_t prev_us;
+    uint64_t prev_dt_us;
+    uint32_t refresh_mhz;
+    bool have_prev;
+    bool have_prev_dt;
+    FILE *trace_fp;
+    uint32_t trace_samples;
+    bool trace_header_written;
+};
+
 static struct connection *clients[MAX_CLIENTS];
 static struct sockaddr_un upstream = {.sun_family = AF_UNIX};
 static int listener = -1, notify = -1, control = -1;
 static volatile sig_atomic_t stopping;
 static bool mapped, frozen, hide_cursor, hide_scale, fullscreen, prepare_mode;
 static const char *app_id;
+static const char *frame_trace_path;
+static struct frame_stats frames;
 
 static void stop(int sig) { (void)sig; stopping = 1; }
 
-static uint64_t now_ms(void)
+static uint64_t now_us(void)
 {
     struct timespec ts;
     if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0) return 0;
-    return (uint64_t)ts.tv_sec * 1000u + (uint64_t)ts.tv_nsec / 1000000u;
+    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
+}
+
+static uint64_t now_ms(void)
+{
+    return now_us() / 1000u;
+}
+
+static unsigned dt_bucket(uint64_t dt_us)
+{
+    static const uint64_t edges[DT_BUCKETS - 1] = {
+        9000, 13000, 18000, 22000, 28000, 36000, 50000, 80000, IDLE_GAP_US + 1,
+    };
+    for (unsigned i = 0; i < DT_BUCKETS - 1; i++)
+        if (dt_us < edges[i]) return i;
+    return DT_BUCKETS - 1;
+}
+
+static unsigned jitter_bucket(uint64_t delta_us)
+{
+    static const uint64_t edges[JITTER_BUCKETS - 1] = {
+        1000, 2000, 4000, 8000, 12000, 20000, 40000,
+    };
+    for (unsigned i = 0; i < JITTER_BUCKETS - 1; i++)
+        if (delta_us < edges[i]) return i;
+    return JITTER_BUCKETS - 1;
+}
+
+static void write_trace_header(void)
+{
+    if (!frames.trace_fp || frames.trace_header_written) return;
+    if (frames.refresh_mhz > 0)
+        fprintf(frames.trace_fp, "# v=1 refresh_hz=%.3f\n", (double)frames.refresh_mhz / 1000.0);
+    else
+        fputs("# v=1 refresh_hz=null\n", frames.trace_fp);
+    frames.trace_header_written = true;
+}
+
+static void reset_frame_baseline(bool pause_marker)
+{
+    if (pause_marker && frames.have_prev && frames.trace_fp &&
+        frames.trace_samples < MAX_FRAME_TRACE_SAMPLES) {
+        write_trace_header();
+        fputs("P\n", frames.trace_fp);
+    }
+    frames.have_prev = false;
+    frames.have_prev_dt = false;
+}
+
+static void record_frame_commit(void)
+{
+    if (frozen) return;
+    uint64_t t = now_us();
+    frames.total_commits++;
+    if (frames.have_prev && t >= frames.prev_us) {
+        uint64_t dt = t - frames.prev_us;
+        frames.dt_buckets[dt_bucket(dt)]++;
+        if (dt <= IDLE_GAP_US) {
+            frames.active_frames++;
+            frames.active_us += dt;
+            if (frames.have_prev_dt) {
+                uint64_t delta = dt > frames.prev_dt_us ? dt - frames.prev_dt_us : frames.prev_dt_us - dt;
+                frames.jitter_buckets[jitter_bucket(delta)]++;
+            }
+            frames.prev_dt_us = dt;
+            frames.have_prev_dt = true;
+        } else {
+            frames.idle_intervals++;
+            frames.have_prev_dt = false;
+        }
+        if (frames.trace_fp && frames.trace_samples < MAX_FRAME_TRACE_SAMPLES) {
+            write_trace_header();
+            fprintf(frames.trace_fp, "%.2f\n", (double)dt / 1000.0);
+            frames.trace_samples++;
+        }
+    }
+    frames.prev_us = t;
+    frames.have_prev = true;
+}
+
+static void emit_frame_summary(void)
+{
+    if (frames.total_commits == 0 || notify < 0) return;
+    char hz[32];
+    if (frames.refresh_mhz > 0)
+        snprintf(hz, sizeof(hz), "%.3f", (double)frames.refresh_mhz / 1000.0);
+    else
+        strcpy(hz, "null");
+    char buf[1024];
+    int n = snprintf(
+        buf, sizeof(buf),
+        "P {\"v\":1,\"refresh_hz\":%s,\"total_commits\":%llu,\"active_frames\":%llu,"
+        "\"idle_intervals\":%llu,\"active_ms\":%.2f,"
+        "\"dt_buckets\":[%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu],"
+        "\"jitter_buckets\":[%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu]}\n",
+        hz,
+        (unsigned long long)frames.total_commits,
+        (unsigned long long)frames.active_frames,
+        (unsigned long long)frames.idle_intervals,
+        (double)frames.active_us / 1000.0,
+        (unsigned long long)frames.dt_buckets[0], (unsigned long long)frames.dt_buckets[1],
+        (unsigned long long)frames.dt_buckets[2], (unsigned long long)frames.dt_buckets[3],
+        (unsigned long long)frames.dt_buckets[4], (unsigned long long)frames.dt_buckets[5],
+        (unsigned long long)frames.dt_buckets[6], (unsigned long long)frames.dt_buckets[7],
+        (unsigned long long)frames.dt_buckets[8], (unsigned long long)frames.dt_buckets[9],
+        (unsigned long long)frames.jitter_buckets[0], (unsigned long long)frames.jitter_buckets[1],
+        (unsigned long long)frames.jitter_buckets[2], (unsigned long long)frames.jitter_buckets[3],
+        (unsigned long long)frames.jitter_buckets[4], (unsigned long long)frames.jitter_buckets[5],
+        (unsigned long long)frames.jitter_buckets[6], (unsigned long long)frames.jitter_buckets[7]);
+    if (n <= 0 || (size_t)n >= sizeof(buf)) return;
+    size_t sent = 0;
+    while (sent < (size_t)n) {
+        ssize_t w = write(notify, buf + sent, (size_t)n - sent);
+        if (w > 0) {
+            sent += (size_t)w;
+            continue;
+        }
+        if (w < 0 && errno == EINTR) continue;
+        if (w < 0 && errno == EAGAIN) {
+            struct pollfd p = {.fd = notify, .events = POLLOUT};
+            if (poll(&p, 1, 200) > 0 && (p.revents & POLLOUT)) continue;
+        }
+        break;
+    }
 }
 
 static struct object *find_wm_base(struct connection *c)
@@ -271,8 +415,11 @@ static void forget(struct connection *c, uint32_t id)
             if (o->type == TOPLEVEL && !o->destroyed) {
                 o->destroyed = true;
                 if (c->toplevels) c->toplevels--;
-                if (!c->toplevels && c->had_toplevel)
-                    arm_teardown_ping(c, now_ms());
+                if (!c->toplevels) {
+                    reset_frame_baseline(false);
+                    if (c->had_toplevel)
+                        arm_teardown_ping(c, now_ms());
+                }
             }
             if (o->output) {
                 free(o->output->modes);
@@ -554,6 +701,7 @@ static void disconnect(unsigned index);
 static void freeze_clients(void)
 {
     frozen = true;
+    reset_frame_baseline(true);
     for (unsigned i = 0; i < MAX_CLIENTS; i++) {
         struct connection *c = clients[i];
         if (!c) continue;
@@ -689,6 +837,7 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             if (!o->destroyed) {
                 o->destroyed = true;
                 if (c->toplevels) c->toplevels--;
+                if (!c->toplevels) reset_frame_baseline(false);
             }
         } else if (type == TOPLEVEL && op == 3 && app_id) {
             return true; /* the forced app ID was sent on creation */
@@ -795,6 +944,7 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
                     return true;
                 }
             }
+            if (o->attached && o->toplevel) record_frame_commit();
             map = !mapped && o->attached && o->toplevel;
             o->attached = false;
         }
@@ -831,6 +981,12 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
         if (size != 12) return false;
         if (cancel_global(to, o->registry_generation, word(p + 8)))
             return true;
+    } else if (type == OUTPUT && op == 1 && size == 24) {
+        uint32_t flags = word(p + 8);
+        int32_t refresh = (int32_t)word(p + 20);
+        if ((flags & 1u) && refresh > 0)
+            frames.refresh_mhz = (uint32_t)refresh;
+        if (o->output) return output_event(o, op, p, size, to, rights);
     } else if (type == OUTPUT && o->output && (op == 1 || op == 2 || op == 3)) {
         return output_event(o, op, p, size, to, rights);
     } else if (hide_scale && ((type == SURFACE && op == 2) || (type == FRACTIONAL && op == 0))) {
@@ -938,6 +1094,7 @@ static int service_teardown_pings(void)
 static void thaw_clients(void)
 {
     frozen = false;
+    reset_frame_baseline(false);
     uint64_t now = 0;
     for (unsigned i = 0; i < MAX_CLIENTS; i++) {
         struct connection *c = clients[i];
@@ -1164,12 +1321,23 @@ int main(int argc, char **argv)
         else if (!strcmp(arg, "--control-fd")) control = fd_arg(argv[i]);
         else if (!strcmp(arg, "--app-id") && *argv[i] && strlen(argv[i]) <= 255)
             app_id = argv[i];
+        else if (!strcmp(arg, "--frame-trace") && *argv[i])
+            frame_trace_path = argv[i];
         else if (!strcmp(arg, "--upstream") && strlen(argv[i]) < sizeof(upstream.sun_path))
             strcpy(upstream.sun_path, argv[i]);
         else return 2;
     }
     if (!upstream.sun_path[0] || nonblocking(listener) || nonblocking(notify) ||
         nonblocking(control)) return 2;
+    if (frame_trace_path) {
+        int tfd = open(frame_trace_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0644);
+        if (tfd >= 0) {
+            frames.trace_fp = fdopen(tfd, "w");
+            if (!frames.trace_fp) close(tfd);
+        } else {
+            fprintf(stderr, "wlproxy: cannot open frame trace %s: %s\n", frame_trace_path, strerror(errno));
+        }
+    }
     signal(SIGPIPE, SIG_IGN);
     struct sigaction sa = {.sa_handler = stop};
     sigemptyset(&sa.sa_mask);
@@ -1178,5 +1346,10 @@ int main(int argc, char **argv)
     int status = run();
     for (unsigned i = 0; i < MAX_CLIENTS; i++)
         if (clients[i]) disconnect(i);
+    emit_frame_summary();
+    if (frames.trace_fp) {
+        fclose(frames.trace_fp);
+        frames.trace_fp = NULL;
+    }
     return status;
 }

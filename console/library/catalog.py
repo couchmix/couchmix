@@ -172,7 +172,8 @@ def metadata(slug, entry):
     return _game({"title": entry.get("title", "").strip()[:256] or slug,
                   "description": entry.get("description", "").strip()[:2000],
                   "players": entry.get("players", 1), "path": entry.get("path", "."),
-                  **({"multi_profile": entry["multi_profile"]} if "multi_profile" in entry else {})})
+                  **({"multi_profile": entry["multi_profile"]} if "multi_profile" in entry else {}),
+                  **({"hardware": entry["hardware"]} if "hardware" in entry else {})})
 
 
 def check_multi_profile(entry):
@@ -197,6 +198,12 @@ def _game(entry):
     if "multi_profile" in entry:
         check_multi_profile(entry)
         out["multi_profile"] = entry["multi_profile"]
+    if "hardware" in entry:
+        try:
+            parsed = manifest.parse_hardware(entry["hardware"])
+        except manifest.Refused as exc:
+            raise ValueError(exc.detail) from exc
+        out["hardware"] = parsed
     if entry.get("support") is True:
         out["support"] = True
     return out

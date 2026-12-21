@@ -39,6 +39,7 @@ Fader {
         // Hero badge: calm gauge emblem while measuring, coral alert when interrupted.
         Rectangle {
             objectName: "hwbenchBadge"
+            visible: bench.running || bench.bad
             anchors.horizontalCenter: parent.horizontalCenter
             width: 88 * bench.u
             height: 88 * bench.u
@@ -234,11 +235,11 @@ Fader {
         }
 
         // Warning / error view: focused diagnostic panel with optional measured tier pill.
-        Item { width: 1; height: 40 * bench.u; visible: bench.cards.length === 0 }
+        Item { width: 1; height: 40 * bench.u; visible: bench.bad }
 
         Rectangle {
             objectName: "hwbenchErrorRow"
-            visible: bench.cards.length === 0
+            visible: bench.bad
             width: parent.width
             height: Math.max(112 * bench.u, errorCol.implicitHeight + 56 * bench.u)
             radius: 24 * bench.u

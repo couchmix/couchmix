@@ -73,7 +73,13 @@ def listing(row):
     """Discard unknown snapshot extensions before exposing data to consumers."""
     if not isinstance(row, dict):
         raise ValueError("Invalid itch catalog entry.")
-    game = validate_approval({key: row[key] for key in REQUIRED | OPTIONAL if key in row})
+    filtered = {key: row[key] for key in REQUIRED | OPTIONAL if key in row}
+    if "hardware" in filtered:
+        try:
+            filtered["hardware"] = manifest.parse_hardware(filtered["hardware"])
+        except manifest.Refused as exc:
+            raise ValueError(exc.detail) from exc
+    game = validate_approval(filtered)
     title = _text(row.get("title"), 256)
     if not title.strip():
         raise ValueError("Invalid itch game title.")

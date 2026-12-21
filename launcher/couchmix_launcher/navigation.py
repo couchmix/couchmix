@@ -145,6 +145,16 @@ class LauncherMenus(Console):
         self.say(f"This listing changed. Enter {address} in Search to look it up again.")
 
     def on_sup(self, msg):
+        if msg.get("event") == "hardware_changed":
+            super().on_sup(msg)
+            if self.has_library:
+                self.refresh_discovery()
+                if self.search_query and (self.screen == "search" or self.screen == "game" and self.page_from == "search"):
+                    if self.search_query in self.search_pending:
+                        self.search_invalidated.add(self.search_query)
+                    else:
+                        self.request_search(self.search_query)
+            return
         if msg.get("event") == "catalog_changed":
             return self.catalog_changed(msg.get("catalog_generation"), msg.get("provider", "github"))
         if msg.get("error") == "catalog_refresh" and (

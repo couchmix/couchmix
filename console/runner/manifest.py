@@ -162,7 +162,9 @@ def env_key_allowed(k):
 
 def parse_hardware(value):
     """Keep the requirements this format understands. Unknown graphics APIs
-    stay in the any-of list so the console can evaluate the alternatives."""
+    stay in the any-of list so the console can evaluate the alternatives.
+    Legacy (e.g. "tier") and unrecognized future keys are ignored on read so
+    existing installs and catalog snapshots stay forward/backward compatible."""
     if not isinstance(value, dict):
         raise Refused("manifest_damaged", '"hardware" must be an object')
     out = {}
@@ -181,9 +183,6 @@ def parse_hardware(value):
         if type(memory) is not int or not 1 <= memory <= 1_048_576:
             raise Refused("manifest_damaged", '"hardware.memory_mb" must be an integer from 1 to 1048576 MiB')
         out["memory_mb"] = memory
-    if "tier" in value:
-        raise Refused("manifest_damaged",
-                      '"hardware.tier" is no longer supported; use "hardware.gpu_tier" and/or "hardware.cpu_tier"')
     for field in HARDWARE_TIER_FIELDS:
         if field in value:
             spec = value[field]

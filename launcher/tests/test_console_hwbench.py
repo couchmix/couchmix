@@ -7,6 +7,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from couchmix_launcher.console import Console  # noqa: E402
 from couchmix_launcher.hwbench import HWBENCH_RETRY_SETTLE_S, HWBENCH_SETTLE_S  # noqa: E402
+from couchmix_launcher.navigation import LauncherMenus  # noqa: E402
 
 
 class FakeSocket:
@@ -317,6 +318,174 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertEqual(c.screen, "pairing")
         self.assertIsNone(c.hwbench)
         self.assertEqual((c.hardware["gpu_tier"], c.hardware["cpu_tier"]), (3, 2))
+
+    def test_pre_download_incompatible_disables_install_and_shows_cant_run_badge(self):
+        c = LauncherMenus(
+            FakeSocket(), FakeSocket(), FakeSocket(),
+            lambda event, **fields: None,
+            lambda delay, fn: None,
+            clock=FakeClock(),
+            system=FakeSocket(),
+        )
+        rec_mem = {
+            "id": "github:alice/heavy/ramhog",
+            "source": "github",
+            "title": "RAM Hog",
+            "state": "not_installed",
+            "installable": True,
+            "hardware_compat": {
+                "status": "incompatible",
+                "reason": "hardware_memory",
+                "detail": "Needs 16,384 MiB of memory; this console provides 3,584 MiB for games.",
+                "warnings": [],
+            },
+        }
+        tile = c.tile(("game", rec_mem["id"]), rec_mem)
+        self.assertEqual(tile["badge"], "Can't run")
+        self.assertEqual(tile["tone"], "coral")
+
+        c.page = rec_mem["id"]
+        c.page_rec = rec_mem
+        c.set_screen("game")
+        page = c.page_view()
+        status = c.page_status_view()
+        self.assertEqual(status["tone"], "bad")
+        self.assertIn("more memory", status["status"])
+        self.assertIn("16,384 MiB", status["detail"])
+        self.assertNotIn("Install", page["actions"])
+
+        # Itch pre-download incompatible disables Install demo / Install full / Buy.
+        itch_rec = {
+            "id": "itch:555",
+            "source": "itch",
+            "project": "bob/heavy3d",
+            "title": "Heavy 3D",
+            "state": "not_installed",
+            "itch_actions": ["demo", "install", "buy", "connect"],
+            "hardware_compat": {
+                "status": "incompatible",
+                "reason": "hardware_graphics",
+                "detail": "Needs Vulkan 1.4; this console has GLES 3.1.",
+                "warnings": [],
+            },
+        }
+        c.itch_pilot = True
+        c.page = itch_rec["id"]
+        c.page_rec = itch_rec
+        itch_page = c.page_view()
+        for blocked in ("Install demo", "Install full game", "Buy & install on itch.io"):
+            self.assertNotIn(blocked, itch_page["actions"])
+
+        # Installed incompatible game keeps state="installed", hides Play, and preserves Update/Clear save/Uninstall.
+        inst_incompat = {
+            "id": "github:alice/heavy/ramhog",
+            "source": "github",
+            "title": "RAM Hog",
+            "state": "installed",
+            "update": {"state": "available", "version": "v2.0.0"},
+            "has_save": True,
+            "hardware_compat": {
+                "status": "incompatible",
+                "reason": "hardware_graphics",
+                "detail": "Needs Vulkan 1.4. This console supports GLES 3.1.",
+                "warnings": [],
+            },
+        }
+        inst_tile = c.tile(("game", inst_incompat["id"]), inst_incompat)
+        self.assertEqual(inst_tile["badge"], "Can't run")
+        self.assertEqual(inst_tile["tone"], "coral")
+        c.page = inst_incompat["id"]
+        c.page_rec = inst_incompat
+        inst_page = c.page_view()
+        inst_status = c.page_status_view()
+        self.assertEqual(inst_status["tone"], "bad")
+        self.assertIn("graphics hardware", inst_status["status"])
+        self.assertIn("Update available (v2.0.0).", inst_status["detail"])
+        self.assertNotIn("Play", inst_page["actions"])
+        self.assertIn("Update", inst_page["actions"])
+        self.assertIn("Clear save data", inst_page["actions"])
+        self.assertIn("Uninstall", inst_page["actions"])
+
+        # Fallback-skipped hardware profile reports "Not measured" in Settings -> About.
+        c.on_hardware_profile({"arch": "arm64", "graphics": {"gles": "3.1"},
+                               "gpu_tier": None, "cpu_tier": None,
+                               "bench_needed": False, "bench_fallback": True})
+        self.assertEqual(c.hardware_performance_label(), "Not measured")
+
+        # HardwareBench.qml gates the error panel on bench.bad so an empty view
+        # during the 180 ms exit fade-out never flashes a red box.
+        qml = (Path(__file__).resolve().parents[1] / "qml/HardwareBench.qml").read_text()
+        self.assertIn('objectName: "hwbenchErrorRow"\n            visible: bench.bad', qml)
+
+    def test_game_page_below_min_below_best_and_unknown_requirements(self):
+        c = self.make_console()
+        below_min = {
+            "id": "github:alice/sim/city",
+            "source": "github",
+            "title": "City Sim",
+            "state": "not_installed",
+            "installable": True,
+            "hardware_compat": {
+                "status": "below_min",
+                "reason": None,
+                "detail": None,
+                "warnings": ["Needs a faster processor — may run slowly on this console."],
+            },
+        }
+        c.page = below_min["id"]
+        c.page_rec = below_min
+        c.set_screen("game")
+        view = c.page_view()
+        self.assertIn("Install", view["actions"])
+        self.assertIn("faster processor", view["hardwareNote"])
+        self.assertEqual(view["hardwareTone"], "bad")
+        self.assertNotIn("Requirements", {f["label"] for f in view["facts"]})
+
+        below_best = {
+            **below_min,
+            "state": "installed",
+            "hardware_compat": {
+                "status": "below_best",
+                "reason": None,
+                "detail": None,
+                "warnings": ["Runs with reduced settings on this console; best with a faster graphics chip."],
+            },
+        }
+        c.page_rec = below_best
+        view = c.page_view()
+        self.assertIn("Play", view["actions"])
+        self.assertIn("reduced settings", view["hardwareNote"])
+        self.assertEqual(view["hardwareTone"], "dim")
+
+        unknown = {
+            **below_min,
+            "hardware_compat": {"status": "unknown", "reason": None, "detail": None, "warnings": []},
+        }
+        c.page_rec = unknown
+        view = c.page_view()
+        facts = {f["label"]: f["value"] for f in view["facts"]}
+        self.assertEqual(facts["Requirements"], "Not specified")
+        self.assertEqual(view["hardwareNote"], "")
+
+    def test_hardware_changed_refreshes_discover_and_active_search(self):
+        sup = FakeSocket()
+        c = LauncherMenus(
+            sup, FakeSocket(), FakeSocket(),
+            lambda event, **fields: None,
+            lambda delay, fn: None,
+            clock=FakeClock(),
+            system=FakeSocket(),
+        )
+        c.has_library = True
+        c.itch_enabled = True
+        c.search_query = "arcade"
+        c.set_screen("search")
+        sup.sent.clear()
+        c.on_sup({"event": "hardware_changed", "hardware": {"gpu_tier": 3, "cpu_tier": 2, "bench_needed": False}})
+        cmds = [(m["cmd"], m.get("query")) for m in sup.sent]
+        self.assertIn(("library", None), cmds)
+        self.assertIn(("github_search", ""), cmds)
+        self.assertIn(("github_search", "arcade"), cmds)
 
 
 if __name__ == "__main__":

@@ -492,13 +492,18 @@ class DirectoryGame(unittest.TestCase):
             manifest.load_tree(self.root, arch="arm64")
         for obj in ({"internet": 1}, {"internet": None}, {"title": 7}, {"description": False},
                     {"players": 0}, {"players": True}, {"players": 9}, {"hardware": {"graphics": []}},
-                    {"hardware": {"tier": "standard"}}, {"hardware": {"gpu_tier": {}}},
+                    {"hardware": {"gpu_tier": {}}},
                     {"hardware": {"gpu_tier": {"min": 0}}}, {"hardware": {"gpu_tier": {"min": 3, "best": 2}}},
                     {"hardware": {"cpu_tier": {"min": True}}}, {"hardware": {"gpu_tier": {"extra": 1}}},
                     {"hardware": {"graphics": {"gl": 4}}}):
             self.configure(exec=["play"], **obj)
             with self.subTest(obj=obj), self.assertRaises(manifest.Refused):
                 manifest.load_tree(self.root, arch="arm64")
+
+        # Legacy hardware.tier and unrecognized future keys are ignored on read
+        # so older installs and newer catalog manifests stay compatible.
+        self.configure(exec=["play"], hardware={"tier": "standard", "memory_mb": 512, "future_key": True})
+        self.assertEqual(manifest.load_tree(self.root, arch="arm64").hardware, {"memory_mb": 512})
 
     @unittest.skipIf(os.name == "nt", "creating Windows symlinks requires a host privilege")
     def test_tree_only_contains_ordinary_files_and_directories(self):

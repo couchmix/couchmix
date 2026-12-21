@@ -56,8 +56,9 @@ class Contract(unittest.TestCase):
                 itch_catalog.validate_approval(row)
 
     def test_reader_drops_additions_without_conflating_absent_data(self):
-        game = dict(GAME, content_rating={"oars-1.1": {}}, internet=False)
-        raw = snapshot(dict(game, price="$4.99", future=2, funding={}), future=1)
+        game = dict(GAME, content_rating={"oars-1.1": {}}, internet=False, hardware={"memory_mb": 512})
+        raw = snapshot(dict(game, price="$4.99", future=2, funding={},
+                            hardware={"memory_mb": 512, "tier": "standard", "future_hw": 1}), future=1)
         self.assertEqual(itch_catalog.read_snapshot(raw, NOW), (NOW, {"itch:123456": game}))
         self.assertEqual(itch_catalog.read_snapshot(snapshot(), NOW), (NOW, {}))
         self.assertNotIn("content_rating", itch_catalog.listing(GAME))

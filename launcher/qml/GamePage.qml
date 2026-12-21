@@ -193,7 +193,7 @@ Fader {
         Message {
             objectName: "hardwareNote"
             text: page.info.hardwareNote || ""
-            color: Theme.muted
+            color: page.info.hardwareTone === "bad" ? Theme.coral : Theme.muted
         }
         Message { objectName: "profileDisclosure"; text: page.info.disclosure || "" }
 

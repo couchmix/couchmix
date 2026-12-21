@@ -234,6 +234,8 @@ def collect(*, console_dir=None, sys_root=Path("/sys"), dev_root=Path("/dev"),
             check("Vulkan queue submit", True, details.get("vulkan_device") or "")
         if probe.get("bench_needed"):
             add("INFO", "Performance tiers", "Not cached yet (run couchmix-hw-check --rebench)")
+        elif probe.get("bench_fallback") and (probe.get("gpu_tier") is None or probe.get("cpu_tier") is None):
+            add("INFO", "Performance tiers", "Skipped (run couchmix-hw-check --rebench to measure)")
         elif probe.get("gpu_tier") is not None and probe.get("cpu_tier") is not None:
             note = f"GPU tier {probe['gpu_tier']}, CPU tier {probe['cpu_tier']}"
             if probe.get("bench_throttled"):

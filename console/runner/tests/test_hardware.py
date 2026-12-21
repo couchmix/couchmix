@@ -390,7 +390,8 @@ class GraphicsProbe(unittest.TestCase):
                 self.assertFalse(p["bench_needed"])
                 self.assertEqual((p["gpu_tier"], p["cpu_tier"]), (1, 1))
 
-            # Fallback cache record satisfies future probes so skipped consoles don't nag.
+            # Fallback cache record satisfies future probes so skipped consoles don't nag,
+            # while leaving tiers unmeasured (None) so Phase 2 produces no false warnings.
             egl3 = gpu.Device("gles", "3.1", "Mali", False, 16384)
             with mock.patch.object(gpu, "egl_devices", return_value=[egl3]), \
                  mock.patch.object(gpu, "vulkan_devices", return_value=[]):
@@ -401,7 +402,16 @@ class GraphicsProbe(unittest.TestCase):
                 p_hit = hardware.probe(False, 3000, cache_path=cache)
             self.assertFalse(p_hit["bench_needed"])
             self.assertTrue(p_hit["bench_fallback"])
-            self.assertEqual((p_hit["gpu_tier"], p_hit["cpu_tier"]), (1, 1))
+            self.assertEqual((p_hit["gpu_tier"], p_hit["cpu_tier"]), (None, None))
+            self.assertEqual(hardware.evaluate({"gpu_tier": {"min": 4}}, p_hit)["status"], "compatible")
+            self.assertEqual(hardware.evaluate({"memory_mb": 16384}, p_hit)["status"], "incompatible")
+
+            # Legacy fallback caches that persisted (1, 1) also normalize to unmeasured (None, None).
+            legacy_rec = {**rec, "gpu_tier": 1, "cpu_tier": 1}
+            hardware.save_bench_cache(cache, legacy_rec)
+            loaded = hardware.load_bench_cache(cache, p_miss["bench_fingerprint"])
+            self.assertIsNotNone(loaded)
+            self.assertEqual((loaded["gpu_tier"], loaded["cpu_tier"]), (None, None))
 
     def test_cache_write_oserror_keeps_measured_tiers_and_timeout_kills_process_group(self):
         import json as _json
@@ -429,17 +439,25 @@ class GraphicsProbe(unittest.TestCase):
         self.assertIn("No space left", res["save_error"])
         self.assertEqual((res["gpu_tier"], res["cpu_tier"]), (3, 2))
 
-        # Verify process-group kill tears down spawned child processes too.
+        # Verify outer process-group kill tears down nested benchmark subprocesses too
+        # (wrapper is session leader, inner child runs with new_session=False).
         with tempfile.TemporaryDirectory() as tmp:
             pidfile = Path(tmp) / "child.pid"
-            script = f"sleep 30 & echo $! > {pidfile}; wait"
+            inner_py = (
+                "import os, pathlib, sys; "
+                f"sys.path.insert(0, {str(Path(hardware.__file__).resolve().parents[1])!r}); "
+                "from runner import hardware; "
+                "hardware.run_in_process_group(['sh', '-c', "
+                f"'echo $$ > {pidfile}; exec sleep 30'], timeout=10, "
+                "new_session=(os.getpid() != os.getpgrp()))"
+            )
             with self.assertRaises(subprocess.TimeoutExpired):
-                hardware.run_in_process_group(["sh", "-c", script], timeout=0.3)
-            if pidfile.is_file():
-                child_pid = int(pidfile.read_text().strip())
-                time.sleep(0.05)
-                with self.assertRaises(ProcessLookupError):
-                    os.kill(child_pid, 0)
+                hardware.run_in_process_group([sys.executable, "-c", inner_py], timeout=0.5)
+            self.assertTrue(pidfile.is_file())
+            child_pid = int(pidfile.read_text().strip())
+            time.sleep(0.05)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child_pid, 0)
 
     def test_software_overrides_and_icd_mask(self):
         for env in ({"WLR_RENDERER": "pixman"}, {"WLR_BACKENDS": "headless"}, {"LIBGL_ALWAYS_SOFTWARE": "1"},

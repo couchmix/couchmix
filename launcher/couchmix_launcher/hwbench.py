@@ -172,6 +172,8 @@ class HardwareBenchScreen:
             elif self.hardware.get("bench_degraded"):
                 label += " (degraded)"
             return label
+        if self.hardware.get("bench_fallback"):
+            return "Not measured"
         if self.hardware.get("bench_needed"):
             return "Not measured yet"
         return None

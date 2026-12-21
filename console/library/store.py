@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import asdict, replace
 from pathlib import Path
 
-from runner import manifest, oars
+from runner import hardware as runner_hardware, manifest, oars
 from runner.saves import DISK_RESERVE
 
 from . import archives, web_runtime
@@ -86,6 +86,21 @@ class Store:
                     game TEXT PRIMARY KEY REFERENCES games(id) ON DELETE CASCADE,
                     checked_at REAL NOT NULL, channel TEXT NOT NULL, tag TEXT, asset_id TEXT
                 );
+                CREATE TABLE IF NOT EXISTS game_performance (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    game TEXT NOT NULL,
+                    release_id TEXT NOT NULL DEFAULT '',
+                    performance_mode INTEGER NOT NULL DEFAULT 0,
+                    recorded_at REAL NOT NULL,
+                    refresh_hz REAL,
+                    active_frames INTEGER NOT NULL,
+                    idle_intervals INTEGER NOT NULL,
+                    total_commits INTEGER NOT NULL,
+                    active_ms REAL NOT NULL,
+                    summary TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_game_performance_lookup
+                    ON game_performance(game, release_id, performance_mode, recorded_at DESC);
             """)
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
@@ -111,6 +126,7 @@ class Store:
                     ("prerelease", "INTEGER NOT NULL DEFAULT 0"),
                     ("content_rating", "TEXT"),
                     ("itch_release", "TEXT"),
+                    ("hardware", "TEXT"),
                 ):
                     if field not in columns:
                         self.db.execute(f"ALTER TABLE games ADD COLUMN {field} {decl}")
@@ -138,7 +154,8 @@ class Store:
                         WHERE g.source='github'
                     ) g LEFT JOIN game_updates u ON u.game=g.id AND u.channel=g.channel""")
             self.reconcile(backfill_ratings="content_rating" not in columns,
-                           backfill_sessions="multi_profile" not in columns)
+                           backfill_sessions="multi_profile" not in columns,
+                           backfill_hardware="hardware" not in columns)
         self.client = GitHub(self.meta)
         self.itch = ItchLibrary(self)
 
@@ -283,6 +300,8 @@ class Store:
             fields["content_rating"] = json.dumps(record.content_rating)
         if record.itch_release is not None:
             fields["itch_release"] = json.dumps(record.itch_release)
+        if record.hardware is not None:
+            fields["hardware"] = json.dumps(record.hardware)
         keys = ",".join(fields)
         values = ",".join("?" for _ in fields)
         # Replacing an installation also drops its release check via ON DELETE CASCADE.
@@ -398,7 +417,7 @@ class Store:
                     except FileNotFoundError:
                         pass
 
-    def reconcile(self, *, backfill_ratings=False, backfill_sessions=False):
+    def reconcile(self, *, backfill_ratings=False, backfill_sessions=False, backfill_hardware=False):
         # Keep previous saves even when a retired source or architecture cannot run here.
         with self.db:
             self.db.execute("DELETE FROM games WHERE source NOT IN ('github','dev','itch')")
@@ -423,7 +442,7 @@ class Store:
                 except (OSError, ValueError):
                     self.db.execute("DELETE FROM games WHERE id=?", (row["id"],))
                     continue
-                if source != "dev" and (backfill_sessions or backfill_ratings):
+                if source != "dev" and (backfill_sessions or backfill_ratings or backfill_hardware):
                     try:
                         installed = manifest.installed_manifest(path)
                     except manifest.Refused:
@@ -435,7 +454,11 @@ class Store:
                     if backfill_ratings and installed.content_rating is not None:
                         self.db.execute("UPDATE games SET content_rating=? WHERE id=?",
                                         (json.dumps(installed.content_rating), row["id"]))
+                    if backfill_hardware and installed.hardware is not None:
+                        self.db.execute("UPDATE games SET hardware=? WHERE id=?",
+                                        (json.dumps(installed.hardware), row["id"]))
             self.db.execute("DELETE FROM game_updates WHERE game NOT IN (SELECT id FROM games WHERE source='github')")
+            self.db.execute("DELETE FROM game_performance WHERE game NOT IN (SELECT id FROM games)")
         # The SSH guest may have exited after publishing the folder, before registration.
         # Reading its published directory under the same lock also refreshes old metadata.
         for path in self.dev.iterdir():
@@ -539,6 +562,10 @@ class Store:
         if isinstance(rating, str):  # A SQLite row, rather than an already decoded summary.
             rating = json.loads(rating)
         game.update(content_rating=rating, content_notes=oars.notes(rating))
+        hw = game.get("hardware")
+        if isinstance(hw, str):
+            hw = json.loads(hw)
+        game["hardware"] = hw
         release = game.pop("itch_release", None)
         if game.get("source") == "itch" and release:
             game["itch_release"] = json.loads(release) if isinstance(release, str) else release
@@ -572,8 +599,9 @@ class Store:
         if game["source"] == "itch":
             release = game.pop("itch_release")
             project = self.itch.project(game["id"])["project"]
+            hw = game.get("hardware") if game.get("hardware") is not None else release.get("hardware")
             game.update(project=project, creator=project.split("/")[0], edition=release["edition"],
-                        target=release["arch"], hardware=release["hardware"])
+                        target=release["arch"], hardware=hw)
         game.update(
             name=game["title"],
             cover_file=game["cover"],
@@ -829,21 +857,21 @@ class Store:
         # launch should not wait for an unrelated game download to finish.
         return web_runtime.ensure(self.runtimes / "web", self.client, progress, archive=archive, interrupted=interrupted)
 
-    def install(self, gid, progress=None, *, tag=None, expected=None):
+    def install(self, gid, progress=None, *, tag=None, expected=None, hardware_profile=None):
         try:
-            return self._install(gid, progress, tag, expected)
+            return self._install(gid, progress, tag, expected, hardware_profile=hardware_profile)
         except OSError as exc:
             if exc.errno in (errno.ENOSPC, errno.EDQUOT):
                 raise ReleaseError("no_space", "Insufficient space for this release.") from exc
             raise
 
-    def _install(self, gid, progress, wanted=None, expected=None):
+    def _install(self, gid, progress, wanted=None, expected=None, *, hardware_profile=None):
         gid = self._github_id(gid)
         parent = self.github / parts(gid)[1]
         parent.mkdir(parents=True, exist_ok=True)
         with self.transfer, self._publication(gid):
             channel = self.effective_channel(gid)
-            _, _, observed = self.client.default_game(gid, refresh=True, expected=expected, installing=True)
+            ref, entry, observed = self.client.default_game(gid, refresh=True, expected=expected, installing=True)
             found = self.client.releases(gid, channel=channel, tag=wanted, refresh=True)
             chosen = found["selected"]
             if not chosen:
@@ -864,6 +892,23 @@ class Store:
                     "not_found", "No compatible Couchmix .tar.gz asset in the latest GitHub Release."
                 )
             tag, asset, prerelease = chosen["tag"], chosen["asset"], chosen["prerelease"]
+            if hardware_profile is not None:
+                repo, slug = github_target(gid)
+                hw_entry = None
+                if not tag or tag == ref:
+                    hw_entry = entry
+                else:
+                    try:
+                        tagged = self.client._catalog(repo, tag, refresh=True)
+                    except (OSError, ValueError):
+                        tagged = {}
+                    if slug in tagged:
+                        hw_entry = tagged[slug]
+                if hw_entry and hw_entry.get("hardware"):
+                    compat = runner_hardware.evaluate(hw_entry.get("hardware"), hardware_profile)
+                    if compat["status"] == "incompatible":
+                        raise ReleaseError(compat["reason"] or "hardware_graphics",
+                                           compat["detail"] or "This game cannot run on this console.")
             target = chosen["target"]
             # Choosing a pre-release by hand opts this game in, so the page
             # doesn't offer to go straight back to the stable release.
@@ -904,6 +949,11 @@ class Store:
                     if isinstance(exc, OSError) and exc.errno in (errno.ENOSPC, errno.EDQUOT):
                         raise
                     raise ReleaseError("bad_archive", f"Could not install release: {exc}") from exc
+                if hardware_profile is not None and record.hardware:
+                    compat = runner_hardware.evaluate(record.hardware, hardware_profile)
+                    if compat["status"] == "incompatible":
+                        raise ReleaseError(compat["reason"] or "hardware_graphics",
+                                           compat["detail"] or "This game cannot run on this console.")
                 if target == "web":
                     archive.unlink()
                     self.ensure_web_runtime(progress)
@@ -966,6 +1016,74 @@ class Store:
             )
         return {"id": gid, "internet": enabled}
 
+    def record_performance(self, gid, summary, *, release_id="", performance_mode=False,
+                           recorded_at=None, keep=20):
+        """Persist a compact per-run frame-interval histogram summary in SQLite."""
+        gid = canonical_id(gid)
+        if not isinstance(summary, dict):
+            raise ValueError("Invalid frame performance summary.")
+        total_commits = summary.get("total_commits")
+        active_frames = summary.get("active_frames")
+        idle_intervals = summary.get("idle_intervals")
+        active_ms = summary.get("active_ms")
+        refresh_hz = summary.get("refresh_hz")
+        if (any(type(v) is not int or v < 0 for v in (total_commits, active_frames, idle_intervals))
+                or isinstance(active_ms, bool) or not isinstance(active_ms, (int, float)) or active_ms < 0):
+            raise ValueError("Invalid frame performance counters.")
+        if refresh_hz is not None and (isinstance(refresh_hz, bool) or not isinstance(refresh_hz, (int, float)) or refresh_hz < 0):
+            refresh_hz = None
+        rel = str(release_id or "")[:256]
+        mode = 1 if performance_mode else 0
+        when = time.time() if recorded_at is None else float(recorded_at)
+        encoded = json.dumps(summary, separators=(",", ":"), sort_keys=True)
+        with self.db:
+            self.db.execute(
+                """INSERT INTO game_performance
+                   (game, release_id, performance_mode, recorded_at, refresh_hz,
+                    active_frames, idle_intervals, total_commits, active_ms, summary)
+                   VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                (gid, rel, mode, when, float(refresh_hz) if refresh_hz is not None else None,
+                 active_frames, idle_intervals, total_commits, float(active_ms), encoded),
+            )
+            if keep and keep > 0:
+                self.db.execute(
+                    """DELETE FROM game_performance
+                       WHERE game=? AND performance_mode=?
+                         AND id NOT IN (
+                             SELECT id FROM game_performance
+                             WHERE game=? AND performance_mode=?
+                             ORDER BY recorded_at DESC, id DESC LIMIT ?
+                         )""",
+                    (gid, mode, gid, mode, int(keep)),
+                )
+
+    def performance_history(self, gid, *, release_id=None, performance_mode=None, limit=20):
+        """Read recorded per-run frame-interval summaries, newest first."""
+        gid = canonical_id(gid)
+        clauses = ["game=?"]
+        params = [gid]
+        if release_id is not None:
+            clauses.append("release_id=?")
+            params.append(str(release_id))
+        if performance_mode is not None:
+            clauses.append("performance_mode=?")
+            params.append(1 if performance_mode else 0)
+        params.append(max(1, int(limit)))
+        rows = self.db.execute(
+            f"""SELECT game, release_id, performance_mode, recorded_at, refresh_hz,
+                       active_frames, idle_intervals, total_commits, active_ms, summary
+                FROM game_performance WHERE {' AND '.join(clauses)}
+                ORDER BY recorded_at DESC, id DESC LIMIT ?""",
+            tuple(params),
+        ).fetchall()
+        out = []
+        for row in rows:
+            item = dict(row)
+            item["performance_mode"] = bool(item["performance_mode"])
+            item["summary"] = json.loads(item["summary"])
+            out.append(item)
+        return out
+
     def played(self, gid, seconds=0, started=False, profile=None, *, profiles=None):
         gid = canonical_id(gid)
         # An explicit empty list is an all-Guest session and earns no history.
@@ -1023,6 +1141,7 @@ class Store:
                 self.db.execute("DELETE FROM game_settings WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM development_projects WHERE game=?", (gid,))
                 self.db.execute("DELETE FROM game_channels WHERE game=?", (gid,))
+                self.db.execute("DELETE FROM game_performance WHERE game=?", (gid,))
             if source in ("github", "itch"):
                 self._cleanup(gid)
             else:

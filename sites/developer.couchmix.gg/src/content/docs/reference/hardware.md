@@ -55,19 +55,22 @@ or Vulkan 1.2.
 Each field is optional.
 
 - **`memory_mb`** is the minimum memory available to the game, in MiB.
-  Use a whole number from 1 to 1,048,576. Couchmix blocks launch if the
-  game’s memory budget is smaller.
+  Use a whole number from 1 to 1,048,576. Couchmix blocks installation and
+  launch if the game’s memory budget is smaller.
 - **`graphics`** lists the APIs your game can use. The console needs
   to meet just one of the listed minimum versions. Use `gl` for desktop
   OpenGL, `gles` for OpenGL ES or `vulkan` for Vulkan. Write each version
   as a quoted string such as `"3.1"`. Omit the field if you have no minimum.
+  Missing required APIs block installation and launch.
 - **`gpu_tier`** describes the graphics tier needed (`min`) and recommended
   (`best`), as whole numbers from 1 upward (`best >= min` when both are set).
-  Tiers are soft guidance and never block launch.
+  Tiers are soft guidance: a weaker GPU shows a calm warning before install
+  and play, and never blocks launch.
 - **`cpu_tier`** uses the same `{ "min", "best" }` shape for processor-heavy
   games (emulators, simulations, heavy JS). Most games can omit `cpu_tier`.
   GPU and CPU tier numbers are independent ladders and not comparable across
-  axes.
+  axes. Omitting `hardware` shows `Requirements: Not specified` on the game
+  page.
 
 Only list renderers the game can actually select. For example, if your
 engine always starts in Vulkan, listing GLES as a fallback could let it

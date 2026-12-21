@@ -386,7 +386,8 @@ class SupervisorTests(unittest.TestCase):
         self.assertEqual(broadcasts[-1]["state"], "done")
         self.assertEqual(broadcasts[-1]["save_error"], "disk full")
 
-        # 5. Skip fallback persists fallback cache record so future boots don't nag.
+        # 5. Skip fallback persists fallback cache record with unmeasured (None)
+        # tiers so future boots don't nag and Phase 2 emits no false tier warnings.
         cache_file = sup_mod.hardware.bench_cache_path(sup.args.home)
         if os.path.exists(cache_file):
             os.remove(cache_file)
@@ -396,11 +397,17 @@ class SupervisorTests(unittest.TestCase):
         sup.hardware_profile["bench_fingerprint"] = "fp-fallback-1"
         skipped = sup.handle(None, {"cmd": "accept_hardware_bench", "fallback": True})
         self.assertTrue(skipped["ok"] and skipped["saved"])
-        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (1, 1))
+        self.assertEqual((sup.hardware_profile["gpu_tier"], sup.hardware_profile["cpu_tier"]), (None, None))
+        self.assertFalse(sup.hardware_profile["bench_needed"])
         self.assertTrue(sup.hardware_profile["bench_fallback"])
+        self.assertEqual(
+            sup_mod.hardware.evaluate({"gpu_tier": {"min": 3}}, sup.hardware_profile)["status"],
+            "compatible",
+        )
         loaded = sup_mod.hardware.load_bench_cache(cache_file, "fp-fallback-1")
         self.assertIsNotNone(loaded)
         self.assertTrue(loaded["fallback"])
+        self.assertEqual((loaded["gpu_tier"], loaded["cpu_tier"]), (None, None))
 
 
 if __name__ == "__main__":

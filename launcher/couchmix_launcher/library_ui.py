@@ -35,6 +35,8 @@ ERRORS = {
     "web_runtime_offline": "Connect to the internet to download the web game runtime, then try again.",
     "web_runtime_failed": "The web game runtime could not be installed. Try again.",
     "rate_limited": "GitHub's request limit has been reached. Try again later.",
+    "hardware_graphics": "This game can't run on this console's graphics hardware.",
+    "hardware_memory": "This game needs more memory than this console has for games.",
 }
 ERROR_DEFAULT = "The download didn't work."
 
@@ -253,9 +255,26 @@ def sentence(s):
     return s if s[-1] in ".!?" else s + "."
 
 
+def hardware_compat(rec):
+    compat = rec.get("hardware_compat")
+    return compat if isinstance(compat, dict) else {}
+
+
+def hardware_incompatible(rec):
+    return hardware_compat(rec).get("status") == "incompatible"
+
+
 def hardware_warnings(rec):
-    compat = rec.get("hardware_compat") or {}
+    compat = hardware_compat(rec)
     return compat.get("warnings", []) if compat.get("status") in ("warn", "below_min", "below_best") else []
+
+
+def hardware_tone(rec):
+    return "bad" if hardware_compat(rec).get("status") in ("warn", "below_min") else "dim"
+
+
+def hardware_requirements_fact(rec):
+    return "Not specified" if hardware_compat(rec).get("status") == "unknown" else None
 
 
 def notes(rec, *, include_hardware=True):
@@ -587,6 +606,14 @@ def status(rec, dl=None):
         ust = upd.get("state")
         if ust == "checking":
             return "busy", "Checking for updates...", None, -1.0
+        if hardware_incompatible(rec):
+            compat = hardware_compat(rec)
+            detail = compat.get("detail")
+            if ust == "available":
+                ver = upd.get("version")
+                note = f"Update available ({ver})." if ver else "Update available."
+                detail = f"{detail} {note}" if detail else note
+            return "bad", unplayable_sentence({"reason": compat.get("reason")}), detail, None
         if ust == "available":
             ver = upd.get("version")
             older = downgrade_words(rec, upd)
@@ -611,6 +638,9 @@ def status(rec, dl=None):
     if st == "unplayable":
         e = error_of(rec, dl) or {}
         return "bad", unplayable_sentence(e), e.get("detail"), None
+    if hardware_incompatible(rec):
+        compat = hardware_compat(rec)
+        return "bad", unplayable_sentence({"reason": compat.get("reason")}), compat.get("detail"), None
     e = error_of(rec, dl)
     if e and e.get("kind"):
         # Not installed, with a reason: the store files a game added while
@@ -676,12 +706,13 @@ def itch_actions(rec):
         return []
     installed = rec.get("state") == "installed"
     full = installed and rec.get("edition") == "full"
+    incompat = not installed and hardware_incompatible(rec)
     actions = []
     if installed and "update" in offered:
         actions.append(("Update", "itch_update"))
-    if not installed and "demo" in offered:
+    if not installed and not incompat and "demo" in offered:
         actions.append(("Install demo", "itch_demo"))
-    if not full:
+    if not full and not incompat:
         if "install" in offered:
             actions.append(("Install full game", "itch_install"))
         elif "buy" in offered:
@@ -706,7 +737,9 @@ def actions(rec, dl=None, *, support=False):
         return []
     is_itch = str(rec.get("id", "")).startswith("itch:")
     if state == "installed":
-        out = [("Play demo" if is_itch and rec.get("edition") == "demo" else "Play", "play")]
+        out = []
+        if not hardware_incompatible(rec):
+            out.append(("Play demo" if is_itch and rec.get("edition") == "demo" else "Play", "play"))
         if is_itch:
             out.extend(itch_actions(rec))
         if support and not is_itch:
@@ -733,9 +766,11 @@ def actions(rec, dl=None, *, support=False):
     if is_itch:
         return itch_actions(rec)
     out = []
-    if is_updatable(rec) and (rec.get("installable") or state == "failed" and rec.get("installable") is not False):
+    if (is_updatable(rec) and not hardware_incompatible(rec)
+            and (rec.get("installable") or state == "failed" and rec.get("installable") is not False)):
         out.append(("Install", "download"))
-        if support and not is_itch:
+    if is_updatable(rec) and support and not is_itch:
+        if (rec.get("installable") or state == "failed" and rec.get("installable") is not False):
             out.append(("Support developer", "support"))
     return out + release_actions(rec)
 

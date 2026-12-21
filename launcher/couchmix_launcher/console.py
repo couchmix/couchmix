@@ -3755,10 +3755,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                          progress=-1.0 if frac is None else float(frac))
             elif st == "installed" and lib.failed_update(dl):
                 t.update(badge="Update failed", brief="Failed", tone="coral", icon="bad")
+            elif st == "installed" and lib.hardware_incompatible(rec):
+                t.update(badge="Can't run", brief="Can't run", tone="coral", icon="bad")
             elif st == "installed" and (rec.get("update_needed") or lib.update_info(rec).get("state") == "available"):
                 t.update(badge="Update available", brief="Update", tone="sky", icon="busy")
             elif st == "not_installed":
-                t.update(badge="Not installed", tone="muted", icon="busy")
+                if lib.hardware_incompatible(rec):
+                    t.update(badge="Can't run", brief="Can't run", tone="coral", icon="bad")
+                else:
+                    t.update(badge="Not installed", tone="muted", icon="busy")
             elif st == "failed":
                 t.update(badge="Download failed", brief="Failed", tone="coral", icon="bad")
             elif st == "unplayable":
@@ -3949,6 +3954,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                  ("Pre-release available", lib.prerelease_available(rec)),
                  ("Release channel", lib.channel_text(rec)),
                  ("Size", lib.size_text(rec, dl)), ("Players", lib.players_text(rec)),
+                 ("Requirements", lib.hardware_requirements_fact(rec)),
                  ("Played", lib.playtime_text(rec)), ("Last played", lib.last_played_text(rec)),
                  ("Save data", lib.save_fact(rec))]
         listing = ""
@@ -4003,6 +4009,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             "facts": rows,
             "detailPage": self.detail_page, "previous": self.glyph("LB"), "next": self.glyph("RB"),
             "notes": page_notes, "hardwareNote": safe(" ".join(lib.hardware_warnings(rec)), 300),
+            "hardwareTone": lib.hardware_tone(rec),
             "actions": [a[0] for a in acts], "commands": [a[1] for a in acts], "focus": self.page_index(acts),
         }
 

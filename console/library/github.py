@@ -178,6 +178,7 @@ def tile(repo, ref, slug, entry):
         cover_ref=ref,
         content_rating=rating,
         content_notes=oars.notes(rating),
+        **({"hardware": entry["hardware"]} if "hardware" in entry else {}),
     )
 
 

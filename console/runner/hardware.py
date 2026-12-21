@@ -290,6 +290,11 @@ def load_bench_cache(path, expected_fingerprint):
         return None
     if data.get("fingerprint") != expected_fingerprint:
         return None
+    if data.get("fallback") is True:
+        out = dict(data)
+        out["gpu_tier"] = None
+        out["cpu_tier"] = None
+        return out
     gpu_tier, cpu_tier = data.get("gpu_tier"), data.get("cpu_tier")
     if type(gpu_tier) is not int or gpu_tier < 1 or type(cpu_tier) is not int or cpu_tier < 1:
         return None
@@ -367,8 +372,8 @@ def find_bench_binary(places=BENCH_PLACES):
     return None
 
 
-def run_in_process_group(cmd, *, timeout, cwd=None, env=None):
-    """Run a command in its own process group and SIGKILL the whole group on timeout."""
+def run_in_process_group(cmd, *, timeout, cwd=None, env=None, new_session=True):
+    """Run a command and SIGKILL it (and its group when new_session=True) on timeout."""
     proc = subprocess.Popen(
         cmd,
         cwd=cwd,
@@ -377,14 +382,17 @@ def run_in_process_group(cmd, *, timeout, cwd=None, env=None):
         stderr=subprocess.PIPE,
         text=True,
         errors="replace",
-        start_new_session=True,
+        start_new_session=new_session,
     )
     try:
         stdout, stderr = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
+        if new_session:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+        else:
             proc.kill()
         try:
             proc.communicate(timeout=5)
@@ -394,15 +402,19 @@ def run_in_process_group(cmd, *, timeout, cwd=None, env=None):
     return subprocess.CompletedProcess(cmd, proc.returncode, stdout, stderr)
 
 
-def fallback_bench_record(fingerprint, *, arch=None, gpu_tier=1, cpu_tier=1, reason="skipped"):
-    """Persistable fallback cache record when benchmarking is unavailable or skipped."""
+def fallback_bench_record(fingerprint, *, arch=None, gpu_tier=None, cpu_tier=None, reason="skipped"):
+    """Persistable fallback cache record when benchmarking is unavailable or skipped.
+
+    Tiers default to None (unmeasured) so skipping does not trigger false
+    below_min/below_best warnings; launch env still defaults None to tier 1.
+    """
     return {
         "bench_version": BENCH_VERSION,
         "calibration_mesa": BENCH_CALIBRATION_MESA,
         "provisional_thresholds": BENCH_THRESHOLDS_PROVISIONAL,
         "fingerprint": fingerprint,
-        "gpu_tier": int(gpu_tier),
-        "cpu_tier": int(cpu_tier),
+        "gpu_tier": int(gpu_tier) if gpu_tier is not None else None,
+        "cpu_tier": int(cpu_tier) if cpu_tier is not None else None,
         "stable": False,
         "unstable_reasons": [str(reason)] if reason else [],
         "throttled": False,
@@ -441,7 +453,14 @@ def benchmark(*, allow_software=False, home=None, cache_path=None, bench_bin=Non
 
     try:
         if run is subprocess.run:
-            proc = run_in_process_group(cmd, timeout=BENCH_INNER_TIMEOUT_S)
+            # Stay in the caller's process group when already running as a
+            # session/group leader (e.g. spawned by supervisor's run_in_process_group)
+            # so an outer killpg terminates both wrapper and couchmix-hw-bench.
+            proc = run_in_process_group(
+                cmd,
+                timeout=BENCH_INNER_TIMEOUT_S,
+                new_session=(os.getpid() != os.getpgrp()),
+            )
         else:
             proc = run(cmd, capture_output=True, text=True, errors="replace", timeout=BENCH_INNER_TIMEOUT_S)
     except (OSError, subprocess.SubprocessError) as exc:

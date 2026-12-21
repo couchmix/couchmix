@@ -40,8 +40,7 @@ def validate_release(gid, tag, asset, release):
     itch.version(tag)
     if release["hardware"] is not None:
         try:
-            if manifest.parse_hardware(release["hardware"]) != release["hardware"]:
-                raise ValueError("Unsupported hardware fields.")
+            manifest.parse_hardware(release["hardware"])
         except (manifest.Refused, TypeError) as exc:
             raise ValueError("Invalid hardware.") from exc
 

@@ -527,6 +527,8 @@ class Game:
         self.pad_devs = {}  # node -> the device number pads_ready said it has
         self.pads_due = None
         self.mapped_at = None
+        self.frame_summary = None
+        self.proxy_thread = None
         self.term_at = None
         self.closed = False  # asked to close its window for a quit (close_window), not SIGTERMed
         self.paused = False
@@ -1448,6 +1450,7 @@ class Supervisor:
             extra_env[k] = v
         trace_requested = extra_env.pop("COUCHMIX_DEV_TRACE", None) == "1"
         store_requested = extra_env.pop("COUCHMIX_CRASH_TRACE", None) == "1"
+        frame_trace_requested = extra_env.pop("COUCHMIX_FRAME_TRACE", None) == "1"
         g.dev_trace = ((gid or "").startswith("dev:") and not man.static_elf and man.arch != "web"
                        and (trace_requested or getattr(self.args, "dev_backtraces", False)))
         g.crash_trace = ((gid or "").startswith(("github:", "itch:")) and not man.static_elf and man.arch != "web"
@@ -1478,6 +1481,9 @@ class Supervisor:
             "network": g.internet,
             "web_runtime": g.web_runtime,
         }
+        if g.stem and ((gid or "").startswith("dev:") or frame_trace_requested
+                       or getattr(self.args, "frame_trace", False)):
+            jail_kwargs["frame_trace_path"] = os.path.join(self.run_dir, f"{g.stem}.frames")
         if g.session:
             jail_kwargs.update(shared_save_dir=str(shared), player_saves={k: str(v) for k, v in saves.items()},
                                session=g.session.snapshot())
@@ -1564,7 +1570,8 @@ class Supervisor:
         )
         if j.proxy:
             pipe = j.proxy.take_notification()
-            threading.Thread(target=self.read_proxy_notify, args=(g, pipe), daemon=True).start()
+            g.proxy_thread = threading.Thread(target=self.read_proxy_notify, args=(g, pipe), daemon=True)
+            g.proxy_thread.start()
         else:
             self.window_mapped(g)  # Headless runs have no compositor.
         if g.data_path:
@@ -1972,8 +1979,16 @@ class Supervisor:
 
     def read_proxy_notify(self, game, pipe):
         with pipe:
-            if pipe.readline(2) == b"M\n":
-                self.window_mapped(game)
+            for raw in iter(lambda: pipe.readline(8192), b""):
+                if raw == b"M\n":
+                    self.window_mapped(game)
+                elif raw.startswith(b"P ") and raw.endswith(b"\n"):
+                    try:
+                        summary = json.loads(raw[2:].decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError):
+                        summary = None
+                    if isinstance(summary, dict):
+                        game.frame_summary = summary
 
     def window_mapped(self, game):
         with self.lock:
@@ -2291,6 +2306,11 @@ class Supervisor:
                     game.jail.release()  # its Wayland socket goes with it
                 except Exception as exc:
                     log_err("jail_release", exc)
+            if getattr(game, "proxy_thread", None) is not None:
+                try:
+                    game.proxy_thread.join(1.0)
+                except Exception as exc:
+                    log_err("proxy_thread_join", exc)
             # Its playtime ends with it, not after the sync below.
             def _add_pt():
                 with self.lock:
@@ -2483,9 +2503,21 @@ class Supervisor:
             self.add_playtime(game, self.behind(game))
             ran_s = time.monotonic() - game.started
             evidence = game.crash_evidence if reason == "crashed" else {}
+            frame_summary = getattr(game, "frame_summary", None)
+            if frame_summary and game.game_id and hasattr(self.library, "record_performance"):
+                rel_id = ""
+                if game.release_identity:
+                    rel_id = str(game.release_identity[1] or game.release_identity[0] or "")
+                try:
+                    self.library.record_performance(game.game_id, frame_summary,
+                                                    release_id=rel_id, performance_mode=False)
+                except Exception as exc:  # noqa: BLE001
+                    self.events.write("frame_summary_store_failed", cart=game.cart,
+                                      game=game.game_id, error=str(exc)[:200])
             rec = self.events.write("terminated", cart=game.cart, game=game.game_id, rc=rc, reason=reason,
                                     detail=detail, ran_s=ran_s, memory_peak=game.mem_peak, **game.launch_metadata(),
                                     **evidence,
+                                    **({"frame_summary": frame_summary} if frame_summary else {}),
                                     tasks_peak=game.tasks_peak, tasks_refused=game.tasks_refused,
                                     **({"after": after} if after else {}),
                                     **({} if game.proc else {"started": False}),
@@ -3574,8 +3606,8 @@ class Supervisor:
                                 "unstable_reasons": list(pending.get("unstable_reasons") or [])})
                 return {"ok": True, "hardware": profile}
             if msg.get("fallback"):
-                gpu_tier = self.hardware_profile.get("gpu_tier") or 1
-                cpu_tier = self.hardware_profile.get("cpu_tier") or 1
+                gpu_tier = self.hardware_profile.get("gpu_tier")
+                cpu_tier = self.hardware_profile.get("cpu_tier")
                 fp = self.hardware_profile.get("bench_fingerprint")
                 if not fp:
                     fp = hardware.compute_fingerprint(hardware.fingerprint_inputs(
@@ -3761,6 +3793,8 @@ def arg_parser():
                    help="symbolize local developer games' crashes for couchmix dev")
     p.add_argument("--crash-traces", action="store_true",
                    help="opt in to raw crash offsets for dynamically linked store games")
+    p.add_argument("--frame-trace", action="store_true",
+                   help="record raw Wayland commit intervals into runs/<stem>.frames for calibration")
     p.add_argument("--game-env", action="append", default=[], help="KEY=VALUE for the game")
     p.add_argument("--video-driver", default="wayland" if os.environ.get("WAYLAND_DISPLAY") else "",
                    help="SDL video driver for games (default: wayland when WAYLAND_DISPLAY is set)")

@@ -232,3 +232,36 @@ class Contract(unittest.TestCase):
                     "https://a.org/%xy", "https://a.org%2fb.org", "https://[::1]example.org"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 catalog.funding_host(bad)
+
+    def test_hardware_declaration_roundtrips_and_validates(self):
+        hw = {"memory_mb": 1024, "graphics": {"gles": "3.1", "vulkan": "1.2"},
+              "gpu_tier": {"min": 2, "best": 3}, "cpu_tier": {"min": 1}}
+        meta = catalog.metadata("pong", {"title": "Pong", "description": "Classic", "players": 2, "hardware": hw})
+        self.assertEqual(meta["hardware"], hw)
+        raw = json.dumps({
+            "version": 1, "generated_at": NOW,
+            "repos": [{"repo": REPO, "repo_id": 42, "owner_id": 7, "ref": "a" * 40,
+                       "games": {"pong": meta}}],
+        }).encode()
+        _, repos = catalog.read_snapshot(raw, NOW)
+        self.assertEqual(repos[REPO]["games"]["pong"]["hardware"], hw)
+
+        # Legacy hardware.tier and unknown future keys are stripped on read
+        # instead of dropping the game or breaking older consoles.
+        meta_ext = catalog.metadata(
+            "pong",
+            {"title": "Pong", "description": "Classic", "players": 2,
+             "hardware": {"tier": "standard", "memory_mb": 512, "future_field": {"x": 1}}},
+        )
+        self.assertEqual(meta_ext["hardware"], {"memory_mb": 512})
+        raw_ext = json.dumps({
+            "version": 1, "generated_at": NOW,
+            "repos": [{"repo": REPO, "repo_id": 42, "owner_id": 7, "ref": "a" * 40,
+                       "games": {"pong": {**meta_ext, "hardware": {**hw, "future_v2": 99}}}}],
+        }).encode()
+        _, repos_ext = catalog.read_snapshot(raw_ext, NOW)
+        self.assertEqual(repos_ext[REPO]["games"]["pong"]["hardware"], hw)
+
+        for bad_hw in ({"memory_mb": 0}, {"gpu_tier": {"min": 3, "best": 2}}, {"graphics": {"gl": "x"}}):
+            with self.subTest(bad_hw=bad_hw), self.assertRaises(ValueError):
+                catalog.metadata("pong", {"title": "Pong", "description": "", "players": 1, "hardware": bad_hw})

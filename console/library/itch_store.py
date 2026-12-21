@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 
+from runner import hardware as runner_hardware
+
 from . import itch, itch_directory, itch_package
 from .github import ReleaseError
 from .registry import SLUG, parts
@@ -221,7 +223,7 @@ class ItchLibrary:
                 OR itch_checks.checked_at > ?""",
                 (checked_at, channel, version, retry_at, game["id"], game["asset_id"], time.time()))
 
-    def install(self, player, link, build, expected, *, previous, check, publish, progress=None):
+    def install(self, player, link, build, expected, *, previous, check, publish, progress=None, hardware_profile=None):
         """The caller supplies an operation check and a final locked publication context."""
         from .store import fsync_dir
 
@@ -254,6 +256,11 @@ class ItchLibrary:
                         progress("verifying", archive.stat().st_size, archive.stat().st_size)
                     record, slug = itch_package.unpack(archive, root, build, slug, check)
                     archive.unlink()
+                    if hardware_profile is not None and record.hardware:
+                        compat = runner_hardware.evaluate(record.hardware, hardware_profile)
+                        if compat["status"] == "incompatible":
+                            raise ReleaseError(compat["reason"] or "hardware_graphics",
+                                               compat["detail"] or "This game cannot run on this console.")
                     if build.target == "web":
                         check()
                         # check raises on cancellation, even between stalled retries.

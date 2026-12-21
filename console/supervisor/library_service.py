@@ -12,7 +12,7 @@ from library import catalog, web_runtime
 from library.github import CHANNELS, ReleaseError
 from library.registry import github_target, parts
 from library.store import MissingGame, Store
-from runner import web_runtime_pins
+from runner import hardware as runner_hardware, web_runtime_pins
 from runner.manifest import Refused
 from runner.saves import chmod_dirs_nofollow
 from supervisor.parental import DENIED, identity
@@ -248,6 +248,20 @@ class LibraryService:
             except ERRORS:
                 self.sup.events.write("pad_preferences_failed")
 
+    def attach_hardware_compat(self, rec):
+        """Evaluate manifest hardware requirements against the console profile."""
+        if not isinstance(rec, dict):
+            return rec
+        profile = getattr(self.sup, "hardware_profile", None)
+        if not isinstance(profile, dict):
+            return rec
+        rec["hardware_compat"] = runner_hardware.evaluate(rec.get("hardware"), profile)
+        return rec
+
+    def record_performance(self, gid, summary, *, release_id="", performance_mode=False):
+        with self.write_run_state():
+            self.store.record_performance(gid, summary, release_id=release_id, performance_mode=performance_mode)
+
     def mark_started(self, gid, profile):
         with self.write_run_state():
             self.store.played(gid, started=True, profiles=profile if isinstance(profile, list) else [profile])
@@ -318,7 +332,8 @@ class LibraryService:
                     self.changed()
                 return {"ok": True, **result}
             if cmd == "library":
-                games = {g["id"]: policy.tile(g) if policy else g for g in self.store.games()}
+                games = {g["id"]: self.attach_hardware_compat(policy.tile(g) if policy else g)
+                         for g in self.store.games()}
                 if policy and policy.restricted:
                     return {"ok": True, "games": [g for g in games.values() if policy.visible(g["id"], tile=g)],
                             "failures": policy.failures_for_player(), "parental": policy.state(),
@@ -509,7 +524,8 @@ class LibraryService:
                 self.sup.broadcast(event, droppable=state in ("downloading", "web_runtime", "preparing_shaders")
                                    and 0 < got < total)
 
-        game = self.store.install(gid, progress=progress, tag=tag, expected=expected)
+        game = self.store.install(gid, progress=progress, tag=tag, expected=expected,
+                                  hardware_profile=getattr(self.sup, "hardware_profile", None))
         try:
             self.sup.prepare_shaders(gid, trigger="install", progress=progress)
         except Exception as exc:  # noqa: BLE001
@@ -621,6 +637,11 @@ class LibraryService:
                         return
                 if cmd == "game" and result["ok"] and policy:
                     policy.tile(result["game"])
+                if cmd in ("game", "check_update") and result["ok"] and isinstance(result.get("game"), dict):
+                    self.attach_hardware_compat(result["game"])
+                if cmd == "github_search" and result["ok"] and isinstance(result.get("games"), list):
+                    for item in result["games"]:
+                        self.attach_hardware_compat(item)
                 if cmd == "game" and result["ok"] and not local:
                     transfer = self.installing.get(gid) or self.failed_downloads.get(gid)
                     if transfer:

@@ -272,7 +272,7 @@ class Jail:
                  die_with_parent=True, cache_dir=None, shared_cache_dir=None, allow_software_gpu=None,
                  network=None, data_dir=None, gpu_prefixes=None, web_runtime=None,
                  shared_save_dir=None, player_saves=None, session=None, avatars_dir=None,
-                 prepare=False):
+                 prepare=False, frame_trace_path=None):
         self.root = os.path.abspath(root)
         self.prepare = bool(prepare)
         self.save_dir = os.path.abspath(save_dir) if save_dir else None
@@ -330,6 +330,7 @@ class Jail:
             gpu_prefixes = device_profile.load_profile()["gpu"]["env_prefixes"]
         self.pass_prefixes = PASS_PREFIXES + tuple(gpu_prefixes)
         self.fullscreen = fullscreen
+        self.frame_trace_path = os.path.abspath(frame_trace_path) if frame_trace_path else None
         self.environ = dict(os.environ if environ is None else environ)
         self.allow_software_gpu = (hardware.software_gpu_allowed(self.environ) if allow_software_gpu is None
                                    else allow_software_gpu)
@@ -438,6 +439,8 @@ class Jail:
             flags.append("--fullscreen")
         if self.prepare:
             flags.append("--prepare")
+        if self.frame_trace_path:
+            flags += ["--frame-trace", self.frame_trace_path]
         return flags
 
     def runtime_dir(self):

@@ -14,6 +14,7 @@ from library.github import ReleaseError
 from library.itch_player import Player, guarded
 from library.registry import parts
 from library.store import MissingGame
+from runner import hardware as runner_hardware
 from supervisor import itch_config
 from supervisor.itch_credentials import Credentials
 from supervisor.parental import DENIED, identity
@@ -393,6 +394,10 @@ class ItchService:
         policy = getattr(self.sup, "parental", None)
         if policy and tile.get("asset_id"):
             policy.tile(tile)
+        self.library.attach_hardware_compat(tile)
+        if ((tile.get("hardware_compat") or {}).get("status") == "incompatible"
+                and tile.get("state") != "installed" and isinstance(tile.get("itch_actions"), list)):
+            tile["itch_actions"] = [a for a in tile["itch_actions"] if a not in ("demo", "install", "buy")]
         if self.active and self.active.conn is op.conn and op.gid in self.library.installing:
             tile["download"] = self.library.installing[op.gid]
 
@@ -698,6 +703,13 @@ class ItchService:
             if installed and (installed["edition"] == "full" or edition == "demo"):
                 raise ReleaseError("edition", "This game is already installed.")
         row = self.games.live(op.gid, op.expected, advance=True, editions=(edition,))
+        if op.action in ("install", "demo", "buy", "update") and row.get("hardware"):
+            profile = getattr(self.sup, "hardware_profile", None)
+            if isinstance(profile, dict):
+                compat = runner_hardware.evaluate(row.get("hardware"), profile)
+                if compat["status"] == "incompatible":
+                    raise ReleaseError(compat["reason"] or "hardware_graphics",
+                                       compat["detail"] or "This game cannot run on this console.")
         channel = self._target(row, edition, installed)
         if not channel:
             if op.action == "recheck":
@@ -713,6 +725,13 @@ class ItchService:
             free = "demo" if edition == "demo" else None
             link = self._pair(op, free)
             row = self.games.live(op.gid, op.expected, advance=True, editions=(edition,))
+            if op.action in ("install", "demo", "buy", "update") and row.get("hardware"):
+                profile = getattr(self.sup, "hardware_profile", None)
+                if isinstance(profile, dict):
+                    compat = runner_hardware.evaluate(row.get("hardware"), profile)
+                    if compat["status"] == "incompatible":
+                        raise ReleaseError(compat["reason"] or "hardware_graphics",
+                                           compat["detail"] or "This game cannot run on this console.")
             if self._target(row, edition, installed) != channel:
                 raise itch_store.changed()
         access = self._access(op, link, row, channel)
@@ -766,7 +785,8 @@ class ItchService:
             self._emit(op, "installing")
             progress("downloading", 0, 0)
         result = self.games.install(self.player, link, build, op.expected, previous=op.previous,
-                                    check=lambda: self._check(op), publish=lambda: self.sup.lock, progress=progress)
+                                    check=lambda: self._check(op), publish=lambda: self.sup.lock, progress=progress,
+                                    hardware_profile=getattr(self.sup, "hardware_profile", None))
 
         def prepare_progress(state, got, total):
             intermediate = got > 0 and got != total
