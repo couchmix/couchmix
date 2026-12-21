@@ -423,3 +423,24 @@ class Development(DevelopmentFixture):
         self.assertEqual(reply["reply_to"], "launch")
         self.assertFalse(reply["ok"])
         self.assertTrue(self.c.call("status")["parental"]["enabled"])
+
+    def test_restricted_dev_hardware_overrides_and_playtest_summary(self):
+        agent = self.laptop()
+        KIT.sync_game(agent, self.project, pinned=False)
+        status = agent.sup("status")
+        self.assertTrue(status.get("dev_hardware_overrides"))
+        # Invalid override surfaces the descriptive detail (not bare "bad_request") over restricted SSH.
+        bad_reply = agent.sup("launch", id=GAME, dev_hardware={"gpu_tier": 99})
+        self.assertFalse(bad_reply["ok"])
+        self.assertIn("gpu_tier", bad_reply["error"])
+        mark = KIT.play(agent, self.project, hardware_overrides={"gpu_tier": 1, "cpu_tier": 2, "memory_max": 512 << 20})
+        run = fake_starts(self.data)[-1]
+        self.assertEqual(run["env"]["COUCHMIX_GPU_TIER"], "1")
+        self.assertEqual(run["env"]["COUCHMIX_CPU_TIER"], "2")
+        self.assertEqual(run["env"]["COUCHMIX_MEMORY_MAX"], str(512 << 20))
+        self.quit()
+        term = agent.wait(lambda e: e.get("event") == "terminated" and e.get("game") == GAME, mark, 5.0)
+        self.assertIsNotNone(term)
+        self.assertIsInstance(term.get("playtest_summary"), dict)
+        self.assertEqual(term["playtest_summary"]["overrides"],
+                         {"gpu_tier": 1, "cpu_tier": 2, "memory_max": 512 << 20})

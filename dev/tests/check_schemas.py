@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 from test_tool import REPO, TOOL, cmdev
 from kit import itch_target
 from library import catalog, itch_catalog
-from runner import manifest, oars
+from runner import hardware, manifest, oars
 
 ROOT = Path(REPO)
 SITE = ROOT / "sites/developer.couchmix.gg"
@@ -38,8 +38,51 @@ CONFIG = validator("couchmix-dev.schema.json")
 
 def check_manifest(document):
     for slug, entry in manifest.games(json.dumps(document).encode()).items():
-        # The CLI checks the vocabulary. The runner tolerates older declarations.
+        # The CLI checks the vocabulary and rejects deprecated hardware.tier.
+        # The runner tolerates older declarations on installed games.
         oars.validate(slug, entry)
+        manifest.validate_hardware_authoring(entry, slug=slug)
+
+
+def check_hardware_snapshot(document):
+    """Validate a /run/couchmix/hardware.json runtime snapshot example against game_snapshot()."""
+    ref = hardware.game_snapshot(
+        {"arch": "arm64", "memory_total_mb": 4096, "graphics": {"gles": "3.1"}, "gpu_tier": 1, "cpu_tier": 1},
+        memory_max_bytes=2048 << 20, vram_budget_bytes=1024 << 20, form_factor="tv", mode="default",
+    )
+    if set(document) != set(ref):
+        raise ValueError(f"Unexpected hardware.json keys: {sorted(document)}")
+    if document["version"] != ref["version"]:
+        raise ValueError("hardware.json version mismatch")
+    for key in ("gpu_tier", "cpu_tier"):
+        if type(document[key]) is not int or document[key] < 1:
+            raise ValueError(f"hardware.json {key} must be a positive integer")
+    mem = document["memory"]
+    if set(mem) != set(ref["memory"]):
+        raise ValueError("Invalid hardware.json memory object")
+    if mem["total_mb"] is not None and (type(mem["total_mb"]) is not int or mem["total_mb"] < 0):
+        raise ValueError("Invalid hardware.json memory.total_mb")
+    if type(mem["game_max_mb"]) is not int or mem["game_max_mb"] < 0:
+        raise ValueError("Invalid hardware.json memory.game_max_mb")
+    if mem["vram_budget_mb"] is not None and (type(mem["vram_budget_mb"]) is not int or mem["vram_budget_mb"] < 0):
+        raise ValueError("Invalid hardware.json memory.vram_budget_mb")
+    cpu = document["cpu"]
+    if set(cpu) != set(ref["cpu"]) or cpu["arch"] not in ("arm64", "amd64") or type(cpu["cores"]) is not int or cpu["cores"] < 1:
+        raise ValueError("Invalid hardware.json cpu object")
+    gfx = document["graphics"]
+    if set(gfx) != set(ref["graphics"]) or gfx["preferred"] not in ("gles", "vulkan"):
+        raise ValueError("Invalid hardware.json graphics object")
+    if not isinstance(gfx["apis"], dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and re.fullmatch(r"[0-9]+\.[0-9]+", v)
+        for k, v in gfx["apis"].items()
+    ):
+        raise ValueError("Invalid hardware.json graphics.apis")
+    if gfx["max_texture_size"] is not None and (type(gfx["max_texture_size"]) is not int or gfx["max_texture_size"] < 1):
+        raise ValueError("Invalid hardware.json graphics.max_texture_size")
+    if document["form_factor"] not in ("tv", "handheld"):
+        raise ValueError("Invalid hardware.json form_factor")
+    if document["mode"] not in ("default", "performance"):
+        raise ValueError("Invalid hardware.json mode")
 
 
 def check_config(document):
@@ -99,6 +142,8 @@ class Schemas(unittest.TestCase):
                         itch_catalog.validate_approval(document)
                     elif 'title="repos/' in info:
                         catalog.validate_approval(document)
+                    elif 'hardware.json' in info:
+                        check_hardware_snapshot(document)
                     elif "couchmix-dev.json" in info or "build" in document or "watch" in document:
                         CONFIG.validate(document)
                         check_config(document)

@@ -262,8 +262,10 @@ class Development:
         dev = game if game and game.game_id.startswith("dev:") else None
         if op == "status":
             if not dev:
-                return {"ok": True, "state": "idle", "game": None, "multi_profile_sessions": True}
-            return {"ok": True, "state": self.sup.state, "game": dev.game_id, "multi_profile_sessions": True,
+                return {"ok": True, "state": "idle", "game": None,
+                        "multi_profile_sessions": True, "dev_hardware_overrides": True}
+            return {"ok": True, "state": self.sup.state, "game": dev.game_id,
+                    "multi_profile_sessions": True, "dev_hardware_overrides": True,
                     "preparing": dev.proc is None, "uptime_s": round(time.monotonic() - dev.started, 2)}
         if op == "logs":
             return {"ok": True, "log": self.last_log}
@@ -303,8 +305,13 @@ class Development:
                 db.execute("INSERT OR IGNORE INTO development_projects VALUES (?,0)", (gid,))
             watch.project = gid
             self.activate(watch)
-            result = self.sup.launch(gid, watch=watch, dev_players=msg.get("dev_players"))
-            return {"ok": True} if result is None else result
+            result = self.sup.launch(gid, watch=watch, dev_players=msg.get("dev_players"),
+                                     dev_hardware=msg.get("dev_hardware"))
+            if result is None:
+                return {"ok": True}
+            if not result.get("ok") and result.get("detail"):
+                return {"ok": False, "error": result["detail"]}
+            return result
         if op == "prepare":
             gid = msg.get("id")
             if not isinstance(gid, str) or not gid.startswith("dev:") or not self.sup.parental.installed(gid):
@@ -333,5 +340,8 @@ class Development:
         if kind == "state":
             return {"event": kind, "state": msg["state"], "game": gid}
         if kind in ("terminated", "rejected"):
-            return {"event": kind, "game": gid, "reason": msg.get("reason")}
+            out = {"event": kind, "game": gid, "reason": msg.get("reason")}
+            if kind == "terminated" and isinstance(msg.get("playtest_summary"), dict):
+                out["playtest_summary"] = msg["playtest_summary"]
+            return out
         return None

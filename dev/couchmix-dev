@@ -731,6 +731,7 @@ def stop_game(agent):
     mark = agent.mark()
     checked(agent, "quit")
     wait_idle(agent, mark)
+    agent.suppress_summary_until = agent.mark()
 
 
 def refusal(r):
@@ -1000,13 +1001,170 @@ def player_spec(value):
     return players
 
 
-def play(agent, project, reset=False, *, players=None, reset_shared=False):
+def tier_spec(value):
+    text = str(value).strip()
+    if not text.isascii() or not text.isdigit():
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to 10")
+    tier = int(text)
+    if not 1 <= tier <= 10:
+        raise argparse.ArgumentTypeError("expected a whole number from 1 to 10")
+    return tier
+
+
+MEMORY_SIZE_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)\s*([KMGT]?)(?:I?B)?$", re.IGNORECASE)
+MEMORY_UNITS = {"": 1, "K": 1 << 10, "M": 1 << 20, "G": 1 << 30, "T": 1 << 40}
+
+
+def memory_max_spec(value):
+    match = MEMORY_SIZE_RE.fullmatch(str(value).strip())
+    if not match:
+        raise argparse.ArgumentTypeError("expected a memory size like 1024M, 1G, or 536870912")
+    amount, unit = float(match[1]), match[2].upper()
+    total = int(amount * MEMORY_UNITS[unit])
+    if not (1 << 20) <= total <= (1 << 40):
+        raise argparse.ArgumentTypeError("memory limit must be between 1M and 1T")
+    return total
+
+
+def dev_hardware_overrides(args):
+    out = {}
+    for attr, key in (("gpu_tier", "gpu_tier"), ("cpu_tier", "cpu_tier"), ("memory_max", "memory_max")):
+        val = getattr(args, attr, None)
+        if val is not None:
+            out[key] = val
+    return out or None
+
+
+def format_hardware_overrides(overrides):
+    parts = []
+    if "gpu_tier" in overrides:
+        parts.append(f"gpu_tier={overrides['gpu_tier']}")
+    if "cpu_tier" in overrides:
+        parts.append(f"cpu_tier={overrides['cpu_tier']}")
+    if "memory_max" in overrides:
+        parts.append(f"memory_max={max(1, overrides['memory_max'] >> 20)} MiB")
+    return ", ".join(parts)
+
+
+def suggest_memory_mb(peak_bytes, *, max_mb=None):
+    """Round observed peak memory up with 25% headroom to the next 64 MiB.
+
+    Never suggests more than max_mb (this console's game memory limit) when known,
+    so a copy-pasted suggestion won't lock the game out of the console it ran on.
+    """
+    if type(peak_bytes) is not int or peak_bytes <= 0:
+        return None
+    with_headroom_bytes = (peak_bytes * 5 + 3) // 4
+    with_headroom_mib = (with_headroom_bytes + (1 << 20) - 1) >> 20
+    suggested = min(1_048_576, max(64, ((with_headroom_mib + 63) // 64) * 64))
+    if type(max_mb) is int and max_mb > 0 and suggested > max_mb:
+        return max_mb
+    return suggested
+
+
+def suggested_hardware_snippet(summary):
+    """Build a valid couchmix.json hardware suggestion.
+
+    Never auto-populates gpu_tier/cpu_tier (avoiding false warnings from fast
+    dev boxes) and never auto-populates graphics with the console's maximum API
+    version (which could block older consoles that support the game's real min).
+    Omits memory_mb when --memory-max was active because the peak reflects the cap.
+    """
+    if not isinstance(summary, dict):
+        return {}
+    overrides = summary.get("overrides") if isinstance(summary.get("overrides"), dict) else {}
+    out = {}
+    if "memory_max" not in overrides:
+        max_mb = summary.get("console_memory_max_mb")
+        mem_mb = suggest_memory_mb(summary.get("peak_memory_bytes"), max_mb=max_mb)
+        if mem_mb is not None:
+            out["memory_mb"] = mem_mb
+    return out
+
+
+def format_playtest_summary(event):
+    """Format a post-playtest hardware summary after a clean >=10s active dev: exit."""
+    if not isinstance(event, dict) or event.get("reason") not in ("exited", "quit"):
+        return None
+    summary = event.get("playtest_summary")
+    if not isinstance(summary, dict):
+        return None
+    ran_s = summary.get("ran_s")
+    if ran_s is None:
+        ran_s = event.get("ran_s")
+    if isinstance(ran_s, bool) or not isinstance(ran_s, (int, float)) or ran_s < 10.0:
+        return None
+    peak_bytes = summary.get("peak_memory_bytes")
+    cg_bytes = summary.get("cgroup_peak_bytes")
+    gpu_bytes = summary.get("gpu_peak_bytes")
+    max_mb = summary.get("console_memory_max_mb")
+    gfx_api = summary.get("graphics_api")
+    gfx_ver = summary.get("graphics_version")
+    gpu_tier = summary.get("console_gpu_tier")
+    cpu_tier = summary.get("console_cpu_tier")
+    overrides = summary.get("overrides") if isinstance(summary.get("overrides"), dict) else None
+    mem_override_active = bool(overrides and "memory_max" in overrides)
+
+    lines = [f"Playtest summary ({int(round(ran_s))}s):"]
+    if type(peak_bytes) is int and peak_bytes > 0:
+        peak_mib = max(1, (peak_bytes + (1 << 20) - 1) >> 20)
+        breakdown = ""
+        if type(cg_bytes) is int and cg_bytes > 0 and type(gpu_bytes) is int and gpu_bytes > 0:
+            cg_mib = max(1, (cg_bytes + (1 << 20) - 1) >> 20)
+            gpu_mib = max(1, (gpu_bytes + (1 << 20) - 1) >> 20)
+            breakdown = f" (cgroup {cg_mib} MiB + GPU {gpu_mib} MiB)"
+        if mem_override_active:
+            lines.append(f"  Peak memory: {peak_mib} MiB{breakdown}"
+                         " (memory_mb omitted while --memory-max override is active)")
+        else:
+            raw_mb = suggest_memory_mb(peak_bytes)
+            suggested_mb = suggest_memory_mb(peak_bytes, max_mb=max_mb)
+            if type(max_mb) is int and max_mb > 0 and raw_mb is not None and raw_mb > max_mb:
+                lines.append(f"  Peak memory: {peak_mib} MiB{breakdown} -> suggested memory_mb: {suggested_mb}"
+                             f" (clamped to this console's {max_mb} MiB game limit; near limit)")
+            else:
+                lines.append(f"  Peak memory: {peak_mib} MiB{breakdown} -> suggested memory_mb: {suggested_mb}")
+    if gfx_api == "web":
+        lines.append("  Graphics: web (WebGL2; omit hardware.graphics unless a native API is required)")
+    elif gfx_api in ("vulkan", "gles", "gl"):
+        if isinstance(gfx_ver, str) and re.fullmatch(r"[0-9]+\.[0-9]+", gfx_ver):
+            lines.append(f"  Graphics API: {gfx_api} (detected; console supports {gfx_ver})")
+            lines.append(f'  Hint: If your game requires {gfx_api}, add "graphics": {{"{gfx_api}": "<min-version>"}}'
+                         f' with the oldest version you target (console supports {gfx_ver}).')
+        else:
+            lines.append(f"  Graphics API: {gfx_api} (detected)")
+    if type(gpu_tier) is int and type(cpu_tier) is int:
+        lines.append(f"  Paired console tiers: GPU tier {gpu_tier}, CPU tier {cpu_tier}")
+    elif type(gpu_tier) is int or type(cpu_tier) is int:
+        lines.append(f"  Paired console tiers: GPU tier {gpu_tier or 'unmeasured'}, CPU tier {cpu_tier or 'unmeasured'}")
+    if overrides:
+        lines.append(f"  Overrides active: {format_hardware_overrides(overrides)}"
+                     " (GPU frame times still reflected physical hardware)")
+    snippet = suggested_hardware_snippet(summary)
+    if snippet:
+        formatted = json.dumps(snippet, indent=2)
+        indented = "\n".join("    " + line for line in formatted.splitlines())
+        lines.append('  Suggested couchmix.json hardware block:\n    "hardware": ' + indented.lstrip())
+    lines.append("  Note: Set gpu_tier.min / cpu_tier.min only to the slowest console you have actually"
+                 " tested (or omit tiers if untested on weaker hardware).")
+    return "\n".join(lines)
+
+
+def print_playtest_summary(event):
+    text = format_playtest_summary(event)
+    if text:
+        say(text)
+
+
+def play(agent, project, reset=False, *, players=None, reset_shared=False, hardware_overrides=None):
     if reset or reset_shared:
         require_full(agent.target, "Resetting a save")
     status = checked(agent, "status")
     if (players or reset_shared) and not status.get("multi_profile_sessions"):
         flag = "--players" if players else "--reset-shared-save"
         raise Fail(f"Update the console before using {flag}.")
+    if hardware_overrides and not status.get("dev_hardware_overrides"):
+        raise Fail("Update the console before using --gpu-tier, --cpu-tier, or --memory-max.")
     if status.get("state") != "idle":
         if development(agent.target) and (status.get("game") != project.game
                                          or getattr(agent, "playtest", None) != project.game):
@@ -1017,7 +1175,12 @@ def play(agent, project, reset=False, *, players=None, reset_shared=False):
     if reset_shared:
         checked(agent, "clear_shared_save", id=project.game)
     mark = agent.mark()
-    checked(agent, "launch", id=project.game, **({"dev_players": players} if players else {}))
+    launch_args = {"id": project.game}
+    if players:
+        launch_args["dev_players"] = players
+    if hardware_overrides:
+        launch_args["dev_hardware"] = hardware_overrides
+    checked(agent, "launch", **launch_args)
     agent.playtest = project.game
     def ready(event):
         return event.get("game") == project.game and (event.get("state") == "running" or
@@ -1041,6 +1204,10 @@ def play(agent, project, reset=False, *, players=None, reset_shared=False):
         if time.monotonic() >= window_deadline:
             raise Fail(f"{project.title} didn't open a game window in time")
     say(f"Playing {clean_text(project.title, 256)} on {agent.target}")
+    if hardware_overrides:
+        say(f"Overrides: {format_hardware_overrides(hardware_overrides)}"
+            " (GPU frame times still reflect physical hardware).")
+    return mark
 
 
 def run_process(command, *, tick=None, **options):
@@ -1751,7 +1918,8 @@ def dev_session(args, project, target, captures, reset_save=False):
                     count = sync_game(agent, project, pinned=False, tick=agent.poll_keys)
                     if args.verbose:
                         say(f"Sent {count} changed files.")
-                    play(agent, project, reset, players=getattr(args, "players", None), reset_shared=reset_shared)
+                    play(agent, project, reset, players=getattr(args, "players", None),
+                         reset_shared=reset_shared, hardware_overrides=dev_hardware_overrides(args))
                     reset = reset_shared = False
                 except (Fail, OSError, ValueError) as error:
                     say(f"Playtest failed: {clean_text(error, 1024)}", sys.stderr)
@@ -1797,15 +1965,37 @@ def print_backtrace(event):
 
 
 def report(agent, project, mark):
-    messages, mark = agent.news(mark)
-    for message in messages:
+    messages, end = agent.news(mark)
+    suppress_until = getattr(agent, "suppress_summary_until", 0)
+    if type(suppress_until) is not int:
+        suppress_until = 0
+    for idx, message in enumerate(messages, start=mark):
         if message is getattr(agent, "reported_termination", None):
             agent.reported_termination = None
             continue
         if message.get("game") == project.game and message.get("event") == "terminated":
             say(f"{clean_text(project.title, 256)} ended: {clean_text(refusal(message), 256)}")
             print_backtrace(message)
-    return mark
+            if idx >= suppress_until:
+                print_playtest_summary(message)
+    return end
+
+
+def wait_for_playtest_exit(agent, project, mark):
+    """Wait until the launched playtest terminates and report its summary."""
+    def ended(event):
+        return event.get("game") == project.game and event.get("event") == "terminated"
+    while not agent.closed:
+        event = agent.wait(ended, mark, 0.5)
+        if event:
+            summary_line = f"{clean_text(project.title, 256)} ended: {clean_text(refusal(event), 256)}"
+            if event.get("reason") in ("exited", "quit"):
+                say(summary_line)
+                print_playtest_summary(event)
+                return event
+            print_backtrace(event)
+            raise Fail(summary_line)
+    raise Fail(f"lost touch with {agent.target}")
 
 
 def cmd_run(args, target, project):
@@ -1823,7 +2013,11 @@ def cmd_run(args, target, project):
         count = sync_game(agent, project, pinned=False)
         if args.verbose:
             say(f"Sent {count} changed files.")
-        play(agent, project, args.reset_save, players=args.players, reset_shared=args.reset_shared_save)
+        mark = play(agent, project, args.reset_save, players=args.players,
+                    reset_shared=args.reset_shared_save,
+                    hardware_overrides=dev_hardware_overrides(args))
+        if getattr(args, "wait", False):
+            wait_for_playtest_exit(agent, project, mark)
 
 
 def cmd_push(args, target, project):
@@ -2074,10 +2268,12 @@ def cmd_rate(args):
 
 def cmd_check(args):
     from kit import pack
-    from runner import oars
+    from runner import manifest, oars
     try:
         project = Project(".", args.game)
-        oars.validate(project.name, project.entry())
+        entry = project.entry()
+        oars.validate(project.name, entry)
+        manifest.validate_hardware_authoring(entry, slug=project.name)
         project.arch = args.arch
         project.build(profile="release")
         result = resolve_game(project)
@@ -2086,7 +2282,7 @@ def cmd_check(args):
                   "arch": result.arch, "path": result.program, "args": result.exec[1:]}
         if result.prepare_shaders:
             report["prepare_shaders"] = result.prepare_shaders
-    except (OSError, ValueError, Fail) as e:
+    except (OSError, ValueError, Fail, manifest.Refused) as e:
         if not args.json:
             raise Fail(str(e)) from e
         report = {"ok": False, "error": str(e)}
@@ -3463,6 +3659,12 @@ def main(argv=None):
     s = sub.add_parser("dev", parents=[game, common], help="play the project on your paired TV, and watch it with logs and stats")
     s.add_argument("--players", type=player_spec, metavar="1:NAME,2:guest",
                    help="choose controller profiles for a multi-profile game (names or IDs)")
+    s.add_argument("--gpu-tier", type=tier_spec, metavar="N",
+                   help="advertise GPU tier N (1-10) for this Local Dev session")
+    s.add_argument("--cpu-tier", type=tier_spec, metavar="N",
+                   help="advertise CPU tier N (1-10) for this Local Dev session")
+    s.add_argument("--memory-max", type=memory_max_spec, metavar="SIZE",
+                   help="cap game memory for this Local Dev session (e.g. 1024M, 1G)")
     s.add_argument("--reset-shared-save", action="store_true", help="clear shared records before the first launch")
     s.add_argument("-v", "--verbose", action="store_true")
     s.set_defaults(fn=cmd_dev)
@@ -3470,8 +3672,16 @@ def main(argv=None):
     s = sub.add_parser("run", parents=[game, common], help="sync this game and play it")
     s.add_argument("--players", type=player_spec, metavar="1:NAME,2:guest",
                    help="choose controller profiles for a multi-profile game (names or IDs)")
+    s.add_argument("--gpu-tier", type=tier_spec, metavar="N",
+                   help="advertise GPU tier N (1-10) for this Local Dev run")
+    s.add_argument("--cpu-tier", type=tier_spec, metavar="N",
+                   help="advertise CPU tier N (1-10) for this Local Dev run")
+    s.add_argument("--memory-max", type=memory_max_spec, metavar="SIZE",
+                   help="cap game memory for this Local Dev run (e.g. 1024M, 1G)")
     s.add_argument("--reset-shared-save", action="store_true", help="clear shared records before the first launch")
-    s.add_argument("--watch", action="store_true", help="then rebuild and restart on every change")
+    run_mode = s.add_mutually_exclusive_group()
+    run_mode.add_argument("--watch", action="store_true", help="then rebuild and restart on every change")
+    run_mode.add_argument("--wait", action="store_true", help="wait for the game to exit and print a post-playtest summary")
     s.add_argument("--reset-save", action="store_true", help="start without the save (it's moved aside)")
     s.add_argument("-v", "--verbose", action="store_true", help="show the build's output when it works too")
     s.set_defaults(fn=cmd_run)

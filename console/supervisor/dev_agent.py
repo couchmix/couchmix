@@ -61,7 +61,8 @@ class Link:
                         self.replies.put(msg)
                     elif (msg.get("event") in ("state", "terminated", "rejected")
                           and str(msg.get("game")).startswith("dev:")):
-                        self.send({"sup": {k: msg[k] for k in ("event", "game", "state", "reason") if k in msg}})
+                        self.send({"sup": {k: msg[k] for k in ("event", "game", "state", "reason", "playtest_summary")
+                                           if k in msg}})
                         if msg["event"] == "terminated":
                             self.send({"sup": {"event": "state", "state": "idle", "game": None}})
         finally:
@@ -84,9 +85,12 @@ class Link:
         args = {"id": msg.get("id")} if cmd == "launch" else {}
         if cmd == "launch" and "dev_players" in msg:
             args["dev_players"] = msg["dev_players"]
+        if cmd == "launch" and "dev_hardware" in msg:
+            args["dev_hardware"] = msg["dev_hardware"]
         try:
             result = self.call(cmd, **args)
-            fields = ("state", "game", "preparing", "uptime_s", "multi_profile_sessions") if cmd == "status" else ()
+            fields = ("state", "game", "preparing", "uptime_s",
+                      "multi_profile_sessions", "dev_hardware_overrides") if cmd == "status" else ()
             reply = {"ok": True, **{k: result[k] for k in fields if k in result}}
         except ValueError as exc:
             reply = {"ok": False, "error": str(exc)}

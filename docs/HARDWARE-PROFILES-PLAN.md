@@ -744,9 +744,9 @@ headless frame recorder early to gather real pacing data.
   and schema tests ([check_schemas.py](../dev/tests/check_schemas.py)).
 
 **Acceptance tests:**
-- `couchmix run` prints observed peak memory + paired console `gpu_tier` /
-  `cpu_tier` and a valid suggested `hardware` snippet accepted by
-  `couchmix check`.
+- `couchmix run --wait` (and `couchmix dev` on clean ≥10 s exits) prints
+  observed peak memory + paired console `gpu_tier` / `cpu_tier` and a valid
+  suggested `hardware` snippet accepted by `couchmix check`.
 - `couchmix run --gpu-tier 1 --cpu-tier 1 --memory-max 1024M` delivers those
   tiers and a 1024 MiB cgroup limit to the game without mutating the console's
   persisted hardware profile.

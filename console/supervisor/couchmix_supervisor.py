@@ -323,6 +323,64 @@ def drm_driver_bytes(pid, accounting, proc_root="/proc", cgroup=None):
     return total
 
 
+def detect_game_graphics(pid, proc_root="/proc", cgroup=None):
+    """Best-effort detection of the active native graphics API from /proc/<pid>/maps.
+
+    Prefers loaded Vulkan ICDs / implicit layers over libGLESv2 over libGL so
+    engines that link libEGL for Wayland WSI while rendering Vulkan report vulkan.
+    """
+    if not pid:
+        return None
+    pids = {str(pid)}
+    if cgroup:
+        try:
+            with open(os.path.join(cgroup, "cgroup.procs")) as f:
+                pids.update(line.strip() for line in f if line.strip().isdigit())
+        except OSError:
+            pass
+    found = set()
+    for process in pids:
+        try:
+            with open(os.path.join(proc_root, process, "maps"), errors="replace") as f:
+                for line in f:
+                    parts_line = line.split(None, 5)
+                    if len(parts_line) < 6:
+                        continue
+                    path = parts_line[5].strip()
+                    if path.endswith(" (deleted)"):
+                        path = path[:-10]
+                    base = os.path.basename(path)
+                    if not base or ".so" not in base:
+                        continue
+                    if base.startswith("libvulkan_") or base == "libVkLayer_couchmix_vram.so":
+                        return "vulkan"
+                    if base.startswith(("libGLESv2.so", "libGLESv3.so")):
+                        found.add("gles")
+                    elif base.startswith(("libGL.so", "libOpenGL.so")):
+                        found.add("gl")
+        except OSError:
+            continue
+    if "gles" in found:
+        return "gles"
+    if "gl" in found:
+        return "gl"
+    return None
+
+
+def read_proc_rss_peak(pid, proc_root="/proc"):
+    """Fallback RSS high-water mark in bytes for unscoped dev runs."""
+    if not pid:
+        return None
+    try:
+        with open(os.path.join(proc_root, str(pid), "status"), errors="replace") as f:
+            for line in f:
+                if line.startswith("VmHWM:"):
+                    return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return None
+
+
 def later(seconds, fn, *args):
     """fn(*args) after a while, on a thread that doesn't hold up the exit.
     threading.Timer's own is joined at exit: stopped within 3 s of a Quit,
@@ -492,6 +550,9 @@ class Game:
         self.data_thread = None
         self.internet = True
         self.performance_mode = False
+        self.effective_performance_mode = False
+        self.dev_hardware = None
+        self.effective_mem_max = None
         self.adult_run = True
         self.play_once_request = self.play_once = False
         self.release_identity = None
@@ -506,7 +567,13 @@ class Game:
         self.started_wall = time.time()
         self.launch_id = f"{stem or 'launch'}-{time.monotonic_ns()}"
         self.mem_peak = None        # the scope's memory.peak, when there's a scope
+        self.rss_peak = None        # fallback VmHWM for unscoped dev playtest summaries
+        self.gpu_mem_peak = 0       # peak kernel GPU driver bytes outside the scope
         self.gpu_check_at = 0.0     # when the watchdog next reads its GPU driver memory
+        self.detected_graphics = None
+        self.graphics_check_at = 0.0
+        self.graphics_checks = 0
+        self.active_s = 0.0         # foreground running seconds (excludes load & pause)
         self.proc = None
         self.pid = None             # bwrap's
         self.waiter = None          # wait_game's, which ends it
@@ -1116,8 +1183,33 @@ class Supervisor:
         self.broadcast(ev)
         return {"ok": False, "reason": reason, "detail": detail}
 
+    def _validate_dev_hardware(self, raw):
+        """Validate per-launch dev: hardware overrides without mutating self.hardware_profile."""
+        if raw is None:
+            return None, None
+        if not isinstance(raw, dict) or not raw:
+            return None, "dev_hardware must be a non-empty object."
+        extra = set(raw) - {"gpu_tier", "cpu_tier", "memory_max"}
+        if extra:
+            return None, "dev_hardware only accepts gpu_tier, cpu_tier, and memory_max."
+        out = {}
+        for key in ("gpu_tier", "cpu_tier"):
+            if key in raw:
+                val = raw[key]
+                if type(val) is not int or not cartmanifest.MIN_HARDWARE_TIER <= val <= cartmanifest.MAX_HARDWARE_TIER:
+                    return None, f"{key} must be an integer from {cartmanifest.MIN_HARDWARE_TIER} to {cartmanifest.MAX_HARDWARE_TIER}."
+                out[key] = val
+        if "memory_max" in raw:
+            val = raw["memory_max"]
+            if type(val) is not int or not (1 << 20) <= val <= (1 << 40):
+                return None, "memory_max must be an integer between 1 MiB and 1 TiB."
+            if self.mem_max > 0 and val > self.mem_max:
+                return None, f"memory_max ({val >> 20} MiB) cannot exceed this console's game memory limit ({self.mem_max >> 20} MiB)."
+            out["memory_max"] = val
+        return out, None
+
     def launch(self, game, conn=None, *, once=None, watch=None, players=None, dev_players=None,
-               spare_keys=None):
+               spare_keys=None, dev_hardware=None):
         """Hold the installation stable through startup and its files until exit."""
         with self.lock:
             if self.game:
@@ -1129,6 +1221,12 @@ class Supervisor:
                 game = ":".join(parts(game))
             except ValueError as exc:
                 return {"ok": False, "error": str(exc)}
+            if dev_hardware is not None and not game.startswith("dev:"):
+                return {"ok": False, "error": "bad_request",
+                        "detail": "Hardware overrides are only supported for Local Dev games."}
+            validated_hw, hw_err = self._validate_dev_hardware(dev_hardware)
+            if hw_err is not None:
+                return {"ok": False, "error": "bad_request", "detail": hw_err}
             policy = getattr(self, "parental", None)
             restricted = policy and policy.restricted
             dev = getattr(self, "development", None) if game.startswith("dev:") else None
@@ -1221,6 +1319,7 @@ class Supervisor:
             g.data_path = str(data_dir)
             g.internet = internet
             g.performance_mode = store.performance_mode(game)
+            g.dev_hardware = validated_hw
             g.dev_credential = sponsor
             g.dev_watch = watch.identity if watch else None
             g.play_once_request = g.play_once = once is not None
@@ -1464,6 +1563,20 @@ class Supervisor:
             extra_env["COUCHMIX_DEV_TRACE"] = "1"
         elif g.crash_trace:
             extra_env["COUCHMIX_CRASH_TRACE"] = "1"
+        dev_hw = getattr(g, "dev_hardware", None) or {}
+        # Only per-launch dev_hardware["memory_max"] changes actual cgroup enforcement;
+        # operator --game-env COUCHMIX_MEMORY_MAX remains advertise-only.
+        scope_mem_max = dev_hw["memory_max"] if "memory_max" in dev_hw else self.mem_max
+        g.effective_mem_max = scope_mem_max
+        advertised_mem_max = scope_mem_max
+        if "memory_max" not in dev_hw and "COUCHMIX_MEMORY_MAX" in extra_env:
+            try:
+                parsed_mem = int(extra_env["COUCHMIX_MEMORY_MAX"])
+                if parsed_mem >= 0:
+                    advertised_mem_max = parsed_mem
+            except ValueError:
+                pass
+
         vram_budget = getattr(self, "vram_budget", 0)
         if "COUCHMIX_VRAM_BUDGET" in extra_env:
             try:
@@ -1471,6 +1584,15 @@ class Supervisor:
                 effective_vram_budget = parsed_vram if parsed_vram > 0 else 0
             except ValueError:
                 effective_vram_budget = vram_budget
+            if "memory_max" in dev_hw and scope_mem_max > 0 and effective_vram_budget > scope_mem_max:
+                effective_vram_budget = scope_mem_max // 2
+        elif "memory_max" in dev_hw:
+            vram_spec = getattr(self.args, "vram_budget", "auto")
+            effective_vram_budget = resolve_vram_budget(vram_spec, scope_mem_max)
+            if scope_mem_max > 0 and effective_vram_budget > scope_mem_max:
+                effective_vram_budget = scope_mem_max // 2
+            if effective_vram_budget <= 0:
+                env.pop("COUCHMIX_VRAM_BUDGET", None)
         else:
             effective_vram_budget = vram_budget
             if vram_budget <= 0:
@@ -1479,15 +1601,6 @@ class Supervisor:
             extra_env["COUCHMIX_VRAM_BUDGET"] = str(effective_vram_budget)
         else:
             extra_env.pop("COUCHMIX_VRAM_BUDGET", None)
-
-        effective_mem_max = self.mem_max
-        if "COUCHMIX_MEMORY_MAX" in extra_env:
-            try:
-                parsed_mem = int(extra_env["COUCHMIX_MEMORY_MAX"])
-                if parsed_mem >= 0:
-                    effective_mem_max = parsed_mem
-            except ValueError:
-                pass
 
         effective_profile = dict(self.hardware_profile or {})
         for env_key, prof_key in (("COUCHMIX_GPU_TIER", "gpu_tier"), ("COUCHMIX_CPU_TIER", "cpu_tier")):
@@ -1498,8 +1611,14 @@ class Supervisor:
                         effective_profile[prof_key] = parsed_tier
                 except ValueError:
                     pass
+        for key in ("gpu_tier", "cpu_tier"):
+            if key in dev_hw:
+                effective_profile[key] = dev_hw[key]
         if extra_env.get("COUCHMIX_PREFERRED_GRAPHICS") in ("gles", "vulkan"):
             effective_profile["preferred_graphics"] = extra_env["COUCHMIX_PREFERRED_GRAPHICS"]
+        if getattr(man, "arch", None) == "web":
+            g.detected_graphics = "web"
+            g.graphics_checks = 3
 
         form_factor = (g.form_factor if getattr(g, "form_factor", None) is not None
                        else hardware.resolve_form_factor(self.device, drm_root=self.args.drm, environ=env))
@@ -1510,7 +1629,7 @@ class Supervisor:
         g.effective_performance_mode = hardware_mode == "performance"
         hardware_snapshot = hardware.game_snapshot(
             effective_profile,
-            memory_max_bytes=effective_mem_max,
+            memory_max_bytes=advertised_mem_max,
             vram_budget_bytes=effective_vram_budget,
             form_factor=form_factor,
             mode=hardware_mode,
@@ -1519,7 +1638,7 @@ class Supervisor:
         extra_env["COUCHMIX_CPU_TIER"] = str(hardware_snapshot["cpu_tier"])
         extra_env["COUCHMIX_HARDWARE_MODE"] = hardware_snapshot["mode"]
         extra_env["COUCHMIX_PREFERRED_GRAPHICS"] = hardware_snapshot["graphics"]["preferred"]
-        extra_env["COUCHMIX_MEMORY_MAX"] = str(effective_mem_max)
+        extra_env["COUCHMIX_MEMORY_MAX"] = str(advertised_mem_max)
         shared_cache = (g.shared_cache_path
                         or (str(self.library.store.shared_cache_dir(gid)) if gid and g.cache_path else None))
         jail_kwargs = {
@@ -1569,7 +1688,7 @@ class Supervisor:
         if self.args.scope:
             unit = f"couchmix-game-{os.getpid()}-{self.launch_seq}"
             cmd = ["systemd-run", "--user", "--scope", "--quiet", f"--unit={unit}",
-                   "-p", f"MemoryMax={self.mem_max}",
+                   "-p", f"MemoryMax={scope_mem_max}",
                    "-p", "MemorySwapMax=0",
                    "-p", f"TasksMax={self.args.tasks_max or '15%'}",
                    "-p", "CPUWeight=50",
@@ -2575,10 +2694,32 @@ class Supervisor:
                 except Exception as exc:  # noqa: BLE001
                     self.events.write("frame_summary_store_failed", cart=game.cart,
                                       game=game.game_id, error=str(exc)[:200])
+            playtest_summary = None
+            if (game.game_id or "").startswith("dev:"):
+                prof = self.hardware_profile or {}
+                base_peak = game.mem_peak if game.mem_peak is not None else getattr(game, "rss_peak", None)
+                gpu_peak = getattr(game, "gpu_mem_peak", 0) or 0
+                peak_bytes = (base_peak + gpu_peak) if base_peak is not None else (gpu_peak or None)
+                gfx_api = getattr(game, "detected_graphics", None)
+                console_gfx = prof.get("graphics") if isinstance(prof.get("graphics"), dict) else {}
+                gfx_ver = console_gfx.get(gfx_api) if gfx_api in ("vulkan", "gles", "gl") else None
+                playtest_summary = {
+                    "ran_s": round(getattr(game, "active_s", 0.0), 2),
+                    "peak_memory_bytes": peak_bytes,
+                    "cgroup_peak_bytes": game.mem_peak,
+                    "gpu_peak_bytes": gpu_peak if gpu_peak > 0 else None,
+                    "console_memory_max_mb": (self.mem_max >> 20) if self.mem_max > 0 else None,
+                    "graphics_api": gfx_api,
+                    "graphics_version": gfx_ver,
+                    "console_gpu_tier": prof.get("gpu_tier"),
+                    "console_cpu_tier": prof.get("cpu_tier"),
+                    **({"overrides": dict(game.dev_hardware)} if getattr(game, "dev_hardware", None) else {}),
+                }
             rec = self.events.write("terminated", cart=game.cart, game=game.game_id, rc=rc, reason=reason,
                                     detail=detail, ran_s=ran_s, memory_peak=game.mem_peak, **game.launch_metadata(),
                                     **evidence,
                                     **({"frame_summary": frame_summary} if frame_summary else {}),
+                                    **({"playtest_summary": playtest_summary} if playtest_summary else {}),
                                     tasks_peak=game.tasks_peak, tasks_refused=game.tasks_refused,
                                     **({"after": after} if after else {}),
                                     **({} if game.proc else {"started": False}),
@@ -2600,6 +2741,7 @@ class Supervisor:
                             **{k: rec[k] for k in ("t", "rc", "ran_s", "memory_peak", "tasks_peak",
                                                   "tasks_refused", "consecutive_failures")},
                             **({"run": game.stem} if (game.game_id or "").startswith("dev:") and game.stem else {}),
+                            **({"playtest_summary": playtest_summary} if playtest_summary else {}),
                             **({"backtrace": game.crash_frames} if reason == "crashed"
                                and getattr(game, "crash_frames", None) else {})})
             self.back_to_idle()
@@ -2631,6 +2773,8 @@ class Supervisor:
         if game.front_since is None:
             return 0.0
         played, game.front_since = time.monotonic() - game.front_since, None
+        if played > 0:
+            game.active_s = getattr(game, "active_s", 0.0) + played
         return played
 
     def add_playtime(self, game, seconds):
@@ -2643,7 +2787,9 @@ class Supervisor:
         that dies takes less than that with it, and the record's whole
         minutes stay right."""
         if now - game.front_since >= self.args.playtime_step:
-            self.add_playtime(game, now - game.front_since)
+            delta = now - game.front_since
+            game.active_s = getattr(game, "active_s", 0.0) + delta
+            self.add_playtime(game, delta)
             game.front_since = now
 
     # ── the failure count ──
@@ -2684,7 +2830,10 @@ class Supervisor:
                 result = None
         if game.oom_kills or result == "oom-kill":
             if game.unit:
-                return "oom", f"killed at MemoryMax={self.mem_max >> 20} MiB"
+                limit = getattr(game, "effective_mem_max", None)
+                if limit is None:
+                    limit = self.mem_max
+                return "oom", f"killed at MemoryMax={limit >> 20} MiB"
             return "oom", "killed by the kernel OOM killer"
         if game.mapped_at is None:
             m = MISSING_LIBRARY.search(log)
@@ -3238,15 +3387,29 @@ class Supervisor:
         a = self.args
         # Read the GPU driver's memory once a second, outside the lock: with
         # many open files /proc can be slow, and commands wait on the lock.
-        g, kernel_gpu = self.game, 0
+        g, kernel_gpu, sampled_rss, sampled_gfx = self.game, 0, None, None
         t = time.monotonic() if now is None else now
         if g and g.proc is not None and not g.exited.is_set():
             self.check_log(g, t)
         accounting = self.device["gpu"]["memory_accounting"]
-        if (g and g.unit and g.game_pid and t >= g.gpu_check_at
-                and accounting in ("panthor-fdinfo", "drm-fdinfo")):
+        is_dev_game = bool(g and (getattr(g, "game_id", None) or "").startswith("dev:"))
+        # Only pass the cgroup to proc helpers when the game owns its own scope;
+        # unscoped runs share the supervisor's cgroup.
+        scoped_cg = g.cgroup if (g and g.unit) else None
+        if (g and g.game_pid and t >= g.gpu_check_at
+                and (g.unit or is_dev_game)):
             g.gpu_check_at = t + 1.0
-            kernel_gpu = drm_driver_bytes(g.game_pid, accounting, self.proc_root, g.cgroup)
+            if accounting in ("panthor-fdinfo", "drm-fdinfo"):
+                kernel_gpu = drm_driver_bytes(g.game_pid, accounting, self.proc_root, scoped_cg)
+            if not g.unit and is_dev_game:
+                sampled_rss = read_proc_rss_peak(g.game_pid, self.proc_root)
+        if (is_dev_game and g.game_pid and getattr(g, "mapped_at", None) is not None
+                and getattr(g, "detected_graphics", None) is None
+                and getattr(g, "graphics_checks", 0) < 3
+                and t >= getattr(g, "graphics_check_at", 0.0)):
+            g.graphics_check_at = t + 2.0
+            g.graphics_checks = getattr(g, "graphics_checks", 0) + 1
+            sampled_gfx = detect_game_graphics(g.game_pid, self.proc_root, scoped_cg)
         with self.lock:
             t0 = time.monotonic() if now is None else now
             if getattr(self, "development", None):
@@ -3276,11 +3439,21 @@ class Supervisor:
             self.read_oom_kills(game)
             self.read_mem_peak(game)
             self.read_tasks(game)
-            if kernel_gpu and game is g and game.cgroup:
+            if game is g:
+                if kernel_gpu:
+                    game.gpu_mem_peak = max(getattr(game, "gpu_mem_peak", 0), kernel_gpu)
+                if sampled_rss:
+                    game.rss_peak = max(getattr(game, "rss_peak", None) or 0, sampled_rss)
+                if sampled_gfx and game.detected_graphics is None:
+                    game.detected_graphics = sampled_gfx
+            if kernel_gpu and game is g and game.unit and game.cgroup:
                 used = (read_number(os.path.join(game.cgroup, "memory.current")) or 0) + kernel_gpu
-                if used > self.mem_max:
+                limit = getattr(game, "effective_mem_max", None)
+                if limit is None:
+                    limit = self.mem_max
+                if limit > 0 and used > limit:
                     self.kill_game("oom", f"{used >> 20} MiB with {kernel_gpu >> 20} MiB of GPU driver memory "
-                                          f"outside the scope, over MemoryMax={self.mem_max >> 20} MiB")
+                                          f"outside the scope, over MemoryMax={limit >> 20} MiB")
                     return
             if now is None:
                 now = time.monotonic()
@@ -3502,7 +3675,8 @@ class Supervisor:
             return {"ok": False, "error": "system_update_in_progress"}
         if cmd == "launch":
             return self.launch(msg.get("game") or msg.get("id"), conn=conn, players=msg.get("players"),
-                               dev_players=msg.get("dev_players"), spare_keys=msg.get("spare_keys"))
+                               dev_players=msg.get("dev_players"), spare_keys=msg.get("spare_keys"),
+                               dev_hardware=msg.get("dev_hardware"))
         if cmd == "skip_prepare":
             raw_gid = msg.get("id") or msg.get("game")
             gid = None
@@ -3575,6 +3749,7 @@ class Supervisor:
                 prep_gid = "restricted" if (policy and not policy.visible(prep.gid)) else prep.gid
             return {
                 "ok": True, "update": self.updates.status(), "multi_profile_sessions": True,
+                "dev_hardware_overrides": True,
                 "state": self.state,
                 "preparing_shaders": prep_gid,
                 "failures": policy.failures_for_player() if policy else dict(self.failures),

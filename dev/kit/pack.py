@@ -154,6 +154,11 @@ def validate(files, title, arch="auto"):
     if not paths:
         raise Fail("There's nothing to release: the folder is empty")
     try:
+        raw_manifest = files.get("couchmix.json")
+        if raw_manifest is not None:
+            raw_bytes = raw_manifest if isinstance(raw_manifest, bytes) else Path(raw_manifest).read_bytes()
+            for slug, raw_entry in manifest.games(raw_bytes).items():
+                manifest.validate_hardware_authoring(raw_entry, slug=slug)
         anchor = Path(os.path.commonpath([str(p.resolve(strict=True)) for p in paths]))
         if anchor.is_file():
             anchor = anchor.parent

@@ -205,6 +205,35 @@ def parse_hardware(value):
     return out
 
 
+def validate_hardware_authoring(entry, slug=None):
+    """Strict hardware check for developer authoring tools (couchmix check / pack).
+
+    Unlike runtime parse_hardware(), explicitly rejects deprecated hardware.tier
+    and unknown keys (catching typos such as gpu_teir) so new manifests are clean.
+    """
+    if not isinstance(entry, dict) or "hardware" not in entry:
+        return None
+    hw = entry["hardware"]
+    if not isinstance(hw, dict):
+        raise Refused("manifest_damaged", '"hardware" must be an object')
+    prefix = f"games.{slug}." if slug else ""
+    if "tier" in hw:
+        raise Refused(
+            "manifest_damaged",
+            f'{prefix}hardware.tier is no longer supported; replace it with '
+            '"gpu_tier" and/or "cpu_tier" (for example {"gpu_tier": {"min": 2}})',
+        )
+    allowed = {"memory_mb", "graphics", *HARDWARE_TIER_FIELDS}
+    extra = sorted(set(hw) - allowed)
+    if extra:
+        raise Refused(
+            "manifest_damaged",
+            f'{prefix}hardware has unknown key(s): {", ".join(extra)} '
+            f'(expected only {", ".join(sorted(allowed))})',
+        )
+    return parse_hardware(hw)
+
+
 def _valid_text(value, limit=None):
     if not isinstance(value, str) or "\0" in value:
         return False

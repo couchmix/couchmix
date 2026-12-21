@@ -179,12 +179,12 @@ The kit skips nested game directories when watching, syncing or packing a game's
 
 | Command | Result |
 | --- | --- |
-| `couchmix dev` | Play on the TV, follow logs and performance, and restart on edits. |
-| `couchmix run` | Sync and launch once. Add `--reset-save` to start with a fresh save for the active profile. |
+| `couchmix dev` | Play on the TV, follow logs and performance, print a post-playtest hardware summary on clean ≥10 s exits, and restart on edits. Supports `--gpu-tier`, `--cpu-tier`, and `--memory-max`. |
+| `couchmix run` | Sync and launch once. Add `--wait` to print the post-playtest hardware summary on exit, `--gpu-tier` / `--cpu-tier` / `--memory-max` to test lower hardware profiles, or `--reset-save` to start with a fresh save. |
 | `couchmix prepare-shaders` | Sync and run the game's `prepare_shaders` hook in the prepare jail, printing logs and Mesa shader cache stats. |
 | `couchmix push` | Keep the game in the library. Add `--launch` to play immediately. |
 | `couchmix rate` | Describe the selected game's [content and interactive features](../sites/developer.couchmix.gg/src/content/docs/reference/manifest.md#content-and-interactive-features) for families. |
-| `couchmix check --json` | Validate any content declaration, build and check the selected launch target locally. |
+| `couchmix check --json` | Validate hardware (`gpu_tier` / `cpu_tier`) and content declarations, build and check the selected launch target locally. |
 | `couchmix input --pad 1 a right:500ms` | Send controller input to the console. |
 | `couchmix screenshot -o frame.png` | Capture the TV output. |
 | `couchmix logs --no-follow` | Print the latest run’s log. The default follows new output. |

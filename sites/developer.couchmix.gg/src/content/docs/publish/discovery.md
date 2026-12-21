@@ -38,6 +38,12 @@ shows the repository QR code. If the game offers **Support developer**,
 select it to see a separate QR code and the destination domain. Check the
 domain before opening the link on your phone. Support is optional.
 
+Discover and Search evaluate each game's declared [hardware requirements](/docs/reference/hardware/#declare-requirements)
+before download: consoles below a declared `memory_mb` or missing a required
+`graphics` API disable Install with the exact reason, while `gpu_tier` and
+`cpu_tier` minimums show a calm warning and still let players install and play.
+Games without a `hardware` declaration show `Requirements: Not specified`.
+
 ## Submit an itch game
 
 First [publish and check the uploads](/docs/publish/itch/#make-new-uploads-available).

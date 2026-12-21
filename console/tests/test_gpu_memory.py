@@ -508,6 +508,184 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(loaded["fallback"])
         self.assertEqual((loaded["gpu_tier"], loaded["cpu_tier"]), (None, None))
 
+    def test_dev_hardware_overrides_validation_spawn_and_playtest_summary(self):
+        sup = self.make_supervisor([
+            "--scope",
+            "--memory-max", "2048M",
+            "--hardware-profile",
+            '{"arch":"arm64","memory_total_mb":4096,"graphics":{"gles":"3.1","vulkan":"1.2"},"gpu_tier":4,"cpu_tier":3}',
+        ])
+        self.assertTrue(sup.handle(None, {"cmd": "status"})["dev_hardware_overrides"])
+
+        # Non-dev games cannot use dev_hardware overrides.
+        refused_gh = sup.launch("github:alice/repo/game", dev_hardware={"gpu_tier": 1})
+        self.assertFalse(refused_gh["ok"])
+        self.assertEqual(refused_gh["error"], "bad_request")
+
+        # Over-limit memory_max, bad tiers, and unknown keys are refused.
+        for bad in (
+            {"memory_max": 4096 << 20},
+            {"memory_max": 512 << 10},
+            {"gpu_tier": 0},
+            {"cpu_tier": 11},
+            {"tier": "high"},
+            {},
+        ):
+            with self.subTest(bad=bad):
+                res = sup.launch("dev:demo", dev_hardware=bad)
+                self.assertFalse(res["ok"])
+                self.assertEqual(res["error"], "bad_request")
+
+        # Valid overrides apply to MemoryMax, COUCHMIX_VRAM_BUDGET, env, and hardware.json
+        # without mutating sup.hardware_profile.
+        captured_jail = {}
+        captured_cmd = []
+
+        class FakeJail:
+            def __init__(self, *args, **kwargs):
+                captured_jail.update(kwargs)
+                self.proxy = None
+                self.child_pid = 7101
+
+            def build(self):
+                return ["/bin/true"], []
+
+            def close(self):
+                pass
+
+            def release(self):
+                pass
+
+        fake_proc = types.SimpleNamespace(pid=7100, poll=lambda: 0, wait=lambda *a, **k: 0, returncode=0)
+        g = sup.new_game(
+            key="dev:demo", gid="dev:demo", profile="default", label="dev-demo",
+            save_dir=os.path.join(self.root, "saves", "default", "dev-demo"),
+            cache_dir=os.path.join(self.root, "saves", "cache"),
+            man=types.SimpleNamespace(exec=["/cart/bin"], arch="arm64", static_elf=False),
+            tree=os.path.join(self.root, "carts"),
+        )
+        g.dev_hardware = {"gpu_tier": 1, "cpu_tier": 1, "memory_max": 1024 << 20}
+        sup.game = g
+        orig_profile = dict(sup.hardware_profile)
+
+        def fake_popen(cmd, **kwargs):
+            captured_cmd.extend(cmd)
+            return fake_proc
+
+        with mock.patch.object(sup_mod.cartjail, "Jail", FakeJail), \
+             mock.patch.object(sup_mod.subprocess, "Popen", side_effect=fake_popen), \
+             mock.patch.object(sup_mod.threading, "Thread", return_value=mock.Mock()):
+            res = sup.spawn_game(g)
+            self.assertTrue(res["ok"])
+
+        # systemd-run scope gets the overridden 1024 MiB MemoryMax.
+        self.assertIn(f"MemoryMax={1024 << 20}", captured_cmd)
+        # Snapshot and env reflect the overrides, with VRAM budget scaled to 512 MiB.
+        self.assertEqual(captured_jail["extra_env"]["COUCHMIX_GPU_TIER"], "1")
+        self.assertEqual(captured_jail["extra_env"]["COUCHMIX_CPU_TIER"], "1")
+        self.assertEqual(captured_jail["extra_env"]["COUCHMIX_MEMORY_MAX"], str(1024 << 20))
+        self.assertEqual(captured_jail["extra_env"]["COUCHMIX_VRAM_BUDGET"], str(512 << 20))
+        snap = captured_jail["hardware_snapshot"]
+        self.assertEqual((snap["gpu_tier"], snap["cpu_tier"]), (1, 1))
+        self.assertEqual(snap["memory"]["game_max_mb"], 1024)
+        self.assertEqual(snap["memory"]["vram_budget_mb"], 512)
+        # Console's persisted hardware_profile is never mutated.
+        self.assertEqual(sup.hardware_profile, orig_profile)
+
+        # detect_game_graphics prefers Vulkan ICD / layer > GLES > GL > None.
+        maps_dir = os.path.join(self.proc_root, "7300")
+        os.makedirs(maps_dir, exist_ok=True)
+        maps_file = os.path.join(maps_dir, "maps")
+        with open(maps_file, "w") as f:
+            f.write("7f00-7f01 r-xp 000 00:00 1 /usr/lib/libGLESv2.so.2\n"
+                    "7f02-7f03 r-xp 000 00:00 2 /usr/lib/libvulkan_panfrost.so\n")
+        self.assertEqual(sup_mod.detect_game_graphics(7300, self.proc_root), "vulkan")
+        with open(maps_file, "w") as f:
+            f.write("7f00-7f01 r-xp 000 00:00 1 /usr/lib/libGL.so.1\n"
+                    "7f02-7f03 r-xp 000 00:00 2 /usr/lib/libGLESv2.so.2\n")
+        self.assertEqual(sup_mod.detect_game_graphics(7300, self.proc_root), "gles")
+        with open(maps_file, "w") as f:
+            f.write("7f00-7f01 r-xp 000 00:00 1 /usr/lib/libGL.so.1\n")
+        self.assertEqual(sup_mod.detect_game_graphics(7300, self.proc_root), "gl")
+        with open(maps_file, "w") as f:
+            f.write("7f00-7f01 r-xp 000 00:00 1 /usr/lib/libOpenGL.so.0\n")
+        self.assertEqual(sup_mod.detect_game_graphics(7300, self.proc_root), "gl")
+        with open(maps_file, "w") as f:
+            f.write("7f00-7f01 r-xp 000 00:00 1 /usr/lib/libc.so.6\n")
+        self.assertIsNone(sup_mod.detect_game_graphics(7300, self.proc_root))
+
+        # Unscoped dev runs must NOT OOM-kill using the supervisor's shared cgroup.
+        unscoped = sup.new_game(key="dev:unscoped", gid="dev:unscoped", profile="default", label="unscoped",
+                                save_dir=os.path.join(self.root, "saves", "default", "unscoped"),
+                                cache_dir=os.path.join(self.root, "saves", "cache"),
+                                tree=os.path.join(self.root, "carts"))
+        unscoped.proc = fake_proc
+        unscoped.unit = None
+        unscoped.game_pid = 7202
+        unscoped.cgroup = self.cgroup_dir
+        unscoped.effective_mem_max = 100 << 20
+        with open(os.path.join(self.cgroup_dir, "memory.current"), "w") as f:
+            f.write(str(500 << 20))
+        fdinfo = os.path.join(self.proc_root, "7202", "fdinfo")
+        os.makedirs(fdinfo, exist_ok=True)
+        with open(os.path.join(fdinfo, "10"), "w") as f:
+            f.write("drm-driver:\tpanthor\ndrm-client-id:\t1\npanthor-resident-memory:\t50 MiB\n")
+        sup.device = sup_mod.device_profile.profile_for("rock5c")
+        sup.game = unscoped
+        killed = []
+        sup.kill_game = lambda reason, detail=None, sig=None: killed.append((reason, detail))
+        sup.watchdog_tick(now=10.0)
+        self.assertEqual(killed, [], "unscoped dev runs must never OOM-kill on shared supervisor cgroup")
+        self.assertEqual(unscoped.gpu_mem_peak, 50 << 20)
+
+        # --game-env COUCHMIX_MEMORY_MAX remains advertise-only (does not alter systemd-run MemoryMax).
+        captured_cmd.clear()
+        sup_env = self.make_supervisor(["--scope", "--memory-max", "2048M",
+                                        "--game-env", f"COUCHMIX_MEMORY_MAX={512 << 20}"])
+        g_env = sup_env.new_game(
+            key="dev:envonly", gid="dev:envonly", profile="default", label="envonly",
+            save_dir=os.path.join(self.root, "saves", "default", "envonly"),
+            cache_dir=os.path.join(self.root, "saves", "cache"),
+            man=types.SimpleNamespace(exec=["/cart/bin"], arch="arm64", static_elf=False),
+            tree=os.path.join(self.root, "carts"),
+        )
+        sup_env.game = g_env
+        with mock.patch.object(sup_mod.cartjail, "Jail", FakeJail), \
+             mock.patch.object(sup_mod.subprocess, "Popen", side_effect=fake_popen), \
+             mock.patch.object(sup_mod.threading, "Thread", return_value=mock.Mock()):
+            self.assertTrue(sup_env.spawn_game(g_env)["ok"])
+        self.assertIn(f"MemoryMax={2048 << 20}", captured_cmd)
+        self.assertEqual(captured_jail["extra_env"]["COUCHMIX_MEMORY_MAX"], str(512 << 20))
+
+        # game_ended emits playtest_summary with active foreground ran_s (excluding pause/load),
+        # console_memory_max_mb, real console tiers, cgroup/GPU peak, and overrides.
+        sup.game = g
+        broadcasts = []
+        sup.broadcast = broadcasts.append
+        sup.back_to_idle = lambda: None
+        sup.save_failures = lambda _k: None
+        sup.release_install = lambda _g: None
+        sup.library = types.SimpleNamespace(collect_dev_stages=lambda _gid: None, add_playtime=lambda *a: None)
+        g.mem_peak = 160 << 20
+        g.gpu_mem_peak = 40 << 20
+        g.detected_graphics = "vulkan"
+        g.started = sup_mod.time.monotonic() - 120.0  # long load/pause wall time
+        g.front_since = sup_mod.time.monotonic() - 25.0  # actual foreground play time
+        g.scope_result = "success"
+        sup.game_ended(g, 0)
+        term = next(m for m in broadcasts if m.get("event") == "terminated")
+        ps = term["playtest_summary"]
+        self.assertGreaterEqual(ps["ran_s"], 24.0)
+        self.assertLess(ps["ran_s"], 40.0)
+        self.assertEqual(ps["peak_memory_bytes"], 200 << 20)
+        self.assertEqual(ps["cgroup_peak_bytes"], 160 << 20)
+        self.assertEqual(ps["gpu_peak_bytes"], 40 << 20)
+        self.assertEqual(ps["console_memory_max_mb"], 2048)
+        self.assertEqual((ps["graphics_api"], ps["graphics_version"]), ("vulkan", "1.2"))
+        # Reports the real console tiers (4, 3), not the temporary overrides (1, 1).
+        self.assertEqual((ps["console_gpu_tier"], ps["console_cpu_tier"]), (4, 3))
+        self.assertEqual(ps["overrides"], {"gpu_tier": 1, "cpu_tier": 1, "memory_max": 1024 << 20})
+
 
 if __name__ == "__main__":
     unittest.main()

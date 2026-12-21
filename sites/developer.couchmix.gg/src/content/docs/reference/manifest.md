@@ -28,8 +28,10 @@ If your Linux executable is `bin/star-hop`, this is a complete manifest.
 }
 ```
 
-Run `couchmix check` from the game folder to build the game and check the
-launch command. Use `couchmix check --game star-hop` to pick a game by slug.
+Run `couchmix check` from the game folder to build the game, validate
+`hardware` (`gpu_tier` / `cpu_tier`, rejecting legacy `hardware.tier`) and
+`content_rating`, and check the launch command. Use `couchmix check --game star-hop`
+to pick a game by slug.
 
 ## Game IDs
 

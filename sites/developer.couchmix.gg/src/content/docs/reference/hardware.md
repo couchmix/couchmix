@@ -168,12 +168,63 @@ limit and comes out of that same allowance. Read `memory.game_max_mb` or
 `COUCHMIX_MEMORY_MAX` for the actual budget, since two devices with the same
 GPU can have different amounts of memory.
 
+## Performance mode
+
+Players can toggle **Performance mode** on any installed game’s page when a
+game runs slowly on their console. On displays taller than 720p, Couchmix caps
+the game’s Wayland window height to 720p (preserving aspect ratio) and scales
+it cleanly to fullscreen in the compositor while keeping menus and overlays
+native-sharp. Couchmix also sets `mode` to `"performance"` in
+`/run/couchmix/hardware.json` (and `COUCHMIX_HARDWARE_MODE=performance`).
+
+If a play session exhibits sustained stuttering on a console, the game’s page
+calmly suggests trying Performance mode on the next launch. Adaptive games
+should treat `mode == "performance"` as a hint to reduce non-resolution costs
+(shadows, LOD, post-FX, particles) rather than shrinking resolution again on
+top of the capped window size.
+
 ## Measure on the device
 
-Run the busiest level on the slowest device you plan to support. Keep
-`couchmix stats` open in another terminal or take a single reading with
-`couchmix stats --once --json`. Check memory while switching levels,
-when textures from both may be loaded at once.
+Run the busiest level on the slowest device you plan to support. When a
+Local Dev playtest exits cleanly after at least 10 seconds, `couchmix dev`
+(and `couchmix run --wait`) prints a post-playtest summary with:
+
+- observed peak memory (cgroup plus any out-of-cgroup DRM driver memory),
+  rounded up with headroom to the next 64 MiB (clamped to the console’s own
+  game limit) as a suggested `memory_mb`
+- the detected graphics API (when running a native game), with the console’s
+  supported version as a hint so you can declare the oldest API version your
+  game actually targets
+- the paired console’s `gpu_tier` and `cpu_tier`
+- a ready-to-paste `hardware` JSON snippet for `couchmix.json`
+
+Only set `gpu_tier.min` or `cpu_tier.min` to the **slowest** console you have
+actually tested, or omit tier requirements if you have not tested on weaker
+hardware.
+
+To test lower-tier presets and tighter memory budgets on a faster console,
+override the advertised tiers and cgroup limit for a single Local Dev run:
+
+```sh
+couchmix run --gpu-tier 1 --cpu-tier 1 --memory-max 1024M
+couchmix dev --gpu-tier 2 --memory-max 1536M
+```
+
+Overrides apply only to Local Dev runs, apply after manifest compatibility
+checks (so you can test tighter limits without editing `couchmix.json`), and
+never change the console’s cached benchmark tiers. `--memory-max` can only
+lower the limit (it cannot exceed the console’s game memory limit). Overrides
+tighten `MemoryMax`, `COUCHMIX_VRAM_BUDGET`, and the values reported in
+`/run/couchmix/hardware.json` and `COUCHMIX_*` environment variables; actual
+GPU frame times still reflect the physical console.
+
+Run `couchmix check` to verify your `hardware` declaration locally — it checks
+`gpu_tier` / `cpu_tier` bounds, rejects unknown `hardware` keys (catching
+typos), and rejects the deprecated `hardware.tier` key.
+
+You can also keep `couchmix stats` open in another terminal or take a single
+reading with `couchmix stats --once --json`. Check memory while switching
+levels, when textures from both may be loaded at once.
 
 For 60 frames per second, each frame has about 16.7 ms. If frame times
 spike on a 4K TV, try the [default display scale](/docs/reference/controllers/#display-and-sound)

@@ -53,8 +53,8 @@ Confirm the summary to save your answers in `couchmix.json`.
 
 ### couchmix check
 
-`couchmix check` validates any content declaration, runs the local build
-and checks the launch target.
+`couchmix check` validates any hardware (`gpu_tier` / `cpu_tier`) and content
+declarations, runs the local build, and checks the launch target.
 It doesn't need a console. Add `--json` for scripts.
 
 ```sh
@@ -100,10 +100,17 @@ over SSH and share the same local saves.
 
 | Command | When to use it |
 | --- | --- |
-| `couchmix dev` | [Play while you edit](/docs/develop/playtest/). Add `--verbose` to see more build and sync details. |
-| `couchmix run` | Play once. Use `--watch` to restart on edits, or `--reset-save` to clear the active profile's progress for this game. |
+| `couchmix dev` | [Play while you edit](/docs/develop/playtest/). Prints a post-playtest hardware summary after clean runs of 10 s or more. Add `--verbose` to see more build and sync details. |
+| `couchmix run` | Play once. Use `--wait` to wait for exit and print the post-playtest summary, `--watch` (mutually exclusive with `--wait`) to restart on edits, or `--reset-save` to clear the active profile's progress for this game. |
 | `couchmix prepare-shaders` | Sync the game and run its [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) hook in the prepare sandbox, printing logs and Mesa shader cache stats. Add `--no-build`, `--no-stats` or `--json`. |
-| `couchmix push` | Keep the game in the library. Add `--launch` to start it too. |
+| `couchmix push` | Keep the game in the library. Add `--launch` to play immediately. |
+
+To test lower-tier presets and tighter RAM budgets on a fast console, `dev`
+and `run` accept `--gpu-tier N`, `--cpu-tier N`, and `--memory-max SIZE`
+(for example `--gpu-tier 1 --cpu-tier 1 --memory-max 1024M`). Overrides apply
+only to that Local Dev run (after manifest compatibility checks), `--memory-max`
+cannot exceed the console’s game memory limit, and the console’s cached tiers
+stay unchanged.
 
 For [multi-profile games](/docs/build/multi-profile/#test-on-a-console),
 `run`, `run --watch` and `dev` accept `--players 1:Chris,2:guest`.
