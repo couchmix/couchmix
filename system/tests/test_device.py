@@ -14,13 +14,14 @@ class DeviceProfiles(unittest.TestCase):
                   "opi5b": ("arm64", "rk-uboot", "PAN_"),
                   "opi6": ("arm64", "uefi-grub", "PAN_"),
                   "odin2portal": ("arm64", "uefi-grub", "FD_"),
+                  "odin3": ("arm64", "uefi-grub", "FD_"),
                   "x86_64": ("amd64", "uefi-grub", "RADV_")}
         for board, (arch, backend, gpu) in boards.items():
             path = Path(__file__).resolve().parents[2] / "image/boards" / board / "device.json"
             with self.subTest(board=board), patch.object(device, "trusted_text", return_value=path.read_text()):
                 p = device.load_profile()
                 self.assertEqual((p["board"], p["arch"], p["boot"]["backend"]), (board, arch, backend))
-                self.assertIs(p["audio"]["bluetooth"], board == "odin2portal")
+                self.assertIs(p["audio"]["bluetooth"], board in ("odin2portal", "odin3"))
                 self.assertIn(gpu, p["gpu"]["env_prefixes"])
                 self.assertEqual(p, device.profile_for(board))
 
@@ -43,7 +44,10 @@ class DeviceProfiles(unittest.TestCase):
                     dict(profile, boot={**profile["boot"], "kargs": 123}),
                     dict(profile, leds="bad"),
                     dict(profile, leds={"stick_lights": {"backend": ""}}),
-                    dict(profile, leds={"stick_lights": {"backend": "sysfs-multicolor", "devices": ["../evil"]}})):
+                    dict(profile, leds={"stick_lights": {"backend": "sysfs-multicolor", "devices": ["../evil"]}}),
+                    dict(profile, leds={"stick_lights": {"backend": "sysfs-discrete-rgb", "channels": {}}}),
+                    dict(profile, leds={"stick_lights": {"backend": "sysfs-discrete-rgb", "channels": {"amber": ["l:r1"]}}}),
+                    dict(profile, leds={"stick_lights": {"backend": "sysfs-discrete-rgb", "channels": {"red": ["../evil"]}}})):
             with self.subTest(value=bad), patch.object(device, "trusted_text", return_value=json.dumps(bad)):
                 with self.assertRaises(ValueError):
                     device.load_profile()
@@ -70,7 +74,8 @@ class DeviceProfiles(unittest.TestCase):
             dt = root / "proc/device-tree/compatible"
             dt.parent.mkdir(parents=True)
             for compat, board in ((b"xunlong,orangepi-5b", "opi5b"), (b"radxa,rock-5c", "rock5c"),
-                                  (b"brcm,bcm2712", "pi5"), (b"ayn,odin2portal", "odin2portal")):
+                                  (b"brcm,bcm2712", "pi5"), (b"ayn,odin2portal", "odin2portal"),
+                                  (b"ayn,odin3", "odin3")):
                 dt.write_bytes(compat + b"\0")
                 self.assertEqual(device.load_profile(root=root)["board"], board)
             dt.write_bytes(b"rockchip,rk3588s-orangepi-5\0rockchip,rk3588\0")

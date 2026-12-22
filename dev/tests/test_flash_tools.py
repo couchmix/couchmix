@@ -191,6 +191,7 @@ class FlashToolTests(unittest.TestCase):
             tools = ft.resolve("odin2portal")
         self.assertEqual(tools.executable, fb_bin)
         self.assertEqual(tools.payload, fb_bin.parent)
+        self.assertEqual(ft.OPENABL_ASSETS["odin3"]["filename"], "abl_signed-SM8750.elf")
 
         abl_payload = b"\x7fELFopenabl"
         abl_sha = hashlib.sha256(abl_payload).hexdigest()

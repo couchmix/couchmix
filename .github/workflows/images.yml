@@ -59,6 +59,7 @@ on:
           - opi5b
           - opi6
           - odin2portal
+          - odin3
           - x86_64
         default: all
         required: true

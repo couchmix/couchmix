@@ -1,0 +1,19 @@
+# Extract device-signed AYN DSP/ZAP/speaker and WCN7860 Wi-Fi/BT firmware from
+# local UFS partitions on first boot, publish the GPU ZAP initrd overlay onto
+# the ESP, and defer qcom_q6v5_pas/ath12k_wifi7/hci_uart until /data is mounted.
+[Unit]
+Description=Extract Odin 3 device firmware and start Qualcomm DSPs and radios
+ConditionVirtualization=!container
+RequiresMountsFor=/boot/couchmix-card
+After=local-fs.target couchmix-data.service
+Wants=couchmix-data.service
+Before=NetworkManager.service bluetooth.service multi-user.target getty@tty1.service sound.target couchmix-firstboot.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardError=journal+console
+ExecStart=/usr/local/libexec/couchmix-odin3-firmware
+
+[Install]
+WantedBy=multi-user.target

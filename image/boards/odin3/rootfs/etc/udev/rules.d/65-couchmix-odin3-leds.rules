@@ -1,0 +1,2 @@
+# Allow couchmix-system (in group input) to control the discrete HTR3212 thumbstick RGB LEDs.
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="[lr]:[rgb][1-4]", RUN+="/bin/chgrp -- input '/sys%p/brightness'", RUN+="/bin/chmod -- 0664 '/sys%p/brightness'"

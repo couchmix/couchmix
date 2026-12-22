@@ -27,6 +27,11 @@ OPENABL_ASSETS = {
         "sha256": "1bb79b800a0739fb1c23c4bad4c053d60d60b3efdacf5192405c5ce7f0750879",
         "url": "https://github.com/OpenHandheldCollective/OpenABL/releases/download/v1.3/abl_signed-SM8550.elf",
     },
+    "odin3": {
+        "filename": "abl_signed-SM8750.elf",
+        "sha256": "e09011ca498bbfb36fa88dca8421d18eb1b6a9f50c2af535c9c08749b373b4c4",
+        "url": "https://github.com/OpenHandheldCollective/OpenABL/releases/download/v1.3/abl_signed-SM8750.elf",
+    },
 }
 PLATFORM_TOOLS_RELEASE = "r35.0.2"
 _PLATFORM_TOOLS_LINUX = {

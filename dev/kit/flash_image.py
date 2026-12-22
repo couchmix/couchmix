@@ -14,11 +14,11 @@ from .artifacts import _release_stream, cache_root
 
 CHUNK = 1 << 20
 RK_BOARDS = ("rock5c", "opi5b")
-FASTBOOT_BOARDS = ("odin2portal",)
+FASTBOOT_BOARDS = ("odin2portal", "odin3")
 DISK_ONLY_BOARDS = ("x86_64", "opi6")
 BOARDS = ("pi5", *RK_BOARDS, *DISK_ONLY_BOARDS, *FASTBOOT_BOARDS)
-# Portal and Orange Pi 6 share an ESP format despite using different writers.
-ARM64_GRUB_BOARDS = ("odin2portal", "opi6")
+# ARM64 UEFI handhelds and Orange Pi 6 share an ESP format despite using different writers.
+ARM64_GRUB_BOARDS = ("odin2portal", "odin3", "opi6")
 RELEASES_PER_PAGE = 100
 MAX_RELEASE_PAGES = 10
 PROGRESS_BYTES = 64 * CHUNK

@@ -28,10 +28,12 @@ CONNECT_BOARD = {
     "opi5b": "Orange Pi 5B: follow its MaskROM procedure, connect its USB OTG port to the computer and apply power.",
     "odin2portal": ("AYN Odin 2 Portal: power off, hold Volume Down + Power until Fastboot appears, and connect a "
                     "USB-C data cable (or pass --console ID to reboot a running Couchmix console hands-free)."),
+    "odin3": ("AYN Odin 3: power off, hold Volume Down + Power until Fastboot appears, and connect a "
+              "USB-C data cable (or pass --console ID to reboot a running Couchmix console hands-free)."),
 }
 CONNECT = (CONNECT_BOARD["pi5"] + "\n" + CONNECT_BOARD["rock5c"] + "\n"
            "Orange Pi 5B: follow its MaskROM procedure and select --board opi5b.\n"
-           "AYN Odin 2 Portal: enter Fastboot (Volume Down + Power) and connect USB-C.")
+           "AYN Odin 2 Portal / Odin 3: enter Fastboot (Volume Down + Power) and connect USB-C.")
 EMMC = "Could not verify RK3588 eMMC. Check the onboard storage or use --device with a microSD reader."
 
 
@@ -558,7 +560,8 @@ def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, pr
         inferred = target.board or (stored.get("board") if stored else None)
         board = board or image_board or inferred
         if not board:
-            raise Fail(f"cannot determine board for fastboot product {target.product!r}; pass --board odin2portal")
+            opts = " or ".join(f"--board {b}" for b in flash_image.FASTBOOT_BOARDS)
+            raise Fail(f"cannot determine board for fastboot product {target.product!r}; pass {opts}")
         if target.board:
             require_board(board, target.board)
         recovery = current
@@ -581,8 +584,11 @@ def _run_fastboot(args, command, pair_key, *, board, image_board, path, wifi, pr
         needs_openabl = target is not None and not target.is_openabl
         needs_repartition = flags["repartition"] or (target is not None and not target.has_couchmix_layout)
         allowed_panels = flash_fastboot.PANELS_FOR_BOARD.get(board, ())
-        if flags["panel"] and flags["panel"] not in allowed_panels:
-            raise Fail(f"invalid --panel {flags['panel']!r} for {board}; choose from {', '.join(allowed_panels)}")
+        if flags["panel"]:
+            if not allowed_panels:
+                raise Fail(f"{board} does not support --panel")
+            if flags["panel"] not in allowed_panels:
+                raise Fail(f"invalid --panel {flags['panel']!r} for {board}; choose from {', '.join(allowed_panels)}")
         if needs_openabl:
             if args.yes and not flags["install_openabl"]:
                 raise Fail(

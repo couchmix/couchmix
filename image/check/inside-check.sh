@@ -84,7 +84,7 @@ elif [ -n "$cpart" ]; then
     grep -aFq 'setenv rootdev "PARTUUID=${cmx_target}"' /work/slot.cmd
     echo "Verified both raw Rockchip bootloader stages against the installed $board package"
   fi
-  if grep -Eqx 'BOARD_FAMILY=(sm8550|sky1)' /mnt/root/etc/couchmix-release; then
+  if grep -Eqx 'BOARD_FAMILY=(sm8550|sm8750|sky1)' /mnt/root/etc/couchmix-release; then
     [[ $cpart = 1 && $root_part = 2 && $(named_part ROOT_B) = 3 && $(named_part DATA) = 4 && $(part_count) = 4 ]]
     esp_type=$(sfdisk --part-type "$IMG" 1)
     [[ ${esp_type,,} = c12a7328-f81f-11d2-ba4b-00a0c93ec93b ]]

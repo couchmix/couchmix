@@ -1,0 +1,14 @@
+# Adreno 830 devfreq, ZRAM, and hot IRQ tuning at boot.
+[Unit]
+Description=Apply Odin 3 SM8750 GPU, ZRAM, and IRQ performance tuning
+ConditionVirtualization=!container
+After=local-fs.target sys-kernel-debug.mount couchmix-odin3-firmware.service
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/couchmix-odin3-tune
+
+[Install]
+WantedBy=multi-user.target

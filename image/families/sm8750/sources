@@ -1,0 +1,19 @@
+Armbian trixie/main ARM64 package index and archive signing key
+https://apt.armbian.com/dists/trixie/InRelease
+https://apt.armbian.com/armbian.key
+OpenPGP fingerprint 8CFA83D13EB2181EEF5843E41EB30FAF236099FE
+
+Armbian SM8750 mainline kernel and device trees (linux-image-edge-sm8750 26.11.9, 7.3.7, Sc75c)
+https://github.com/armbian/build
+
+Debian firmware-nonfree (firmware-qcom-soc 20261124-1, upstream linux-firmware)
+https://snapshot.debian.org/archive/debian/20261218T082744Z/pool/non-free-firmware/f/firmware-nonfree/
+
+AYN SM8750 AudioReach ALSA topology (BSD-3-Clause, commit 37be5912)
+https://github.com/AYNTechnologies/audioreach-topology/tree/37be59126ccaf89943a0921bca0de6d2b84e5419
+
+AYN SM8750 ALSA UCM2 configuration with Class-AB wcd939x headphone bring-up (BSD-3-Clause)
+https://github.com/armbian/build/tree/e8ab9f7c431fdb95edd0e289a5fe064e798dcb3d/packages/bsp/ayn-odin3/usr/share/alsa/ucm2
+
+OpenABL SM8750 UEFI bootloader (GPL-3.0-or-later, flashed separately to abl_a/abl_b)
+https://github.com/OpenHandheldCollective/OpenABL

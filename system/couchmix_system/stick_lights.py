@@ -181,6 +181,87 @@ def _build_sysfs_multicolor(config, *, sys_leds):
     return SysfsMulticolorBackend(devices, sys_leds=sys_leds)
 
 
+class SysfsDiscreteRgbBackend(StickLightsBackend):
+    """Discrete monochrome R/G/B sysfs LED backend (/sys/class/leds/<name>).
+
+    Drives boards like the AYN Odin 3 (HTR3212) that expose separate monochrome
+    red, green, and blue LED devices instead of Linux multicolor LED groups.
+    """
+
+    name = "sysfs-discrete-rgb"
+    modes = ("solid",)
+
+    def __init__(self, channels, *, sys_leds="/sys/class/leds"):
+        self.channels = {
+            ch: tuple(d for d in (channels.get(ch) or ()) if _safe_led_name(d))
+            for ch in ("red", "green", "blue")
+        }
+        self.sys_leds = sys_leds
+        self._leds = []
+
+    def _discover(self):
+        found = []
+        for ch in ("red", "green", "blue"):
+            for name in self.channels[ch]:
+                d = os.path.join(self.sys_leds, name)
+                bpath = os.path.join(d, "brightness")
+                mpath = os.path.join(d, "max_brightness")
+                if not all(os.path.isfile(p) for p in (bpath, mpath)):
+                    continue
+                max_b = _read_int(mpath)
+                if not max_b or max_b <= 0:
+                    continue
+                found.append({
+                    "name": name,
+                    "channel": ch,
+                    "brightness": bpath,
+                    "max_brightness": max_b,
+                })
+        return found
+
+    def probe(self):
+        self._leds = self._discover()
+        return bool(self._leds)
+
+    def writable(self):
+        if not self._leds:
+            return False
+        return all(os.access(led["brightness"], os.W_OK) for led in self._leds)
+
+    def apply(self, enabled, rgb, brightness, mode=DEFAULT_MODE):
+        if mode not in self.modes:
+            return False, f"unsupported mode: {mode}"
+        if not self._leds and not self.probe():
+            return False, "no stick light LEDs found"
+        r, g, b = rgb
+        channel_values = {"red": r, "green": g, "blue": b}
+        try:
+            for led in self._leds:
+                if not enabled or brightness <= 0:
+                    raw = 0
+                else:
+                    ch_val = channel_values[led["channel"]]
+                    if ch_val <= 0:
+                        raw = 0
+                    else:
+                        raw = int(round(ch_val * led["max_brightness"] * brightness / (255 * 100)))
+                        raw = max(1, min(led["max_brightness"], raw))
+                with open(led["brightness"], "w", encoding="ascii") as f:
+                    f.write(f"{raw}\n")
+        except OSError as e:
+            return False, str(e)
+        return True, None
+
+
+def _build_sysfs_discrete_rgb(config, *, sys_leds):
+    channels = config.get("channels")
+    if not isinstance(channels, dict) or not channels:
+        return None
+    if not any(isinstance(channels.get(ch), list) and channels[ch] for ch in ("red", "green", "blue")):
+        return None
+    return SysfsDiscreteRgbBackend(channels, sys_leds=sys_leds)
+
+
 # Runtime auto-probers for generic images (e.g. x86_64 PC handhelds). Each
 # callable accepts (*, sys_leds) and returns a probed StickLightsBackend or None.
 AUTO_PROBERS = []
@@ -196,6 +277,7 @@ def _probe_auto(config, *, sys_leds):
 
 BACKENDS = {
     "sysfs-multicolor": _build_sysfs_multicolor,
+    "sysfs-discrete-rgb": _build_sysfs_discrete_rgb,
     "auto": _probe_auto,
 }
 

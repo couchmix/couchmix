@@ -31,7 +31,7 @@ def semver_key(tag):
     return (int(major), int(minor), int(patch), 0, ids)
 
 
-BOARDS = ("pi5", "rock5c", "opi5b", "opi6", "x86_64", "odin2portal")
+BOARDS = ("pi5", "rock5c", "opi5b", "opi6", "x86_64", "odin2portal", "odin3")
 NAMESPACE = "couchmix-ota-v1"
 SIGNER = "release@couchmix"
 MAX_MANIFEST = 32768

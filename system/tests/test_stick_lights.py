@@ -43,6 +43,13 @@ def _make_multicolor_led(root, name, *, multi_index="blue green red", max_bright
     return d
 
 
+def _make_monochrome_led(root, name, *, max_brightness=255):
+    d = os.path.join(root, name)
+    _write(os.path.join(d, "brightness"), "0\n")
+    _write(os.path.join(d, "max_brightness"), f"{max_brightness}\n")
+    return d
+
+
 class FakeMultiModeBackend(stick_lights.StickLightsBackend):
     """Simulated future handheld backend (e.g. HID Aura / Legion Go) with hardware effects."""
 
@@ -120,6 +127,59 @@ class SysfsMulticolorBackendTests(unittest.TestCase):
             try:
                 self.assertTrue(backend.probe())
                 # Root ignores file mode bits, so only assert writable=False for non-root.
+                if os.geteuid() != 0:
+                    self.assertFalse(backend.writable())
+            finally:
+                os.chmod(bpath, 0o644)
+
+
+class SysfsDiscreteRgbBackendTests(unittest.TestCase):
+    def test_odin3_discrete_htr3212_channels_and_scaling(self):
+        cfg = device.profile_for("odin3")["leds"]["stick_lights"]
+        with tempfile.TemporaryDirectory() as tmp:
+            for ch in ("red", "green", "blue"):
+                for name in cfg["channels"][ch]:
+                    _make_monochrome_led(tmp, name, max_brightness=255)
+
+            backend = stick_lights.create_backend(cfg, sys_leds=tmp)
+            self.assertIsInstance(backend, stick_lights.SysfsDiscreteRgbBackend)
+            self.assertEqual(backend.name, "sysfs-discrete-rgb")
+            self.assertTrue(backend.writable())
+
+            # #ff6b2c @ 50% -> R=128, G=54, B=22 across all 8 discrete RGB triplets.
+            ok, err = backend.apply(True, (255, 107, 44), 50)
+            self.assertTrue(ok, err)
+            for name in cfg["channels"]["red"]:
+                self.assertEqual(_read(os.path.join(tmp, name, "brightness")), "128")
+            for name in cfg["channels"]["green"]:
+                self.assertEqual(_read(os.path.join(tmp, name, "brightness")), "54")
+            for name in cfg["channels"]["blue"]:
+                self.assertEqual(_read(os.path.join(tmp, name, "brightness")), "22")
+
+            # Zero channel stays 0, tiny non-zero channel clamps to >= 1.
+            ok, err = backend.apply(True, (0, 1, 255), 5)
+            self.assertTrue(ok, err)
+            self.assertEqual(_read(os.path.join(tmp, "l:r1", "brightness")), "0")
+            self.assertEqual(_read(os.path.join(tmp, "l:g1", "brightness")), "1")
+            self.assertEqual(_read(os.path.join(tmp, "l:b1", "brightness")), "13")
+
+            # Disabled turns every channel to 0.
+            ok, err = backend.apply(False, (255, 107, 44), 100)
+            self.assertTrue(ok, err)
+            for ch in ("red", "green", "blue"):
+                for name in cfg["channels"][ch]:
+                    self.assertEqual(_read(os.path.join(tmp, name, "brightness")), "0")
+
+    def test_missing_and_readonly_discrete_leds(self):
+        cfg = {"backend": "sysfs-discrete-rgb", "channels": {"red": ["l:r1"], "green": ["l:g1"], "blue": ["l:b1"]}}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertIsNone(stick_lights.create_backend(cfg, sys_leds=tmp))
+            d = _make_monochrome_led(tmp, "l:r1")
+            bpath = os.path.join(d, "brightness")
+            os.chmod(bpath, stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+            try:
+                backend = stick_lights.create_backend(cfg, sys_leds=tmp)
+                self.assertIsNotNone(backend)
                 if os.geteuid() != 0:
                     self.assertFalse(backend.writable())
             finally:

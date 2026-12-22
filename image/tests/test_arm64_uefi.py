@@ -70,7 +70,7 @@ class Arm64Uefi(unittest.TestCase):
             stream.truncate(4 * 1024**3)
             stream.write(b"factory-A")
         disk = self.work / "factory.img"
-        for board, sector_size, fat_type in (("opi6", 512, b"FAT32"), ("odin2portal", 4096, b"FAT16")):
+        for board, sector_size, fat_type in (("opi6", 512, b"FAT32"), ("odin2portal", 4096, b"FAT16"), ("odin3", 4096, b"FAT16")):
             with self.subTest(board=board):
                 subprocess.run([sys.executable, UEFI / "pack.py", "factory", board, self.root, rootfs, disk],
                                check=True)

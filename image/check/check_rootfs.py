@@ -804,6 +804,50 @@ def check_packages(img, repo, family):
         for module in ("nvmem-reboot-mode", "qcom_q6v5_pas", "qcom_battmgr", "panel-visionox-vtdr6130-o2p"):
             check(f"{module} resolves for installed kernel", len(abis) == 1
                   and img.run("modprobe", "--set-version", abis[0].name, "--show-depends", module).returncode == 0)
+    elif family == "sm8750":
+        for fw in ("qcom/gen80000_aqe.fw", "qcom/gen80000_gmu.bin", "qcom/gen80000_sqe.fw",
+                   "qcom/vpu/vpu35_p4.mbn", "qcom/sm8750/SM8750-AYN-tplg.bin"):
+            check(f"SM8750 redistributable firmware {fw}",
+                  img.run("test", "-s", "/usr/lib/firmware/" + fw).returncode == 0)
+        check("Odin 3 device firmware symlinks point to /data",
+              img.link("/usr/lib/firmware/qcom/sm8750/ayn") == "/data/system/firmware/qcom/sm8750/ayn"
+              and img.link("/usr/lib/firmware/qcom/sm8750/gen80000_zap.mbn")
+              == "/data/system/firmware/qcom/sm8750/ayn/odin3/gen80000_zap.mbn"
+              and img.link("/usr/lib/firmware/ath12k/WCN7860") == "/data/system/firmware/ath12k/WCN7860"
+              and img.link("/usr/lib/firmware/qca") == "/data/system/firmware/qca")
+        oem_leaks = [
+            name for name in ("adsp.mbn", "adsp_dtb.mbn", "cdsp.mbn", "cdsp_dtb.mbn", "soccp.mbn",
+                              "gen80000_zap.mbn", "aw883xx_acf.bin", "amss.bin", "board-2.bin",
+                              "gngbtfw20.mbn")
+            if any(not p.is_symlink() for p in Path(img.p("/usr/lib/firmware")).rglob(name))
+        ]
+        check("no unlicensed device-signed OEM firmware shipped in rootfs", not oem_leaks, ", ".join(oem_leaks))
+        check_root_files(img, repo, [
+            ("/usr/local/libexec/couchmix-odin3-firmware",
+             "image/boards/odin3/extract-firmware.py", 0o755),
+            ("/usr/local/libexec/couchmix-odin3-tune",
+             "image/boards/odin3/tune-odin3.py", 0o755),
+        ])
+        check("Odin 3 tuning service enabled", bool(img.wanted("couchmix-odin3-tune.service")))
+        modconf = img.read("/etc/modprobe.d/couchmix-odin3-firmware.conf", "")
+        check("SM8750 DSP and WCN7860 radio modules deferred until device firmware extraction",
+              all(f"blacklist {m}" in modconf for m in ("qcom_q6v5_pas", "ath12k_wifi7", "hci_uart"))
+              and bool(img.wanted("couchmix-odin3-firmware.service")))
+        check("AYN SM8750 ALSA UCM installed",
+              img.exists("/usr/share/alsa/ucm2/AYN/SM8750/SM8750-AYN.conf")
+              and img.exists("/usr/share/alsa/ucm2/AYN/SM8750/HiFi.conf")
+              and img.exists("/usr/share/alsa/ucm2/codecs/wcd939x/HeadphoneABEnableSeq.conf")
+              and img.exists("/usr/share/alsa/ucm2/conf.d/sm8750/SM8750-AYN.conf")
+              and img.exists("/usr/share/alsa/ucm2/conf.d/sm8750/ayn-AYNOdin3-.conf"))
+        mods = modules_load_entries(img.read("/etc/modules-load.d/couchmix-sm8750.conf", ""))
+        check("SM8750 modules-load includes nvmem-reboot-mode and defers firmware-dependent drivers",
+              {"nvmem-reboot-mode", "pwm-fan"} <= mods
+              and not ({"qcom_q6v5_pas", "ath12k_wifi7", "hci_uart"} & mods))
+        abis = list(Path(img.p("/usr/lib/modules")).iterdir())
+        for module in ("nvmem-reboot-mode", "pwm-fan", "qcom_q6v5_pas", "qcom_battmgr",
+                       "ath12k_wifi7", "hci_uart", "qcom-iris", "snd-soc-sc8280xp", "zram"):
+            check(f"{module} resolves for installed kernel", len(abis) == 1
+                  and img.run("modprobe", "--set-version", abis[0].name, "--show-depends", module).returncode == 0)
 
 
 def check_sky1_radios(img, have):
@@ -1020,8 +1064,10 @@ def check_unified(img, repo, board, records):
         marker = Path(img.card, "couchmix-boot.txt")
         check("recovery media identifies the board", marker.is_file()
               and marker.read_text().splitlines()[:2] == ["couchmix-boot 1", f"board={board}"])
-    if board in ("odin2portal", "opi6"):
-        sources = "families/sm8550" if board == "odin2portal" else f"boards/{board}"
+    if board in ("odin2portal", "odin3", "opi6"):
+        sources = ("families/sm8550" if board == "odin2portal"
+                   else "families/sm8750" if board == "odin3"
+                   else f"boards/{board}")
         check_root_files(img, repo, [
             ("/usr/local/lib/couchmix-updater/grub.cfg.in", "image/families/arm64-uefi/grub.cfg.in", 0o644),
             ("/usr/local/lib/couchmix-updater/BOOTAA64.EFI", None, 0o644),
@@ -1061,6 +1107,40 @@ def check_unified(img, repo, board, records):
                   "/etc/pipewire/pipewire-pulse.conf.d/60-couchmix-odin2portal-pulse.conf", "")
               and "api.alsa.period-num            = 3" in img.read(
                   "/etc/wireplumber/wireplumber.conf.d/60-couchmix-odin2portal-alsa.conf", ""))
+    if board == "odin3":
+        check_root_files(img, repo, [
+            ("/usr/local/libexec/couchmix-odin3-tune", "image/boards/odin3/tune-odin3.py", 0o755),
+        ])
+        slot = img.read("/boot/couchmix-slot.cfg", "")
+        check("slot A boots SM8750 kernel with PARTUUID, efi=noruntime, ZAP overlay and Odin 3 DTB",
+              "root=PARTUUID=$couchmix_root_uuid" in slot and "couchmix.slot=A" in slot
+              and "efi=noruntime" in slot and "cq8725s-ayn-odin3.dtb" in slot
+              and '"$cmx_state/odin3-zap.cpio"' in slot)
+        check("Odin 3 device tree installed",
+              img.run("test", "-s", "/boot/dtb/qcom/cq8725s-ayn-odin3.dtb").returncode == 0)
+        check("Odin 3 gamepad udev and SDL mapping installed",
+              img.exists("/etc/udev/rules.d/65-couchmix-odin3-gamepad.rules")
+              and "AYN Odin3 Gamepad" in img.read("/etc/environment.d/99-couchmix-odin3-gamepad.conf", ""))
+        check("Odin 3 stick LED udev rule installed",
+              img.exists("/etc/udev/rules.d/65-couchmix-odin3-leds.rules"))
+        check("Odin 3 configures s2idle sleep mode",
+              "MemorySleepMode=s2idle" in img.read("/etc/systemd/sleep.conf.d/50-couchmix-odin3.conf", ""))
+        check("Odin 3 audio RT limits are isolated to PipeWire daemons",
+              "LimitRTPRIO=95" in img.read("/etc/systemd/system/user@.service.d/50-couchmix-odin3-rt.conf", "")
+              and "DefaultLimitRTPRIO=0" in img.read("/etc/systemd/user.conf.d/50-couchmix-odin3-rt-default.conf", "")
+              and "DefaultLimitNICE=0" in img.read("/etc/systemd/user.conf.d/50-couchmix-odin3-rt-default.conf", "")
+              and all("LimitRTPRIO=95" in img.read(f"/etc/systemd/user/{u}.service.d/50-couchmix-odin3-rt.conf", "")
+                      and "LimitMEMLOCK=infinity" not in img.read(f"/etc/systemd/user/{u}.service.d/50-couchmix-odin3-rt.conf", "")
+                      for u in ("pipewire", "pipewire-pulse", "wireplumber")))
+        check("Odin 3 performance tuning service and audio drop-ins installed",
+              bool(img.wanted("couchmix-odin3-tune.service"))
+              and img.exists("/etc/udev/rules.d/65-couchmix-odin3-sound-irqs.rules")
+              and "default.clock.quantum       = 120" in img.read(
+                  "/etc/pipewire/pipewire.conf.d/60-couchmix-odin3-audio.conf", "")
+              and "pulse.min.quantum = 120/48000" in img.read(
+                  "/etc/pipewire/pipewire-pulse.conf.d/60-couchmix-odin3-pulse.conf", "")
+              and "api.alsa.period-num            = 3" in img.read(
+                  "/etc/wireplumber/wireplumber.conf.d/60-couchmix-odin3-alsa.conf", ""))
     if board == "x86_64":
         check_root_files(img, repo, [
             ("/usr/local/libexec/couchmix-install-disk", "system/couchmix_system/installer.py", 0o755),

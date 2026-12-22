@@ -1,0 +1,36 @@
+AYN Odin 3 (CQ8725S / SM8750) firmware and ALSA UCM provenance
+
+Redistributable build inputs shipped in the image:
+- Debian firmware-nonfree 20261124-1 (packaged from upstream linux-firmware,
+  LICENSE.qcom / NOTICE.qcom — full notice installed under
+  /usr/share/doc/couchmix-firmware-odin3/):
+  https://snapshot.debian.org/archive/debian/20261218T082744Z/pool/non-free-firmware/f/firmware-nonfree/
+  - firmware-qcom-soc: qcom/gen80000_aqe.fw, qcom/gen80000_gmu.bin,
+    qcom/gen80000_sqe.fw (Adreno 830 GPU microcode / GMU),
+    qcom/vpu/vpu35_p4_s7.mbn and symlink qcom/vpu/vpu35_p4.mbn
+    (Qualcomm Iris VPU 3.5)
+- AYNTechnologies/audioreach-topology (BSD-3-Clause, commit 37be59126ccaf89943a0921bca0de6d2b84e5419)
+  https://github.com/AYNTechnologies/audioreach-topology/tree/37be59126ccaf89943a0921bca0de6d2b84e5419
+  - Compiled from SM8750-AYN.m4 via m4 + alsatplg into qcom/sm8750/SM8750-AYN-tplg.bin.
+- Vendored AYN SM8750 ALSA UCM2 configuration (BSD-3-Clause, derived from
+  AYNTechnologies/alsa-ucm-conf and Armbian commit e8ab9f7c431fdb95edd0e289a5fe064e798dcb3d)
+  with Class-AB HiFi wcd939x headphone bring-up and UEFI card name entrypoint.
+
+Device-signed / OEM firmware extracted locally on first boot (NOT shipped in the image):
+- qcom/sm8750/ayn/odin3/gen80000_zap.mbn (from local read-only super -> vendor_a/vendor_b;
+  also staged into ESP EFI/couchmix/odin3-zap.cpio for early adreno init)
+- qcom/sm8750/ayn/odin3/aw883xx_acf.bin (from local read-only super -> vendor_a/vendor_b)
+- qcom/sm8750/ayn/odin3/adsp.mbn, adsp_dtb.mbn, cdsp.mbn, cdsp_dtb.mbn
+  (squashed from local read-only modem_a/modem_b)
+- qcom/sm8750/ayn/odin3/soccp.mbn, adspr.jsn, adsps.jsn, adspua.jsn, adspuo.jsn,
+  battmgr.jsn, cdspr.jsn (from local read-only modem_a/modem_b)
+- ath12k/WCN7860/hw2.0/{amss.bin,aux_ucode.bin,m3.bin,bdwlan.elf,regdb.bin,qdss.cfg,board-2.bin}
+  (extracted and board-2.bin synthesized from local read-only modem_a/modem_b)
+- qca/gngbtfw20.mbn and qca/gngbtnv20.* (from local read-only bluetooth_a/bluetooth_b)
+
+Redistribution status:
+Zero unlicensed device-signed or non-redistributable OEM binaries are included
+in the OS image. All shipped firmware and topology files carry explicit upstream
+redistribution grants (LICENSE.qcom / NOTICE.qcom / BSD-3-Clause).
+RELEASE=0 remains set until locked BSP inputs are mirrored on
+couchmix/flash-tools and verified on Odin 3 hardware.

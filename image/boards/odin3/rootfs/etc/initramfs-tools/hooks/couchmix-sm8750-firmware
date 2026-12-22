@@ -1,0 +1,17 @@
+#!/bin/bash
+# Bundle early-probed redistributable GPU/VPU/audio topology firmware into the
+# initramfs so msm_dpu and adreno never fail direct firmware load before rootfs
+# mounts. Device-signed AYN DSP/ZAP/speaker and WCN7860 Wi-Fi/BT blobs live on
+# /data (with gen80000_zap.mbn staged via the ESP initrd overlay).
+set -e
+[ "$1" = "prereqs" ] && exit 0
+. /usr/share/initramfs-tools/hook-functions
+for path in \
+    qcom/gen80000_aqe.fw \
+    qcom/gen80000_gmu.bin \
+    qcom/gen80000_sqe.fw \
+    qcom/vpu/vpu35_p4_s7.mbn \
+    qcom/vpu/vpu35_p4.mbn \
+    qcom/sm8750/SM8750-AYN-tplg.bin; do
+    add_firmware "$path"
+done

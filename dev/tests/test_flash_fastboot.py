@@ -43,12 +43,35 @@ all: Done!!
 """
 
 
+STOCK_ODIN3_GETVAR = """
+(bootloader) version-bootloader:
+(bootloader) product:sun
+(bootloader) unlocked:yes
+(bootloader) max-download-size:0x30000000
+(bootloader) battery-soc-ok:yes
+(bootloader) battery-voltage:4069
+(bootloader) partition-size:userdata: 0x1394000000
+all: Done!!
+"""
+
+
 def _fake_bootimg(cmdline="console=tty0"):
     buf = bytearray(4096 * 3)
     buf[:8] = b"ANDROID!"
     enc = cmdline.encode("ascii")
     buf[64:64 + len(enc)] = enc
     return bytes(buf)
+
+
+def _fake_uefi_sparse_bootstrap(path, cmdline="console=tty0 rdinit=/init"):
+    import importlib.util
+    repo = Path(__file__).resolve().parents[2]
+    spec = importlib.util.spec_from_file_location("odin3_boot_builder", repo / "image/boards/odin3/build-bootstrap.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    blocks = mod._pack_uefi_fat32_blocks(b"\x1f\x8bkernel", b"\x1f\x8binitrd", b"\xd0\x0d\xfe\xeddtb", cmdline=cmdline)
+    path.write_bytes(mod._encode_sparse_blocks(blocks))
+    return path
 
 
 class FastbootUnitTests(unittest.TestCase):
@@ -86,6 +109,9 @@ class FastbootUnitTests(unittest.TestCase):
         stock_target = fb.FastbootTarget("496cb7ec", "Odin2Portal", True, "Odin2Portal10221218", 0x30000000, {})
         self.assertFalse(stock_target.is_openabl)
         self.assertEqual(stock_target.board, "odin2portal")
+        odin3_stock = fb.FastbootTarget("90324a39", "sun", True, "", 0x30000000, {})
+        self.assertFalse(odin3_stock.is_openabl)
+        self.assertEqual(odin3_stock.board, "odin3")
 
         bad_parts = dict(parts, ROOT_A=2 * fb.GIB)
         self.assertFalse(fb.FastbootTarget("496cb7ec", "Odin2Portal", True, "OpenABL-1.3", 1, bad_parts).has_couchmix_layout)
@@ -132,6 +158,56 @@ class FastbootUnitTests(unittest.TestCase):
         bad.write_bytes(b"NOTBOOT!" + bytes(2048))
         with self.assertRaisesRegex(Fail, "not a valid Android boot image"):
             fb.patch_bootimg_cmdline(bad, dst, "a=b")
+
+    def test_odin3_probe_and_uefi_sparse_bootstrap_staging(self):
+        dev = flash_host.Recovery("fastboot", "usb1", True)
+        with mock.patch.object(fb, "run_fastboot", side_effect=["90324a39\tfastboot\n", STOCK_ODIN3_GETVAR]):
+            target = fb.probe(Path("/bin/fastboot"), dev, self.root, board=None)
+            self.assertEqual(target.serial, "90324a39")
+            self.assertEqual(target.board, "odin3")
+            self.assertFalse(target.is_openabl)
+            self.assertEqual(target.battery_mv, 4069)
+            fb.check_abl_battery(target)
+
+        uefi_boot = _fake_uefi_sparse_bootstrap(self.root / "odin3-bootstrap.img")
+        self.assertEqual(fb._verify_bootstrap_file(uefi_boot), uefi_boot)
+        patched = self.root / "odin3-patched.img"
+        uncompressed = fb.patch_uefi_bootstrap_cmdline(uefi_boot, patched, "couchmix.android_gib=0")
+        self.assertEqual(uncompressed, 67584 * 4096)
+        _, _, _, entry_bytes = fb._inspect_uefi_sparse_bootstrap(patched)
+        self.assertIn(b"options console=tty0 rdinit=/init couchmix.android_gib=0", entry_bytes)
+
+        # Verify ensure_partitions flashes userdata (or DATA fallback when userdata is absent) and reboots.
+        openabl_odin3 = fb.FastbootTarget("90324a39", "OpenABL", True, "1.3", 0x30000000, {"userdata": 78 * fb.GIB})
+        partitioned = fb.FastbootTarget("90324a39", "OpenABL", True, "1.3", 0x30000000, {
+            "COUCHMIX": 128 * fb.MIB, "ROOT_A": 4 * fb.GIB, "ROOT_B": 4 * fb.GIB, "DATA": 90 * fb.GIB,
+        })
+        calls = []
+
+        def fake_fb(exe, args, device, work, **kw):
+            calls.append(list(map(str, args)))
+            return ""
+
+        with mock.patch.object(fb, "run_fastboot", side_effect=fake_fb), \
+             mock.patch.object(fb, "wait_for_fastboot", return_value=(dev, partitioned)):
+            _, after, layout = fb.ensure_partitions(
+                Path("fastboot"), openabl_odin3, dev, self.root,
+                board="odin3", keep_android_gib=0, bootstrap_path=uefi_boot,
+            )
+        self.assertEqual(layout["root_a_part"], 18)
+        self.assertEqual(calls[0][:4], ["-s", "90324a39", "flash", "userdata"])
+        self.assertEqual(calls[1], ["-s", "90324a39", "reboot"])
+
+        # Re-partitioning from a Couchmix-only (no userdata) layout stages onto DATA.
+        calls.clear()
+        with mock.patch.object(fb, "run_fastboot", side_effect=fake_fb), \
+             mock.patch.object(fb, "wait_for_fastboot", return_value=(dev, partitioned)):
+            fb.ensure_partitions(
+                Path("fastboot"), partitioned, dev, self.root,
+                board="odin3", keep_android_gib=0, repartition=True, bootstrap_path=uefi_boot,
+            )
+        self.assertEqual(calls[0][:4], ["-s", "90324a39", "flash", "DATA"])
+        self.assertEqual(calls[1], ["-s", "90324a39", "reboot"])
 
     def test_probe_checks_product_and_unlock(self):
         dev = flash_host.Recovery("fastboot", "usb1", True)

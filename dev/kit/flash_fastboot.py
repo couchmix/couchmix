@@ -1,4 +1,4 @@
-"""Fastboot USB transport for Qualcomm SM8550 handhelds (AYN Odin 2 Portal).
+"""Fastboot USB transport for Qualcomm SM8550/SM8750 handhelds (AYN Odin 2 Portal, Odin 3).
 
 Flashes provisioned COUCHMIX ESP and pure-Python Android sparse ROOT/DATA images
 directly to internal UFS LUN 0 partitions over OpenABL Fastboot without needing
@@ -9,6 +9,8 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -28,13 +30,16 @@ DEFAULT_KEEP_ANDROID_GIB = 24
 MIN_ANDROID_GIB = 8
 MAX_ANDROID_GIB = 96
 
-# Stock AYN ABL reports `product: Odin2Portal`; OpenABL v1.3 reports
-# `product: OpenABL` (some builds report Qualcomm's `kalama`).
+# Stock AYN ABL reports `product: Odin2Portal` (SM8550) or `product: sun`
+# (SM8750 Odin 3); OpenABL v1.3 reports `product: OpenABL` (some builds report
+# Qualcomm's `kalama`).
 PRODUCTS_FOR_BOARD = {
     "odin2portal": ("Odin2Portal", "OpenABL", "kalama"),
+    "odin3": ("sun", "OpenABL"),
 }
 UNIQUE_BOARD_FOR_PRODUCT = {
     "Odin2Portal": "odin2portal",
+    "sun": "odin3",
 }
 PANELS_FOR_BOARD = {
     "odin2portal": ("vtdr6130", "icna3512"),
@@ -358,7 +363,8 @@ def probe(exe, device, work, *, board=None, serial=None):
         if not inferred:
             matching = [b for b, prods in PRODUCTS_FOR_BOARD.items() if product in prods]
             if matching:
-                raise Fail(f"fastboot product {product!r} is shared; pass --board {matching[0]}")
+                opts = " or ".join(f"--board {b}" for b in matching)
+                raise Fail(f"fastboot product {product!r} is shared; pass {opts}")
             raise Fail(f"unsupported fastboot device product {product!r}")
     unlocked = vars_map.get("unlocked", "").lower() == "yes"
     if not unlocked:
@@ -439,6 +445,151 @@ def patch_bootimg_cmdline(src, dst, extra_args):
         raise Fail("Android boot image cmdline exceeds 511 bytes")
     raw[64:576] = encoded.ljust(512, b"\x00")
     Path(dst).write_bytes(raw)
+
+
+def _bootstrap_kind(path):
+    with Path(path).open("rb") as fh:
+        head = fh.read(8)
+    if head == b"ANDROID!":
+        return "android"
+    if len(head) >= 4 and struct.unpack("<I", head[:4])[0] == sparse.SPARSE_MAGIC:
+        return "uefi-sparse"
+    raise Fail(f"{path} is not a valid Android boot or sparse UEFI bootstrap image")
+
+
+def _fat32_entries(buf):
+    slots = []
+    for pos in range(0, len(buf), 32):
+        entry = buf[pos:pos + 32]
+        if entry[0] == 0:
+            break
+        if entry[0] == 0xE5:
+            slots.clear()
+            continue
+        if entry[11] == 0x0F:
+            slots.append(entry)
+            continue
+        alias = bytes(entry[:11])
+        base = alias[:8].rstrip(b" ").decode("cp437")
+        ext = alias[8:].rstrip(b" ").decode("cp437")
+        name = fat._long_name(slots, alias) if slots else (base + ("." + ext if ext else ""))
+        cluster = struct.unpack_from("<H", entry, 26)[0] | (struct.unpack_from("<H", entry, 20)[0] << 16)
+        size = struct.unpack_from("<I", entry, 28)[0]
+        yield name, entry[11], cluster, size
+        slots.clear()
+
+
+def _inspect_uefi_sparse_bootstrap(path):
+    """Validate a sparse 4096B-sector FAT32 UEFI BLS bootstrapper and locate bootstrap.conf."""
+    path = Path(path)
+    with path.open("rb") as fh:
+        hdr = fh.read(sparse.FILE_HDR_SZ)
+        if len(hdr) != sparse.FILE_HDR_SZ:
+            raise Fail(f"{path} has a truncated sparse header")
+        magic, major, _minor, file_hdr_sz, chunk_hdr_sz, blk_sz, total_blks, total_chunks, _ = struct.unpack(
+            "<IHHHHIIII", hdr
+        )
+        if magic != sparse.SPARSE_MAGIC or major != 1 or blk_sz != 4096 or total_blks <= 0:
+            raise Fail(f"{path} is not a valid 4096-byte-block Android sparse UEFI bootstrap image")
+        if file_hdr_sz > sparse.FILE_HDR_SZ:
+            fh.seek(file_hdr_sz - sparse.FILE_HDR_SZ, os.SEEK_CUR)
+
+        raw_blocks = {}
+        cur_blk = 0
+        for _ in range(total_chunks):
+            ch = fh.read(sparse.CHUNK_HDR_SZ)
+            if len(ch) != sparse.CHUNK_HDR_SZ:
+                raise Fail(f"{path} has a truncated sparse chunk header")
+            ctype, _, chunk_blks, total_sz = struct.unpack("<HHII", ch)
+            if chunk_hdr_sz > sparse.CHUNK_HDR_SZ:
+                fh.seek(chunk_hdr_sz - sparse.CHUNK_HDR_SZ, os.SEEK_CUR)
+            payload_sz = total_sz - chunk_hdr_sz
+            payload_off = fh.tell()
+            if ctype == sparse.CHUNK_TYPE_RAW:
+                if payload_sz != chunk_blks * blk_sz:
+                    raise Fail(f"{path} has a mismatched sparse RAW chunk size")
+                for i in range(chunk_blks):
+                    raw_blocks[cur_blk + i] = payload_off + i * blk_sz
+                cur_blk += chunk_blks
+            elif ctype in (sparse.CHUNK_TYPE_FILL, sparse.CHUNK_TYPE_DONT_CARE):
+                cur_blk += chunk_blks
+            elif ctype != sparse.CHUNK_TYPE_CRC32:
+                raise Fail(f"{path} has unsupported sparse chunk type {ctype:#x}")
+            fh.seek(payload_off + payload_sz)
+        if cur_blk != total_blks:
+            raise Fail(f"{path} sparse block count mismatch ({cur_blk} != {total_blks})")
+
+        def read_blk(idx):
+            off = raw_blocks.get(idx)
+            if off is None:
+                return bytes(blk_sz)
+            fh.seek(off)
+            data = fh.read(blk_sz)
+            if len(data) != blk_sz:
+                raise Fail(f"{path} truncated while reading block {idx}")
+            return data
+
+        bpb = read_blk(0)
+        bps = struct.unpack_from("<H", bpb, 11)[0]
+        spc, reserved, copies, entries = struct.unpack_from("<BHBH", bpb, 13)
+        fat16 = struct.unpack_from("<H", bpb, 22)[0]
+        fat_sectors = struct.unpack_from("<I", bpb, 36)[0]
+        root_cluster = struct.unpack_from("<I", bpb, 44)[0]
+        if (bpb[510:512] != b"\x55\xAA" or bps != 4096 or spc != 1 or fat16 != 0
+                or entries != 0 or copies != 2 or reserved <= 0 or fat_sectors <= 0
+                or bpb[82:90] != b"FAT32   " or root_cluster < 2):
+            raise Fail(f"{path} does not contain a valid 4096-byte-sector FAT32 UEFI volume")
+        data_start = reserved + copies * fat_sectors
+
+        cur_cluster = root_cluster
+        for idx, segment in enumerate(("loader", "entries", "bootstrap.conf")):
+            buf = read_blk(data_start + (cur_cluster - 2))
+            matches = [e for e in _fat32_entries(buf) if e[0].casefold() == segment and not (e[1] & 0x08)]
+            if len(matches) != 1:
+                raise Fail(f"{path} is missing /loader/entries/bootstrap.conf (at {segment})")
+            _name, attr, cluster, size = matches[0]
+            if idx < 2:
+                if not (attr & 0x10) or cluster < 2:
+                    raise Fail(f"{path} expected directory at {segment}")
+                cur_cluster = cluster
+            else:
+                if (attr & 0x10) or not (0 < size <= blk_sz) or cluster < 2:
+                    raise Fail(f"{path} has invalid /loader/entries/bootstrap.conf entry")
+                blk_idx = data_start + (cluster - 2)
+                if blk_idx not in raw_blocks:
+                    raise Fail(f"{path} bootstrap.conf cluster is not stored in a sparse RAW chunk")
+                entry_off = raw_blocks[blk_idx]
+                entry_bytes = read_blk(blk_idx)[:size]
+                return total_blks * blk_sz, entry_off, size, entry_bytes
+    raise AssertionError("unreachable")
+
+
+def patch_uefi_bootstrap_cmdline(src, dst, extra_args):
+    """Append kernel cmdline args to `/loader/entries/bootstrap.conf` inside a sparse UEFI FAT32 image."""
+    uncompressed_size, entry_off, entry_size, entry_bytes = _inspect_uefi_sparse_bootstrap(src)
+    try:
+        text = entry_bytes.decode("ascii")
+    except UnicodeDecodeError:
+        raise Fail(f"{src} bootstrap.conf is not valid ASCII") from None
+    lines = text.splitlines()
+    opt_indices = [i for i, line in enumerate(lines) if line.startswith("options ")]
+    if len(opt_indices) != 1:
+        raise Fail(f"{src} bootstrap.conf must contain exactly one options line")
+    opt_idx = opt_indices[0]
+    existing = lines[opt_idx][len("options "):].strip()
+    combined = (existing + " " + extra_args.strip()).strip() if existing else extra_args.strip()
+    lines[opt_idx] = "options " + combined
+    body = "\n".join(lines).encode("ascii")
+    if len(body) >= entry_size:
+        raise Fail(f"UEFI bootstrap.conf exceeds fixed {entry_size - 1}-byte slot")
+    patched_entry = body + b" " * (entry_size - 1 - len(body)) + b"\n"
+    shutil.copyfile(src, dst)
+    with Path(dst).open("r+b") as out:
+        out.seek(entry_off)
+        out.write(patched_entry)
+        out.flush()
+        os.fsync(out.fileno())
+    return uncompressed_size
 
 
 def read_console_layout(console):
@@ -589,10 +740,9 @@ def ensure_openabl(exe, target, device, work, *, board):
 def _verify_bootstrap_file(path, *, expected_sha=None, require_digest=False):
     from . import flash_image
 
-    with path.open("rb") as fh:
-        head = fh.read(8)
-    if head != b"ANDROID!":
-        raise Fail(f"{path} is not a valid Android boot image")
+    kind = _bootstrap_kind(path)
+    if kind == "uefi-sparse":
+        _inspect_uefi_sparse_bootstrap(path)
     sidecar = path.with_name(path.name + ".sha256")
     digest = expected_sha
     if digest is None and sidecar.is_file():
@@ -643,9 +793,24 @@ def ensure_partitions(exe, target, device, work, *, board, keep_android_gib, rep
         f"couchmix.root_a_uuid={DEFAULT_ROOT_A_UUID} "
         f"couchmix.root_b_uuid={DEFAULT_ROOT_B_UUID}"
     )
-    patch_bootimg_cmdline(bootstrap, patched, extra)
-    say(f"Booting RAM repartition bootstrapper (Android userdata: {keep_android_gib} GiB) …")
-    run_fastboot(exe, ["-s", target.serial, "boot", patched], device, work, capture=False, timeout=60)
+    if _bootstrap_kind(bootstrap) == "uefi-sparse":
+        uncompressed_size = patch_uefi_bootstrap_cmdline(bootstrap, patched, extra)
+        stage_part = next(
+            (name for name in ("userdata", "DATA") if target.partitions.get(name, 0) >= uncompressed_size),
+            None,
+        )
+        if not stage_part:
+            raise Fail(
+                f"no userdata or DATA partition (>= {uncompressed_size // MIB} MiB) available on "
+                f"{target.serial} to stage the UEFI RAM repartition bootstrapper"
+            )
+        say(f"Staging UEFI RAM repartition bootstrapper on {stage_part} (Android userdata: {keep_android_gib} GiB) …")
+        run_fastboot(exe, ["-s", target.serial, "flash", stage_part, patched], device, work, capture=False, timeout=180)
+        run_fastboot(exe, ["-s", target.serial, "reboot"], device, work, timeout=30)
+    else:
+        patch_bootimg_cmdline(bootstrap, patched, extra)
+        say(f"Booting RAM repartition bootstrapper (Android userdata: {keep_android_gib} GiB) …")
+        run_fastboot(exe, ["-s", target.serial, "boot", patched], device, work, capture=False, timeout=60)
     say("Waiting for device to repartition UFS LUN 0 and auto-return to OpenABL Fastboot …")
     device, target = wait_for_fastboot(exe, work, board=board, serial=target.serial, timeout=90)
     if not target.has_couchmix_layout:

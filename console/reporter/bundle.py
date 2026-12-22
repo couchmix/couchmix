@@ -58,7 +58,7 @@ ERRORS = """out_of_range timed_out wrong_password no_internet failed offline hos
     web_runtime_failed rate_limited rate_limit server""".split()
 CONNECTIVITY = ("full", "limited", "portal", "none", "unknown")
 BOARDS = {"pi5": "Raspberry Pi 5", "rock5c": "Radxa ROCK 5C", "opi5b": "Orange Pi 5B",
-          "opi6": "Orange Pi 6", "odin2portal": "AYN Odin 2 Portal", "x86_64": "x86-64 PC"}
+          "opi6": "Orange Pi 6", "odin2portal": "AYN Odin 2 Portal", "odin3": "AYN Odin 3", "x86_64": "x86-64 PC"}
 VERSION = r"[vV]?[0-9]+(?:\.[0-9]+){0,2}(?:-(?:0\.dev|dev|alpha|beta|rc)\.?[0-9]*)?"
 NETWORK_ID = re.compile(r"(?:[0-9]{1,3}\.){3}[0-9]{1,3}|\.local\b", re.I)
 

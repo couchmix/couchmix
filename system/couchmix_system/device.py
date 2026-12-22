@@ -54,6 +54,17 @@ def _validate_leds(leds):
                 or not all(isinstance(d, str) and d and "/" not in d and d not in (".", "..") and ".." not in d
                            for d in devices)):
             raise ValueError("invalid device capability leds.stick_lights.devices")
+    channels = sl.get("channels")
+    if channels is not None:
+        if (not isinstance(channels, dict) or not channels
+                or not set(channels).issubset({"red", "green", "blue"})
+                or not all(
+                    isinstance(names, list) and names
+                    and all(isinstance(d, str) and d and "/" not in d and d not in (".", "..") and ".." not in d
+                            for d in names)
+                    for names in channels.values()
+                )):
+            raise ValueError("invalid device capability leds.stick_lights.channels")
 
 
 OPTIONAL_BOOT_FIELDS = ("grow_data", "shared_disk", "esp_sector_size", "dtb", "initrd_overlay", "panels", "kargs")
@@ -133,7 +144,8 @@ def load_profile(*, root=Path("/")) -> dict:
     except FileNotFoundError:
         compatible = []
     for vendor, board in ((b"radxa,rock-5c", "rock5c"), (b"xunlong,orangepi-5b", "opi5b"),
-                          (b"brcm,bcm2712", "pi5"), (b"ayn,odin2portal", "odin2portal")):
+                          (b"brcm,bcm2712", "pi5"), (b"ayn,odin2portal", "odin2portal"),
+                          (b"ayn,odin3", "odin3")):
         if vendor in compatible:
             return profile_for(board)
     if b"rockchip,rk3588s-orangepi-5" in compatible:
