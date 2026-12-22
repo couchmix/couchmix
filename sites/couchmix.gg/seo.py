@@ -219,7 +219,7 @@ def build_structured_data(
             "image": f"{site_url}assets/og-card.png",
             "screenshot": f"{site_url}assets/og-card.png",
             "featureList": [
-                "Set up in minutes on Raspberry Pi 5, Radxa ROCK 5C, Orange Pi 5B, Orange Pi 6, AYN Odin 2 Portal, or x86-64 PC",
+                "Set up in minutes on Raspberry Pi 5, Radxa ROCK 5C, Orange Pi 5B, Orange Pi 6, AYN Odin 2 Portal, AYN Odin 3, or x86-64 PC",
                 "Play with Nintendo Switch Pro, Xbox Wireless, PlayStation DualSense, and DualShock 4 controllers",
                 f"Native game engine support: {', '.join(NATIVE_ENGINES)}",
                 f"Web game engine support: {', '.join(WEB_ENGINES)}",
@@ -747,7 +747,7 @@ def render_llms_txt(*, site_url, developer_url, guides, listings, chart, accesso
         "",
         f"- Native engines: {', '.join(NATIVE_ENGINES)}.",
         f"- Web engines: {', '.join(WEB_ENGINES)}.",
-        "- Supported controllers: Nintendo Switch Pro Controller, Xbox Wireless Controller, PlayStation DualSense, PlayStation DualShock 4, and USB gamepads (plus built-in controls on AYN Odin 2 Portal).",
+        "- Supported controllers: Nintendo Switch Pro Controller, Xbox Wireless Controller, PlayStation DualSense, PlayStation DualShock 4, and USB gamepads (plus built-in controls on AYN Odin 2 Portal and AYN Odin 3).",
         "- Install compatible games from GitHub or the itch.io preview. Support creators by scanning a QR code on the TV.",
         f"- Compatible accessories listed in shop: {len(accessories)} items across power supplies, A2 microSD cards, Radxa eMMC modules, cooling, HDMI/USB-C cables, docks, and controllers.",
         "",

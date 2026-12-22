@@ -32,7 +32,7 @@ every exporter supports both processors.
 
 ## Check the target
 
-- **Native Linux.** Use `arm64` for the supported boards and Odin 2 Portal.
+- **Native Linux.** Use `arm64` for the supported boards and AYN Odin handhelds.
   All ARM64 executables and shared libraries need 16 KiB alignment for the Pi 5.
   Use `amd64` for a 64-bit Intel or AMD PC. The game opens a Wayland window.
   Choose a working OpenGL ES, OpenGL or Vulkan renderer for the

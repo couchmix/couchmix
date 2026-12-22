@@ -72,7 +72,7 @@ path.
 ```
 
 Use a Linux build for the console's processor. Choose `arm64` for the
-supported boards and the Odin 2 Portal, or `amd64` for an Intel or AMD PC.
+supported boards and AYN Odin handhelds, or `amd64` for an Intel or AMD PC.
 
 ## Test an exported folder
 

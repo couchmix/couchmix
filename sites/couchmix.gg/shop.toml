@@ -132,7 +132,7 @@ slug = "usb-c-data-cable"
 name = "USB-C data cable"
 search = "USB-C to USB-C data transfer cable"
 price_usd = 10
-devices = ["orange-pi-5b", "raspberry-pi-5", "ayn-odin-2-portal"]
+devices = ["orange-pi-5b", "raspberry-pi-5", "ayn-odin-2-portal", "ayn-odin-3"]
 note = "Connect your device to a USB-C computer to install Couchmix."
 
 [[accessories]]
@@ -161,7 +161,7 @@ note = "Use the keyboard to select the Couchmix USB stick in your PC’s boot me
 slug = "ayn-usb-c-charger"
 name = "AYN 65 W USB-C charger"
 price_usd = 20
-devices = ["ayn-odin-2-portal"]
+devices = ["ayn-odin-2-portal", "ayn-odin-3"]
 
 [[accessories]]
 slug = "odin-2-super-dock"
@@ -181,3 +181,9 @@ slug = "odin-2-portal-grip"
 name = "AYN Odin 2 Portal grip"
 price_usd = 15
 devices = ["ayn-odin-2-portal"]
+
+[[accessories]]
+slug = "odin-3-tpu-grip"
+name = "AYN Odin 3 TPU grip"
+price_usd = 15
+devices = ["ayn-odin-3"]

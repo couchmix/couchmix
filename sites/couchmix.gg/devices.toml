@@ -381,22 +381,47 @@ group = "console"
 
 [ayn-odin-3]
 name = "AYN Odin 3"
+brand = "AYN"
 type = "Handheld"
 arch = "ARM64"
 tier = "Heavy 3D"
 gpu_tier = 4
-cpu_tier = 3
+cpu_tier = 2
 
 [ayn-odin-3.specs]
-processor = "8c Oryon @ 4.32 GHz"
-gpu = { value = 3.38, label = "3.38 TF" }
+processor = "Snapdragon 8 Elite · 8 cores up to 4.09 GHz"
+gpu = { value = 3.38, label = "~3.38 TF" }
 cpu = { value = 9800, label = "9.8k GB6" }
 ram = { value = 24, label = "8–24 GB", base = 8 }
-bw = { value = 85, label = "85 GB/s" }
-price = { value = 370, label = "~$370" }
+bw = { value = 85, label = "~85 GB/s" }
+price = { value = 369, label = "~$369" }
 
 [ayn-odin-3.comparison]
 group = "couchmix"
+reference_offer = { retailer = "AYN", variant = "Base · 8 GB / 128 GB" }
+
+[ayn-odin-3.shop]
+price_usd = 369
+configuration = "Base · 8 GB RAM · 128 GB onboard storage"
+primary_variant = "Base · 8 GB / 128 GB"
+
+[ayn-odin-3.shop.retailers]
+AYN = [
+  { url = "https://www.ayntec.com/products/ayn-odin-3?variant=46971670036672", variant = "Base · 8 GB / 128 GB", variant_id = "46971670036672" },
+  { url = "https://www.ayntec.com/products/ayn-odin-3?variant=46971670069440", variant = "Pro · 12 GB / 256 GB", variant_id = "46971670069440" },
+  { url = "https://www.ayntec.com/products/ayn-odin-3?variant=46971670200512", variant = "Max · 16 GB / 512 GB", variant_id = "46971670200512" },
+]
+"Amazon US" = "https://www.amazon.com/s?k=AYN+Odin+3"
+
+[ayn-odin-3.guide]
+setup_time = "15–25 minutes"
+difficulty = [{ level = "Advanced" }]
+intro = "Installing Couchmix on the 6-inch AMOLED Odin 3 replaces the bootloader and erases your Android data, even if you keep Android for dual boot."
+photo = { file = "ayn-odin-3.webp", width = 900, height = 600, alt = "Black AYN Odin 3 handheld viewed from the front, showing the 6-inch screen, thumbsticks with illuminated rings, D-pad and ABXY buttons." }
+board = "odin3"
+setup_cost = "$370–$415"
+seo_title = "AYN Odin 3 Linux & Dual-Boot Setup Guide — Couchmix"
+description = "Install Couchmix Linux on the 6-inch AMOLED AYN Odin 3 in 15–25 minutes. USB-C Fastboot and OpenABL flashing steps for Android dual-boot or standalone."
 
 [nintendo-switch-2]
 name = "Nintendo Switch 2"

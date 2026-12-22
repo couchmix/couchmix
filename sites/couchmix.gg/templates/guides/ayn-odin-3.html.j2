@@ -1,0 +1,139 @@
+{% extends "guide.html.j2" %}
+
+{% block accessories %}
+<dl class="manual-parts manual-kit">
+  <div><dt>Handheld</dt><dd>
+    <span class="part-name"><a href="{{ device_shop_url }}">AYN Odin 3</a> (6-inch, 120 Hz AMOLED)</span>
+    Base, Pro, Max and Ultra use the same image. The 7-inch Odin 3 Portal is a different model.
+  </dd></div>
+  <div><dt>Computer</dt><dd>
+    <span class="part-name">macOS, Linux or Windows computer</span>
+  </dd></div>
+  <div><dt>Cable</dt><dd>
+    <span class="part-name">USB-C data cable</span>
+    Charge-only cables won’t work in Fastboot.
+  </dd></div>
+  <div><dt>Charger</dt><dd>
+    <span class="part-name">USB-C charger</span>
+  </dd></div>
+</dl>
+{% endblock %}
+
+{% block setup %}
+<h3 id="enter-fastboot">1. Back up Android and enter Fastboot</h3>
+<div class="manual-tip" role="note">
+  <p><strong>Back up Android and charge the Odin 3 above 50%.</strong> The first install replaces the stock bootloader with OpenABL v1.3 and repartitions internal storage. <strong>This erases your Android data even in dual-boot mode.</strong></p>
+</div>
+<ol>
+  <li>Power the Odin 3 completely off.</li>
+  <li>Hold <strong>Volume Down + Power</strong> until Fastboot appears. Continue only if you see <code>DEVICE STATE: UNLOCKED</code>.</li>
+  <li>Connect the <strong>bottom USB-C port</strong> to your computer with a USB-C data cable.</li>
+</ol>
+
+<h3 id="write-storage">2. Install Couchmix over USB-C</h3>
+<p>Install the Couchmix CLI on your computer.</p>
+{{ cli_installers() }}
+<details>
+  <summary>Set up Wi-Fi while flashing</summary>
+  <p>In either command below, replace <code>--no-prepare</code> with <code>--wifi "Your Wi-Fi Name"</code>, using your network name.</p>
+</details>
+<p>Choose a storage layout and run the command. The Odin 3 returns to Fastboot automatically. Keep it connected until the CLI finishes.</p>
+<div data-tabs>
+  <div class="manual-tabs" role="tablist" aria-label="Internal storage layout">
+    <button type="button" role="tab" data-tab="dualboot" id="dualboot-tab" aria-controls="dualboot-panel" aria-selected="true">Dual-boot with Android</button>
+    <button type="button" role="tab" data-tab="couchmix-only" id="couchmix-only-tab" aria-controls="couchmix-only-panel" aria-selected="false" tabindex="-1">Couchmix only</button>
+  </div>
+  <div role="tabpanel" data-panel="dualboot" id="dualboot-panel" aria-labelledby="dualboot-tab" tabindex="0">
+    <p>By default, Android gets a fresh 24 GiB <code>userdata</code> partition. That leaves about 46.2 GiB for Couchmix games and saves on the 128 GB Base. To reserve 32 GiB for Android, add <code>--keep-android 32G</code>.</p>
+    {{ command('Install Couchmix (dual-boot)', 'couchmix flash --board ' ~ device.guide.board ~ ' --no-prepare') }}
+  </div>
+  <div role="tabpanel" data-panel="couchmix-only" id="couchmix-only-panel" aria-labelledby="couchmix-only-tab" tabindex="0" hidden>
+    <p>Removing Android’s <code>userdata</code> partition gives Couchmix about 70.2 GiB for games and saves on the 128 GB Base.</p>
+    {{ command('Install Couchmix only', 'couchmix flash --board ' ~ device.guide.board ~ ' --keep-android 0 --no-prepare') }}
+  </div>
+</div>
+
+<h3 id="first-boot">3. First boot and Wi-Fi</h3>
+<p>When flashing finishes, disconnect USB-C and leave the Odin 3 on for <strong>60–90 seconds</strong>. Couchmix extracts firmware, restarts once and opens Wi-Fi setup. It skips controller pairing and the TV check.</p>
+<p>Press <strong>A</strong> (right) to confirm and <strong>B</strong> (bottom) to go back.</p>
+<details>
+  <summary>Handheld controls and settings</summary>
+  <p>Press <strong>Home</strong> to return to the launcher. Use the physical volume buttons to adjust the sound. Games use standard SDL button positions.</p>
+  <p>Adjust brightness in <strong>Settings → Display</strong> and the thumbstick RGB rings in <strong>Settings → Controllers → Stick lights</strong>.</p>
+  <p>The screen turns off automatically. Sleep is disabled on the Odin 3. You can still restart or shut down.</p>
+</details>
+<details>
+  <summary>TV docks and headphones</summary>
+  <p>Couchmix is configured for USB-C DisplayPort Alt Mode and the 3.5 mm headphone jack. We haven’t tested a TV dock or wired headphones yet.</p>
+</details>
+{% endblock %}
+
+{% block next_step %}
+          <a id="first-game" class="manual-next" href="{{ root }}first-time-setup/#network">Next: Connect to Wi-Fi and install your first game <span aria-hidden="true">→</span></a>
+{% endblock %}
+
+{% block troubleshooting %}
+<details>
+  <summary>Fastboot doesn’t detect the handheld</summary>
+  <p>Check that the Odin 3 shows Fastboot. Try another USB-C data cable in the bottom port. For Fastboot (<code>18d1:d00d</code>), check the WinUSB driver on Windows or udev permissions on Linux.</p>
+</details>
+<details>
+  <summary>Boot back into Android (dual-boot)</summary>
+  <p>Power off, then hold <strong>Volume Down + Power</strong> to open OpenABL. Choose <strong>Switch Boot mode</strong> and select Android.</p>
+</details>
+<details>
+  <summary>Repair Couchmix and keep your saves</summary>
+  <p>Connect the Odin 3 over USB-C. Enter Fastboot manually or, if Couchmix is running, add <code>--console &lt;name&gt;</code> with your console’s name to restart in Fastboot automatically.</p>
+  {{ command('Repair the Odin 3', 'couchmix flash --repair --board ' ~ device.guide.board) }}
+</details>
+{% endblock %}
+
+{% block tested %}
+<p>We tested the full installation on an AYN Odin 3 Base. The CLI installed OpenABL v1.3 on <code>abl_a</code> and <code>abl_b</code>, ran the UEFI repartitioner in RAM and returned to Fastboot automatically. We verified sparse flashing of <code>ROOT_A</code>, <code>DATA</code> and <code>COUCHMIX</code> and hands-free reflashing with <code>--keep-data</code>.</p>
+<table class="tested-table" aria-label="{{ device.full_name }} test configuration">
+  <tbody>
+    <tr>
+      <th scope="row">Handheld model</th>
+      <td>AYN Odin 3 Base (8 GB RAM + 128 GB internal UFS). Pro (12 GB / 256 GB), Max (16 GB / 512 GB) and Ultra (24 GB / 1 TB) share the <code>odin3</code> image.</td>
+    </tr>
+    <tr>
+      <th scope="row">Memory tested</th>
+      <td>8 GB LPDDR5X (<code>6951 MB</code> OS-visible total, 4 GiB-capped LZ4 ZRAM swap, cgroup-backed Adreno GEM accounting, GPU tier 4 · CPU tier 2)</td>
+    </tr>
+    <tr>
+      <th scope="row">SoC &amp; CPU</th>
+      <td>Qualcomm Snapdragon 8 Elite / CQ8725S (<code>SM8750</code>) &mdash; 8&times; Qualcomm Oryon (2&times; up to 4.09 GHz + 6&times; up to 3.53 GHz, <code>aarch64</code>, 4 KiB pages)</td>
+    </tr>
+    <tr>
+      <th scope="row">GPU &amp; Graphics stack</th>
+      <td>Qualcomm Adreno 830 via <code>msm</code> / <code>msm_dpu</code> + Mesa <code>26.1.6-1~bpo13+1</code> (<code>freedreno</code> / <code>turnip</code>, GLES 3.2, GL 4.6, Vulkan 1.4, <code>FD_MESA_DEBUG=sysmem</code>, Qualcomm Iris VPU 3.5 hardware decode/encode)</td>
+    </tr>
+    <tr>
+      <th scope="row">Display tested</th>
+      <td>Built-in 6-inch <code>1080&times;1920</code> AMOLED on <code>DSI-1</code> (landscape-rotated <code>1920&times;1080</code>, 120 Hz, <code>panel-chipone-icna35xx</code>, sysfs backlight <code>ae94000.dsi.0</code>)</td>
+    </tr>
+    <tr>
+      <th scope="row">Audio</th>
+      <td>Built-in stereo speakers (<code>aw88166</code> amps + AYN SM8750 ALSA UCM2, PipeWire sink <code>Built-in Audio Speaker playback</code>) and 3.5 mm headphone jack (<code>wcd939x</code> Class-AB HiFi, <code>Built-in Audio Headphones playback</code>, configured but untested)</td>
+    </tr>
+    <tr>
+      <th scope="row">Wi-Fi &amp; Bluetooth</th>
+      <td>Qualcomm WCN7860 Wi-Fi 7 (<code>ath12k_wifi7_pci</code>, PCI <code>17cb:110e</code>, <code>wlp1s0</code>) + Qualcomm Bluetooth (<code>hci0</code>, UART)</td>
+    </tr>
+    <tr>
+      <th scope="row">Storage tested</th>
+      <td>128 GB internal UFS LUN 0 (<code>sda</code>, 107.0 GiB usable, dual-boot with 24 GiB Android <code>userdata</code>, 128 MiB <code>COUCHMIX</code> ESP, 4 GiB A/B <code>ROOT_A/B</code> and 46.2 GiB persistent <code>DATA</code>)</td>
+    </tr>
+    <tr>
+      <th scope="row">Controls, RGB &amp; Power</th>
+      <td>Built-in <code>AYN Odin3 Gamepad</code> (Nintendo ABXY layout), physical <code>Vol+</code>/<code>Vol&minus;</code> keys, <code>pmic_pwrkey</code>, 24 discrete HTR3212 thumbstick RGB LEDs (<code>sysfs-discrete-rgb</code>), active PWM cooling fan (<code>pwmfan</code>), 8000 mAh battery (<code>qcom_battmgr</code>), screen auto-off (suspend disabled)</td>
+    </tr>
+    <tr>
+      <th scope="row">OS, Kernel &amp; Bootloader</th>
+      <td>Debian 13 (trixie), Linux <code>7.3.7-edge-sm8750</code>, OpenABL v1.3 + monolithic ARM64 UEFI GRUB A/B slots, read-only root</td>
+    </tr>
+  </tbody>
+</table>
+<p>On first boot, Couchmix extracts device-signed Qualcomm DSP, GPU ZAP, speaker and WCN7860 Wi-Fi 7/Bluetooth firmware from read-only factory UFS partitions into <code>/data/system/firmware</code>. It retunes <code>aw883xx_acf.bin</code> locally for 16-bit I2S and stages the GPU ZAP initrd overlay on the ESP before restarting.</p>
+<p class="manual-credit">Product image from <a href="https://www.ayntec.com/products/ayn-odin-3" target="_blank" rel="noopener">AYN</a>.</p>
+{% endblock %}

@@ -500,6 +500,25 @@ class BuildIntegrationTests(unittest.TestCase):
         self.assertIn("may no longer boot", before_flash)
         self.assertIn("warranty may not cover", before_flash)
 
+    def test_odin_3_routes_to_its_guide_and_handheld_setup(self):
+        pages = build.render_pages(site_url="https://couchmix.gg/")
+        slug = "ayn-odin-3"
+        path = f"devices/{slug}/"
+        home = pages[build.DIST / "index.html"]
+        shop = pages[build.DIST / "devices/shop/index.html"]
+        guide = pages[build.DIST / path / "index.html"]
+
+        self.assertIn(f'href="{path}">AYN Odin 3</a>', home)
+        self.assertIn(f"https://couchmix.gg/{path}", pages[build.DIST / "sitemap.xml"])
+        self.assertIn(f'data-models="{slug}"', shop)
+        self.assertIn(f'href="../../{path}"', shop)
+        self.assertIn(f'assets/{slug}-cutout.webp', shop)
+        self.assertIn(f'href="../../devices/shop/?device={slug}"', guide)
+        self.assertEqual(guide.count('id="first-game"'), 1)
+        self.assertIn('href="../../first-time-setup/#network"', guide)
+        before_flash = guide.split('<h3 id="enter-fastboot">')[1].split('<h3 id="write-storage">')[0]
+        self.assertIn("bootloader", before_flash.lower())
+
     def test_orange_pi_6_guide_links_to_the_shop_and_wireless_installation(self):
         pages = build.render_pages(site_url="https://couchmix.gg/")
         slug = "orange-pi-6"
@@ -568,7 +587,7 @@ class SeoTests(unittest.TestCase):
             "image": "http://www.google.com/schemas/sitemap-image/1.1",
         }
         locs = [el.text for el in sitemap_root.findall("sm:url/sm:loc", ns)]
-        self.assertEqual(len(locs), 17)
+        self.assertEqual(len(locs), 18)
         modified = {item.findtext("sm:loc", namespaces=ns): item.findtext("sm:lastmod", namespaces=ns)
                     for item in sitemap_root.findall("sm:url", ns)}
 
@@ -653,7 +672,7 @@ class SeoTests(unittest.TestCase):
         self.assertIn("Debian Linux", software["operatingSystem"])
         self.assertEqual(software["license"], "https://github.com/couchmix/couchmix/blob/main/LICENSE")
         self.assertGreaterEqual(len(software["featureList"]), 6)
-        self.assertEqual(by_type["ItemList"][0]["numberOfItems"], 6)
+        self.assertEqual(by_type["ItemList"][0]["numberOfItems"], 7)
 
     def test_guide_pages_emit_tech_article_howto_and_faq_schema(self):
         pages = build.render_pages(site_url=self.SITE_URL)
@@ -896,6 +915,7 @@ class SeoTests(unittest.TestCase):
             f"{self.SITE_URL}devices/orange-pi-6/",
             f"{self.SITE_URL}devices/x86-64/",
             f"{self.SITE_URL}devices/ayn-odin-2-portal/",
+            f"{self.SITE_URL}devices/ayn-odin-3/",
             f"{self.SITE_URL}devices/shop/",
             f"{self.SITE_URL}first-time-setup/",
             "https://developer.couchmix.gg/docs/",

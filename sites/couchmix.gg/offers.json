@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-21T16:56:24Z",
+  "updated_at": "2026-12-22T03:18:49Z",
   "fx_usd": {
-    "date": "2026-12-21",
+    "date": "2026-12-22",
     "rates": {
-      "CAD": 1.442,
-      "CNY": 6.6984,
-      "EUR": 0.93426,
-      "GBP": 0.78166,
-      "HKD": 7.8388,
+      "CAD": 1.4413,
+      "CNY": 6.6986,
+      "EUR": 0.93399,
+      "GBP": 0.78163,
+      "HKD": 7.8389,
       "USD": 1.0,
-      "VND": 26060.0
+      "VND": 26073.0
     }
   },
   "offers": {
@@ -52,6 +52,45 @@
       "availability": "in_stock",
       "source": "json-ld",
       "checked_at": "2026-12-21T16:56:24Z"
+    },
+    "device:ayn-odin-3|AYN|Base · 8 GB / 128 GB": {
+      "item_type": "device",
+      "item_slug": "ayn-odin-3",
+      "retailer": "AYN",
+      "variant": "Base · 8 GB / 128 GB",
+      "url": "https://www.ayntec.com/products/ayn-odin-3?variant=46971670036672",
+      "price": 369.0,
+      "currency": "USD",
+      "price_usd": 369.0,
+      "availability": "in_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-22T03:18:49Z"
+    },
+    "device:ayn-odin-3|AYN|Max · 16 GB / 512 GB": {
+      "item_type": "device",
+      "item_slug": "ayn-odin-3",
+      "retailer": "AYN",
+      "variant": "Max · 16 GB / 512 GB",
+      "url": "https://www.ayntec.com/products/ayn-odin-3?variant=46971670200512",
+      "price": 529.0,
+      "currency": "USD",
+      "price_usd": 529.0,
+      "availability": "in_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-22T03:18:49Z"
+    },
+    "device:ayn-odin-3|AYN|Pro · 12 GB / 256 GB": {
+      "item_type": "device",
+      "item_slug": "ayn-odin-3",
+      "retailer": "AYN",
+      "variant": "Pro · 12 GB / 256 GB",
+      "url": "https://www.ayntec.com/products/ayn-odin-3?variant=46971670069440",
+      "price": 469.0,
+      "currency": "USD",
+      "price_usd": 469.0,
+      "availability": "in_stock",
+      "source": "json-ld",
+      "checked_at": "2026-12-22T03:18:49Z"
     },
     "device:minisforum-um780l-slim|Amazon US|16 GB / 1 TB": {
       "item_type": "device",
