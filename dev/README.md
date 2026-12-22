@@ -33,7 +33,8 @@ Run this as your usual user. The CLI finds the board, verifies the image and USB
 | --- | --- | --- |
 | Raspberry Pi 5 | Remove power, hold the Pi’s Power button, and connect a USB-C **data** cable. | An inserted microSD or attached NVMe that the Pi exposes over USB. For NVMe, the Pi firmware must already support booting from it. |
 | Radxa ROCK 5C | Remove power and microSD. Install eMMC, short the MaskROM pins, connect the upper blue USB-A OTG port to the computer, and apply USB-C power. Release the short after detection. | The installed eMMC module. Verify the model on the board, since multiple Rockchip boards share its USB ID. |
-| [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/) | On the powered-off Portal, hold Volume Down and Power to enter Fastboot. Connect the bottom USB-C port with a data cable. | Internal storage. Back up Android before the first install, even for dual-boot. Use the [Portal image and bootstrapper](../image/README.md#ayn-odin-2-portal). |
+| [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/) | On the powered-off Portal, hold Volume Down and Power to enter Fastboot. Connect the bottom USB-C port with a data cable. | Internal storage. Back up Android before the first install, even for dual-boot. Use the [Odin image and bootstrapper](../image/README.md#ayn-odin-2-portal--odin-3). |
+| [AYN Odin 3](https://couchmix.gg/devices/ayn-odin-3/) | On the powered-off Odin 3, hold Volume Down and Power to enter Fastboot. Connect the bottom USB-C port with a data cable. | Internal storage. Back up Android before the first install, even for dual-boot. Use the [Odin image and bootstrapper](../image/README.md#ayn-odin-2-portal--odin-3). |
 
 You can also flash a card reader or external enclosure. Supply the **whole drive** and a board or image. Examples below use Linux device names.
 
@@ -70,7 +71,7 @@ couchmix flash --repair --board pi5
 
 Repair installs the latest signed stable release into both system slots, restores slot A as the boot default, and preserves the DATA partition containing games, saves and console settings. Supply `--version vX.Y.Z` to select a specific published release. Choose a version compatible with your saved data. The kit verifies the release before opening the disk writer and checks both GPT copies against the expected A/B layout. Single-root v0.1.0 media require a backup and full flash.
 
-On the Odin 2 Portal, use a release with Fastboot repair support. Its first boot resets the update journal and the boot selector while keeping the existing panel and partition settings. If the device starts in slot B or an unfinished trial, it restarts once more into slot A. Older bundles that lack this first-boot step only replace the two system slots.
+On the Odin 2 Portal and Odin 3, use a release with Fastboot repair support. Its first boot resets the update journal and the boot selector while keeping the existing panel and partition settings. If the device starts in slot B or an unfinished trial, it restarts once more into slot A. Older bundles that lack this first-boot step only replace the two system slots.
 
 To repair offline, keep the bundle, its matching `-manifest.json` and `-manifest.json.sig` in one directory and pass the bundle to `--image`. For a local test build signed with a development key, explicitly name the trusted OpenSSH allowed_signers file from the candidate build. Public releases use the kit's embedded signing keys.
 

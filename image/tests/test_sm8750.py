@@ -148,12 +148,15 @@ class Sm8750BoardRegistration(unittest.TestCase):
         import board_matrix
         import publish
 
-        self.assertNotIn("odin3", publish.PUBLIC_BOARDS)
+        self.assertIn("odin3", publish.PUBLIC_BOARDS)
         self.assertIn("odin3", publish.BOARDS)
         expected = [{"board": "odin3", "arch": "arm64", "runner": "ubuntu-24.04-arm"}]
         self.assertEqual(board_matrix.matrix(REPO, "odin3")["include"], expected)
-        with self.assertRaisesRegex(ValueError, "unavailable"):
-            board_matrix.matrix(REPO, "odin3", release=True)
+        self.assertEqual(board_matrix.matrix(REPO, "odin3", release=True)["include"], expected)
+        self.assertEqual(
+            board_matrix.profiles(REPO)["odin3"]["BSP_MIRROR"],
+            "https://github.com/couchmix/flash-tools/releases/download/bsp-sm8750-26.11.9",
+        )
         vendor, host, locked, pins = apt_policy.vendor_pins(REPO, "odin3")
         self.assertEqual((vendor, host), ("armbian", "apt.armbian.com"))
         self.assertEqual(set(pins), {"linux-image-edge-sm8750", "linux-dtb-edge-sm8750"})

@@ -223,7 +223,6 @@ VENDORS = {0x057E: "nintendo", 0x054C: "playstation", 0x045E: "xbox"}
 # Built-in handheld serial gamepads (rsinput) whose physical face buttons carry
 # Nintendo legends (A right, B bottom, X top, Y left) under a generic VID/PID.
 NAMED_LAYOUTS = {
-    (0x2020, 0x3001, "AYN Odin2 Gamepad"): "nintendo",
     (0x2020, 0x3001, "AYN Odin3 Gamepad"): "nintendo",
 }
 

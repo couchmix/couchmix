@@ -7,6 +7,7 @@
 | `opi5b` | Orange Pi 5B | Flash SD or eMMC. The image includes the board's U-Boot and AP6275P radio firmware. |
 | `opi6` | Orange Pi 6 (CIX Sky1 / P1) | Flash microSD or NVMe. Uses the board's SPI UEFI firmware in ACPI mode with the mirrored 7.0.14 Panthor kernel and GRUB A/B slots. |
 | `odin2portal` | AYN Odin 2 Portal (7-inch OLED, Base / Pro / Max) | Flash internal storage over USB-C Fastboot. The first install replaces the bootloader and resets Android data, including in dual-boot mode. |
+| `odin3` | AYN Odin 3 (6-inch AMOLED, Base / Pro / Max / Ultra) | Flash internal storage over USB-C Fastboot. The first install replaces the bootloader and resets Android data, including in dual-boot mode. |
 | `x86_64` | 64-bit UEFI PCs, including the wo-we H7 and MINISFORUM UM780L Slim | Boot the live USB to try, install or repair Couchmix. Debian supplies signed shim, GRUB and kernel. |
 
 ## Build and verify
@@ -26,17 +27,17 @@ The image and SHA-256 sidecar are ready to flash. Keep the matching `.records/` 
 
 The standard `image/build.sh --board opi6` image uses the locked, mirrored `linux-image-7.0.14-couchmix-opi6` kernel (Mali-G720 hardware acceleration via Panthor + Mesa) and boots via the board's SPI UEFI firmware in ACPI mode. See [the Orange Pi 6 board notes](spike/opi6/README.md) for SPI BIOS requirements and hardware bring-up details.
 
-### AYN Odin 2 Portal
+### AYN Odin 2 Portal & Odin 3
 
-Build the system image and first-install bootstrapper from the same checkout. Run these commands on Linux from the repository root. The flash-tools build needs an empty working directory.
+Build the system image and first-install bootstrappers from the same checkout. Run these commands on Linux from the repository root. The flash-tools build needs an empty working directory.
 
 ```sh
-image/build.sh --board odin2portal
+image/build.sh --board odin2portal   # or --board odin3
 project_dir=$(pwd)
 (cd "$(mktemp -d)" && "$project_dir/dev/flash-tools/build.sh" common "$project_dir/image/out")
 ```
 
-The system image (`.img.xz`), its checksum, and `odin2portal-bootstrap.img` are in `image/out/`. Follow the [Portal setup guide](https://couchmix.gg/devices/ayn-odin-2-portal/) to choose a storage layout and flash over USB-C.
+The system image (`.img.xz`), its checksum, `odin2portal-bootstrap.img`, and `odin3-bootstrap.img` are in `image/out/`. Follow the [Odin 2 Portal setup guide](https://couchmix.gg/devices/ayn-odin-2-portal/) or [Odin 3 setup guide](https://couchmix.gg/devices/ayn-odin-3/) to choose a storage layout and flash over USB-C.
 
 ### Build stages
 

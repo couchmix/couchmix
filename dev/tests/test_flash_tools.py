@@ -304,16 +304,25 @@ class FlashToolTests(unittest.TestCase):
     def test_resolve_bootstrap_from_flash_tools_pins(self):
         self.assertIsNone(ft.resolve_bootstrap("unknown-board"))
         boot_payload = b"ANDROID!" + bytes(4096)
+        odin3_payload = b"\x3a\xff\x26\xed" + bytes(4096)
         lic_payload = b"GPLv2\n"
         pins = {
             "LICENSES.txt": hashlib.sha256(lic_payload).hexdigest(),
             "odin2portal-bootstrap.img": hashlib.sha256(boot_payload).hexdigest(),
+            "odin3-bootstrap.img": hashlib.sha256(odin3_payload).hexdigest(),
         }
         def fake_stream(url):
-            return io.BytesIO(lic_payload if url.endswith("LICENSES.txt") else boot_payload)
+            if url.endswith("LICENSES.txt"):
+                return io.BytesIO(lic_payload)
+            if url.endswith("odin3-bootstrap.img"):
+                return io.BytesIO(odin3_payload)
+            return io.BytesIO(boot_payload)
         with mock.patch.dict(ft.SHA256, pins), \
              mock.patch.object(ft, "_release_stream", side_effect=fake_stream) as fetch:
             path = ft.resolve_bootstrap("odin2portal")
             self.assertEqual(path.read_bytes(), boot_payload)
             self.assertEqual(ft.resolve_bootstrap("odin2portal"), path)
-            self.assertEqual(fetch.call_count, 2)
+            path3 = ft.resolve_bootstrap("odin3")
+            self.assertEqual(path3.read_bytes(), odin3_payload)
+            self.assertEqual(ft.resolve_bootstrap("odin3"), path3)
+            self.assertEqual(fetch.call_count, 3)

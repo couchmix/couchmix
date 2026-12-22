@@ -159,8 +159,8 @@ class Layouts(unittest.TestCase):
                  ((5, 0x2DC8), "nintendo")]
         for (ctype, vendor), want in cases:
             self.assertEqual(ci.layout_of(ctype, vendor), want, (ctype, vendor))
-        for name in ("AYN Odin2 Gamepad", "AYN Odin3 Gamepad"):
-            self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, name), "nintendo", name)
+        self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, "AYN Odin3 Gamepad"), "nintendo")
+        self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, "AYN Odin2 Gamepad"), "generic")
         self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, "Other Serial Pad"), "generic")
 
     def test_a_nintendo_pads_face_buttons_follow_its_labels(self):

@@ -33,7 +33,7 @@ def collect(run, folder):
     build = folder / "input"
     _source_gh("run", "download", str(run), "-R", SOURCE_REPO, "--pattern", "flash-tools-*", "--dir", str(build))
     common = ["pi5-boot.img", "pi5-bootfiles.bin", "pi5-config.txt", "rk3588_spl_loader_v1.22.114.bin",
-              "odin2portal-bootstrap.img",
+              "odin2portal-bootstrap.img", "odin3-bootstrap.img",
               "rpiboot-winusb.cat", "rpiboot-winusb.inf", "LICENSES.txt", "firmware-sources.txt", "flash-tools-source.tar.gz"]
     expected = {f"flash-tools-common/{name}" for name in common}
     for target in TARGETS:

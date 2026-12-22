@@ -172,7 +172,7 @@ class Profiles(unittest.TestCase):
         from runpy import run_path
         matrix = run_path(os.path.join(REPO, "image", "board_matrix.py"))["matrix"]
         rows = matrix(REPO, "all")["include"]
-        self.assertEqual({r["board"] for r in rows}, {"x86_64", "pi5", "rock5c", "opi5b", "opi6", "odin2portal"})
+        self.assertEqual({r["board"] for r in rows}, {"x86_64", "pi5", "rock5c", "opi5b", "opi6", "odin2portal", "odin3"})
         self.assertEqual(matrix(REPO, "all", release=True)["include"], rows)
         for row in rows:
             arch = "amd64" if row["board"] == "x86_64" else "arm64"

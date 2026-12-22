@@ -34,7 +34,9 @@ Couchmix runs on arm64 and x86. It's been tested on the following devices.
 - [Raspberry Pi 5](https://couchmix.gg/devices/raspberry-pi-5/)
 - [Radxa ROCK 5C](https://couchmix.gg/devices/rock-5c/)
 - [Orange Pi 5B](https://couchmix.gg/devices/orange-pi-5b/)
+- [Orange Pi 6](https://couchmix.gg/devices/orange-pi-6/)
 - [AYN Odin 2 Portal](https://couchmix.gg/devices/ayn-odin-2-portal/)
+- [AYN Odin 3](https://couchmix.gg/devices/ayn-odin-3/)
 
 If you need hardware, [visit the Couchmix shop](https://couchmix.gg/devices/shop/)
 to find a device that fits your budget.

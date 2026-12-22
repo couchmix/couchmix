@@ -46,12 +46,13 @@ if [[ "$target" == common ]]; then
         "https://raw.githubusercontent.com/radxa/rkbin/$radxa_rev/bin/rk35/rk3588_spl_loader_v1.22.114.bin" \
         a18c9a2f50df132242e3fb1d770672d829872a6bfffae1997e64cb6cfeb1d932
     source_tree rkbin radxa/rkbin "$radxa_rev"
-    # Build the verified RAM repartition bootstrapper for AYN Odin 2 Portal from
-    # pinned Armbian SM8550 kernel/DTB (bsp-sm8550-26.11.6) and Debian Trixie
-    # arm64 busybox-static + gdisk runtime packages (snapshot.debian.org).
+    # Build the verified RAM repartition bootstrappers for AYN Odin 2 Portal
+    # (SM8550) and AYN Odin 3 (SM8750) from pinned Armbian kernel/DTB mirrors
+    # and Debian Trixie arm64 busybox-static + gdisk runtime packages.
     sm8550_mirror=https://github.com/couchmix/flash-tools/releases/download/bsp-sm8550-26.11.6
+    sm8750_mirror=https://github.com/couchmix/flash-tools/releases/download/bsp-sm8750-26.11.9
     deb_snap=https://snapshot.debian.org/archive/debian/20261115T083001Z
-    mkdir -p odin-boot/sysroot odin-boot/kroot
+    mkdir -p odin-boot/sysroot odin-boot/kroot odin3-boot/kroot
     download odin-boot/linux-image.deb \
         "$sm8550_mirror/linux-image-current-sm8550_26.11.6_arm64__6.18.67-S1843-D0000-P8ff9-Cbe55-He211-HKff8b-Vc222-Bb2d8-CVE7c36-R448a.deb" \
         1d74bb3e9a72f0ea256680605101240e1b9081d21a775314ffbc148d6a636eb6
@@ -60,6 +61,14 @@ if [[ "$target" == common ]]; then
         2b05c40a5557ea43a01bf21970254cb7b0953df48824f46e8a0f84615a7549a2
     dpkg-deb -x odin-boot/linux-image.deb odin-boot/kroot
     dpkg-deb -x odin-boot/linux-dtb.deb odin-boot/kroot
+    download odin3-boot/linux-image.deb \
+        "$sm8750_mirror/linux-image-edge-sm8750_26.11.9_arm64__7.3.7-Sc75c-D0000-P1973-Ce542-H118d-HKff8b-Vc222-B4b46-R448a.deb" \
+        323b01277fd05eba2cf2472a17db7a12153ca4b1d338587f81aae1af1967d14a
+    download odin3-boot/linux-dtb.deb \
+        "$sm8750_mirror/linux-dtb-edge-sm8750_26.11.9_arm64__7.3.7-Sc75c-D0000-P1973-Ce542-H118d-HKff8b-Vc222-B4b46-R448a.deb" \
+        12bc5b0d6342477754b144267a9203a46f80291649545cf814aec6ad7479af3b
+    dpkg-deb -x odin3-boot/linux-image.deb odin3-boot/kroot
+    dpkg-deb -x odin3-boot/linux-dtb.deb odin3-boot/kroot
     download odin-boot/busybox-static.deb "$deb_snap/pool/main/b/busybox/busybox-static_1.37.0-6+b9_arm64.deb" \
         c833be48abfa16bc19c4966ec93e289ff1ce5d2f1476cad3a57bd105378cd15c
     download odin-boot/gdisk.deb "$deb_snap/pool/main/g/gdisk/gdisk_1.0.10-2+b1_arm64.deb" \
@@ -81,6 +90,8 @@ if [[ "$target" == common ]]; then
     repo_root=$(cd "$recipe/../.." && pwd)
     odin_kernel=$(echo odin-boot/kroot/boot/vmlinuz-*)
     odin_dtb=$(echo odin-boot/kroot/boot/dtb-*/qcom/qcs8550-ayn-odin2portal.dtb)
+    odin3_kernel=$(echo odin3-boot/kroot/boot/vmlinuz-*)
+    odin3_dtb=$(echo odin3-boot/kroot/boot/dtb-*/qcom/cq8725s-ayn-odin3.dtb)
     odin_bb=$(test -x odin-boot/sysroot/usr/bin/busybox && echo odin-boot/sysroot/usr/bin/busybox || echo odin-boot/sysroot/bin/busybox)
     odin_sgdisk=$(test -x odin-boot/sysroot/usr/sbin/sgdisk && echo odin-boot/sysroot/usr/sbin/sgdisk || echo odin-boot/sysroot/sbin/sgdisk)
     python3 "$repo_root/image/boards/odin2portal/build-bootstrap.py" \
@@ -91,16 +102,27 @@ if [[ "$target" == common ]]; then
         --sysroot odin-boot/sysroot \
         -o "$out/odin2portal-bootstrap.img"
     test -s "$out/odin2portal-bootstrap.img"
+    python3 "$repo_root/image/boards/odin3/build-bootstrap.py" \
+        --kernel "$odin3_kernel" \
+        --dtb "$odin3_dtb" \
+        --busybox "$odin_bb" \
+        --sgdisk "$odin_sgdisk" \
+        --sysroot odin-boot/sysroot \
+        -o "$out/odin3-bootstrap.img"
+    test -s "$out/odin3-bootstrap.img"
     cat pi/LICENSE pi/LICENSE.firmware rk/license.txt libusb-1.0.29/COPYING rkbin/LICENSE > "$out/LICENSES.txt"
     printf '\nRaspberry Pi Imager WinUSB driver files, Copyright (C) 2025 Raspberry Pi Ltd, Apache-2.0.\n' >> "$out/LICENSES.txt"
     printf '\nOdin 2 Portal RAM repartition bootstrapper bundles Armbian Linux 6.18.67-current-sm8550 (GPL-2.0), Debian Trixie arm64 busybox-static (GPL-2.0), gdisk/sgdisk (GPL-2.0), glibc/libstdc++/libgcc_s (LGPL/GPL-3.0-with-GCC-exception), libpopt0 (MIT), and libuuid1 (BSD-3-Clause).\n' >> "$out/LICENSES.txt"
+    printf '\nOdin 3 UEFI RAM repartition bootstrapper bundles Armbian Linux 7.3.7-edge-sm8750 (GPL-2.0) and the same Debian Trixie arm64 busybox-static, gdisk/sgdisk, glibc, libstdc++, libgcc_s, libpopt0, and libuuid1 runtime.\n' >> "$out/LICENSES.txt"
     cp pi/mass-storage-gadget64/README.md "$out/firmware-sources.txt"
-    printf '\nPi firmware and blobs: https://github.com/raspberrypi/usbboot/tree/%s\nRadxa RK3588 loader: https://github.com/radxa/rkbin/tree/%s\nOdin 2 Portal bootstrap kernel/DTB: %s\nOdin 2 Portal bootstrap userspace: %s\n' \
-        "$pi_rev" "$radxa_rev" "$sm8550_mirror" "$deb_snap" >> "$out/firmware-sources.txt"
+    printf '\nPi firmware and blobs: https://github.com/raspberrypi/usbboot/tree/%s\nRadxa RK3588 loader: https://github.com/radxa/rkbin/tree/%s\nOdin 2 Portal bootstrap kernel/DTB: %s\nOdin 3 bootstrap kernel/DTB: %s\nOdin bootstrap userspace: %s\n' \
+        "$pi_rev" "$radxa_rev" "$sm8550_mirror" "$sm8750_mirror" "$deb_snap" >> "$out/firmware-sources.txt"
     mkdir sources
     git -C pi archive --prefix=usbboot/ HEAD -- '*.c' '*.h' LICENSE LICENSE.firmware Makefile msd/bootcode.bin msd/start.elf | tar x -C sources
     git -C rk archive --prefix=rkdeveloptool/ HEAD | tar x -C sources
-    cp libusb.tar.bz2 "$recipe"/*.patch "$recipe/build.sh" "$recipe/windows-stream.h" "$recipe/windows.manifest" "$recipe/"*bind-rockusb.c "$repo_root/image/boards/odin2portal/build-bootstrap.py" sources/
+    cp libusb.tar.bz2 "$recipe"/*.patch "$recipe/build.sh" "$recipe/windows-stream.h" "$recipe/windows.manifest" "$recipe/"*bind-rockusb.c sources/
+    cp "$repo_root/image/boards/odin2portal/build-bootstrap.py" sources/odin2portal-build-bootstrap.py
+    cp "$repo_root/image/boards/odin3/build-bootstrap.py" sources/odin3-build-bootstrap.py
     tar czf "$out/flash-tools-source.tar.gz" -C sources .
     exit
 fi

@@ -34,5 +34,5 @@ Redistribution status:
 Zero unlicensed device-signed or non-redistributable OEM binaries are included
 in the OS image. All shipped firmware and topology files carry explicit upstream
 redistribution grants (LICENSE.qcom / NOTICE.qcom / BSD-3-Clause).
-RELEASE=0 remains set until locked BSP inputs are mirrored on
-couchmix/flash-tools and verified on Odin 3 hardware.
+Locked BSP inputs are mirrored at couchmix/flash-tools (bsp-sm8750-26.11.9)
+and RELEASE=1 is enabled in board.conf.
