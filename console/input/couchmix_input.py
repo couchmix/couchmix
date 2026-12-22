@@ -220,6 +220,12 @@ NINTENDO_TYPES = (5, 11, 12, 13)  # Switch Pro, Joy-Con left, right, pair
 PLAYSTATION_TYPES = (3, 4, 7)  # PS3, PS4, PS5
 XBOX_TYPES = (1, 2)  # Xbox 360, Xbox One
 VENDORS = {0x057E: "nintendo", 0x054C: "playstation", 0x045E: "xbox"}
+# Built-in handheld serial gamepads (rsinput) whose physical face buttons carry
+# Nintendo legends (A right, B bottom, X top, Y left) under a generic VID/PID.
+NAMED_LAYOUTS = {
+    (0x2020, 0x3001, "AYN Odin2 Gamepad"): "nintendo",
+    (0x2020, 0x3001, "AYN Odin3 Gamepad"): "nintendo",
+}
 
 # Rumble. A Switch pad hid-nintendo drives is written
 # report 0x10 on its hidraw node: on a change, then every SWITCH_REFRESH_S
@@ -243,17 +249,20 @@ EV_SYN = SYN_REPORT = 0
 
 # ── pure logic: keys, slots, buttons ──
 
-def layout_of(ctype, vendor):
+def layout_of(ctype, vendor, product=0, name=""):
     """What a pad's face buttons say: "nintendo", "playstation", "xbox" or
-    "generic". SDL's controller type first, then the USB vendor: a
-    third-party pad in Switch mode (the 8BitDo) says it's a Switch Pro
-    Controller, with Nintendo's vendor ID."""
+    "generic". SDL's controller type first, then known built-in handheld pads,
+    then the USB vendor: a third-party pad in Switch mode (the 8BitDo) says
+    it's a Switch Pro Controller, with Nintendo's vendor ID."""
     if ctype in NINTENDO_TYPES:
         return "nintendo"
     if ctype in PLAYSTATION_TYPES:
         return "playstation"
     if ctype in XBOX_TYPES:
         return "xbox"
+    named = NAMED_LAYOUTS.get((vendor, product, name))
+    if named:
+        return named
     return VENDORS.get(vendor, "generic")
 
 
@@ -1417,7 +1426,7 @@ class Service:
             gc, name, node, guide, has_home = opened
             key = (node_key(node, os.path.join(self.args_sys(), "class", "input")) if node else "") or f"sdl-{iid}"
             ctype, vendor, product = self.sdl.identity(gc)
-            p = Pad(iid, gc, key, node, name, guide, has_home, layout_of(ctype, vendor))
+            p = Pad(iid, gc, key, node, name, guide, has_home, layout_of(ctype, vendor, product, name))
             if node and p.layout == "nintendo":
                 p.swap_ab = self.sdl.switch_ab_reversed(gc, node)
             p.identity = {"type": ctype, "vendor": f"{vendor:04x}", "product": f"{product:04x}"}

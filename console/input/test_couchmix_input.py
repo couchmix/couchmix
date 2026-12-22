@@ -159,6 +159,9 @@ class Layouts(unittest.TestCase):
                  ((5, 0x2DC8), "nintendo")]
         for (ctype, vendor), want in cases:
             self.assertEqual(ci.layout_of(ctype, vendor), want, (ctype, vendor))
+        for name in ("AYN Odin2 Gamepad", "AYN Odin3 Gamepad"):
+            self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, name), "nintendo", name)
+        self.assertEqual(ci.layout_of(0, 0x2020, 0x3001, "Other Serial Pad"), "generic")
 
     def test_a_nintendo_pads_face_buttons_follow_its_labels(self):
         nin = ci.Pad(1, None, "k", None, "Pro Controller", 5, True, "nintendo").buttons
@@ -1014,18 +1017,21 @@ class ServiceTest(unittest.TestCase):
         sdl.plug(0, 10, "Pro Controller", ctype=5, vendor=0x057E, product=0x2009)
         sdl.plug(1, 11, "Xbox 360 Controller", ctype=1, vendor=0x045E, product=0x028E)
         sdl.plug(2, 12, "8BitDo SN30 Pro", ctype=0, vendor=0x057E, product=0x2009)  # an older SDL
+        sdl.plug(3, 13, "AYN Odin3 Gamepad", ctype=0, vendor=0x2020, product=0x3001)
         self.svc.pump(time.monotonic())  # as /dev/input changing would
-        self.until(lambda: len(self.ui.events("pads")[-1]["pads"]) == 3)
+        self.until(lambda: len(self.ui.events("pads")[-1]["pads"]) == 4)
         layouts = {p["key"]: p["layout"] for p in self.ui.events("pads")[-1]["pads"]}
-        self.assertEqual(layouts, {"sdl-10": "nintendo", "sdl-11": "xbox", "sdl-12": "nintendo"})
-        for iid in (10, 11, 12):
+        self.assertEqual(layouts, {"sdl-10": "nintendo", "sdl-11": "xbox",
+                                   "sdl-12": "nintendo", "sdl-13": "nintendo"})
+        for iid in (10, 11, 12, 13):
             for button in (0, 1, 2, 3):  # SDL's A, B, X, Y: bottom, right, left, top
                 sdl.tap(iid, button)
-        self.until(lambda: len(self.ui.events("press")) == 12)
+        self.until(lambda: len(self.ui.events("press")) == 16)
         got = [(p["key"], p["action"]) for p in self.ui.events("press")]
         self.assertEqual(got[:4], [("sdl-10", "back"), ("sdl-10", "confirm"), ("sdl-10", "y"), ("sdl-10", "x")])
         self.assertEqual(got[4:8], [("sdl-11", "confirm"), ("sdl-11", "back"), ("sdl-11", "x"), ("sdl-11", "y")])
-        self.assertEqual([a for _, a in got[8:]], ["back", "confirm", "y", "x"])
+        self.assertEqual([a for _, a in got[8:12]], ["back", "confirm", "y", "x"])
+        self.assertEqual([a for _, a in got[12:]], ["back", "confirm", "y", "x"])
         added = [r for r in self.logged() if r["kind"] == "pad_added"]
         self.assertEqual((added[0]["layout"], added[0]["type"], added[0]["vendor"], added[0]["product"]),
                          ("nintendo", 5, "057e", "2009"))
