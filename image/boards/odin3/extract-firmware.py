@@ -31,9 +31,17 @@ DEFAULT_GRUB_CFG = DEFAULT_CARD / "EFI/BOOT/grub.cfg"
 DEFAULT_CMDLINE = Path("/proc/cmdline")
 DEFAULT_PARTLABEL_DIR = Path("/dev/disk/by-partlabel")
 ERROR_STATUS_PATH = Path("/run/couchmix-firmware-error")
-STAMP_NAME = ".odin3-extracted-v1"
+STAMP_NAME = ".odin3-extracted-v2"
 ZAP_REL = "qcom/sm8750/ayn/odin3/gen80000_zap.mbn"
 ZAP_OVERLAY_REL = "usr/lib/firmware/qcom/sm8750/gen80000_zap.mbn"
+AW883XX_ACF_REL = "qcom/sm8750/ayn/odin3/aw883xx_acf.bin"
+
+ACF_FILE_ID = 0x0A15F908
+ACF_SEC_TYPE_MULTIPLE_BIN = 7
+ACF_BIN_DATA_TYPE_REG = 0
+AW88166_I2SCTRL1_REG = 0x0006
+AW88166_I2SCTRL1_WIDTH_BCK_MASK = 0x00F0  # I2SBCK[7:6] + I2SFS[5:4] -> 32*fs, 16-bit
+AW88395_CRC8_POLY = 0x8C
 
 LP_GEOMETRY_MAGIC = 0x616C4467  # "gDla"
 LP_HEADER_MAGIC = 0x414C5030    # "0PLA"
@@ -78,7 +86,7 @@ BLUETOOTH_OUTPUTS = (
 )
 VENDOR_OUTPUTS = (
     ("firmware/gen80000_zap.mbn", ZAP_REL),
-    ("firmware/aw883xx_acf.bin", "qcom/sm8750/ayn/odin3/aw883xx_acf.bin"),
+    ("firmware/aw883xx_acf.bin", AW883XX_ACF_REL),
 )
 BOARD2_REL = "ath12k/WCN7860/hw2.0/board-2.bin"
 REQUIRED_FILES = tuple(
@@ -214,6 +222,97 @@ def pil_squash(mdt_path, dest_path):
     finally:
         tmp.unlink(missing_ok=True)
     return digest
+
+
+def _aw_crc8(data):
+    """LSB-first CRC-8 with polynomial 0x8C matching Linux aw88395_lib.c."""
+    crc = 0
+    for byte in data:
+        crc ^= byte
+        for _ in range(8):
+            crc = ((crc >> 1) ^ AW88395_CRC8_POLY) if (crc & 1) else (crc >> 1)
+    return crc
+
+
+def patch_aw883xx_acf(raw):
+    """Retune factory Android AW88166 I2SCTRL1 from 32-bit/64*fs to 16-bit/32*fs.
+
+    Stock Android drives SECONDARY_MI2S_RX at 32-bit / 64*fs (3.072 MHz BCLK,
+    I2SCTRL1 = 0x04e8 / 0x08e8). The Linux SM8750-AYN AudioReach topology and DT
+    drive 16-bit 48 kHz / 32*fs (1.536 MHz BCLK); without clearing I2SBCK[7:6]
+    and I2SFS[5:4] to 0 (0x0408 / 0x0808), the AW88166 boost converter never
+    asserts BSTS (reg 0x01 stays 0x0011 instead of 0x0311) and speakers stay mute.
+    """
+    if len(raw) < 80:
+        raise ValueError("aw883xx_acf.bin too small")
+    buf = bytearray(raw)
+    hdr_id, _, _, _, _, ddt_size, ddt_num, hdr_offset, _hdr_ver = struct.unpack_from(
+        "<I24s16s4sIIIII", buf, 0
+    )
+    if hdr_id != ACF_FILE_ID:
+        raise ValueError(f"invalid aw883xx_acf.bin file id: 0x{hdr_id:08x}")
+    if ddt_num == 0 or ddt_size < ddt_num * 64 or ddt_size % ddt_num != 0:
+        raise ValueError(f"invalid aw883xx_acf.bin DDT table: num={ddt_num} size={ddt_size}")
+    if hdr_offset + ddt_size > len(buf):
+        raise ValueError("aw883xx_acf.bin DDT table exceeds file length")
+
+    dde_stride = ddt_size // ddt_num
+    found_i2sctrl1 = 0
+    for i in range(ddt_num):
+        dde_off = hdr_offset + i * dde_stride
+        (_dtype, _dev_name, _dev_idx, _dev_bus, _dev_addr, _dev_prof,
+         data_type, data_size, data_off, data_crc) = struct.unpack_from("<I16sHHHHIIII", buf, dde_off)
+        if data_off + data_size > len(buf):
+            raise ValueError(f"aw883xx_acf.bin DDE {i} exceeds file length")
+        if _aw_crc8(buf[data_off:data_off + data_size]) != data_crc:
+            raise ValueError(f"aw883xx_acf.bin DDE {i} CRC-8 mismatch")
+        if data_type != ACF_SEC_TYPE_MULTIPLE_BIN or data_size < 64:
+            continue
+
+        bin_num = struct.unpack_from("<I", buf, data_off + 60)[0]
+        if 64 + bin_num * 8 > data_size:
+            raise ValueError(f"aw883xx_acf.bin DDE {i} multi-bin table exceeds section")
+
+        dde_modified = False
+        for b in range(bin_num):
+            sub_rel, _sub_size = struct.unpack_from("<II", buf, data_off + 64 + b * 8)
+            sub_off = data_off + 60 + sub_rel
+            if sub_off + 60 > data_off + data_size:
+                raise ValueError(f"aw883xx_acf.bin DDE {i} sub-bin {b} header exceeds section")
+            sub_dtype = struct.unpack_from("<I", buf, sub_off + 8)[0]
+            sub_dlen = struct.unpack_from("<I", buf, sub_off + 16)[0]
+            if sub_off + 60 + sub_dlen > data_off + data_size:
+                raise ValueError(f"aw883xx_acf.bin DDE {i} sub-bin {b} data exceeds section")
+            if sub_dtype != ACF_BIN_DATA_TYPE_REG or sub_dlen < 4:
+                continue
+
+            reg_num = struct.unpack_from("<I", buf, sub_off + 60)[0]
+            if 4 + reg_num * 4 > sub_dlen:
+                raise ValueError(f"aw883xx_acf.bin DDE {i} sub-bin {b} register count overflow")
+
+            sub_modified = False
+            for r in range(reg_num):
+                r_off = sub_off + 64 + r * 4
+                reg_addr, reg_val = struct.unpack_from("<HH", buf, r_off)
+                if reg_addr == AW88166_I2SCTRL1_REG:
+                    found_i2sctrl1 += 1
+                    new_val = reg_val & ~AW88166_I2SCTRL1_WIDTH_BCK_MASK
+                    if new_val != reg_val:
+                        struct.pack_into("<HH", buf, r_off, reg_addr, new_val)
+                        sub_modified = True
+            if sub_modified:
+                sub_cs = sum(buf[sub_off + 4:sub_off + 60 + sub_dlen]) & 0xFFFFFFFF
+                struct.pack_into("<I", buf, sub_off, sub_cs)
+                dde_modified = True
+
+        if dde_modified:
+            outer_cs = sum(buf[data_off + 4:data_off + data_size]) & 0xFFFFFFFF
+            struct.pack_into("<I", buf, data_off, outer_cs)
+            struct.pack_into("<I", buf, dde_off + 40, _aw_crc8(buf[data_off:data_off + data_size]))
+
+    if found_i2sctrl1 == 0:
+        raise ValueError("AW88166 I2SCTRL1 register not found in aw883xx_acf.bin")
+    return bytes(buf)
 
 
 def _pack_ath12k_ie(ie_id, payload):
@@ -477,7 +576,13 @@ def extract_from_mounts(modem_root, bt_root, vendor_root, dest_dir):
 
     for src_rel, dst_rel in VENDOR_OUTPUTS:
         src = vendor_root / src_rel
-        if src.is_file():
+        if dst_rel == AW883XX_ACF_REL:
+            if not src.is_file():
+                raise FileNotFoundError(f"missing {src_rel} in vendor partition")
+            patched = patch_aw883xx_acf(src.read_bytes())
+            _atomic_write_bytes(dest_dir / dst_rel, patched, mode=0o644)
+            manifest[dst_rel] = hashlib.sha256(patched).hexdigest()
+        elif src.is_file():
             manifest[dst_rel] = _atomic_copy_file(src, dest_dir / dst_rel)
         elif src_rel.endswith(".mbn") and (vendor_root / (src_rel[:-4] + ".mdt")).is_file():
             manifest[dst_rel] = pil_squash(vendor_root / (src_rel[:-4] + ".mdt"), dest_dir / dst_rel)
@@ -486,7 +591,7 @@ def extract_from_mounts(modem_root, bt_root, vendor_root, dest_dir):
 
     _atomic_write_bytes(
         dest_dir / STAMP_NAME,
-        (json.dumps({"version": 1, "files": manifest}, indent=2, sort_keys=True) + "\n").encode("ascii"),
+        (json.dumps({"version": 2, "files": manifest}, indent=2, sort_keys=True) + "\n").encode("ascii"),
         mode=0o644,
     )
     return manifest

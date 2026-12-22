@@ -19,7 +19,9 @@ Redistributable build inputs shipped in the image:
 Device-signed / OEM firmware extracted locally on first boot (NOT shipped in the image):
 - qcom/sm8750/ayn/odin3/gen80000_zap.mbn (from local read-only super -> vendor_a/vendor_b;
   also staged into ESP EFI/couchmix/odin3-zap.cpio for early adreno init)
-- qcom/sm8750/ayn/odin3/aw883xx_acf.bin (from local read-only super -> vendor_a/vendor_b)
+- qcom/sm8750/ayn/odin3/aw883xx_acf.bin (extracted from local read-only
+  super -> vendor_a/vendor_b and retuned locally to 16-bit / 32*fs I2S to match
+  the Linux SM8750-AYN AudioReach topology)
 - qcom/sm8750/ayn/odin3/adsp.mbn, adsp_dtb.mbn, cdsp.mbn, cdsp_dtb.mbn
   (squashed from local read-only modem_a/modem_b)
 - qcom/sm8750/ayn/odin3/soccp.mbn, adspr.jsn, adsps.jsn, adspua.jsn, adspuo.jsn,

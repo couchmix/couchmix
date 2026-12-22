@@ -61,12 +61,28 @@ fail() {
     echo "COUCHMIX-BOOTSTRAP ERROR: $*" >&2
     sync
     # Always try to bounce back to Fastboot even on failure so USB stays reachable.
+    enter_fastboot || true
+    sleep 2
+    reboot -f
+}
+
+enter_fastboot() {
+    for cell in /sys/bus/nvmem/devices/*/cells/reboot-reason@48,1; do
+        if [ -e "$cell" ]; then
+            nvmem="${cell%/cells/*}/nvmem"
+            if [ -w "$nvmem" ]; then
+                printf '\004' | dd of="$nvmem" bs=1 seek=72 count=1 conv=notrunc 2>/dev/null || true
+                sync
+                return 0
+            fi
+        fi
+    done
     if [ -n "${MISC_DEV:-}" ] && [ -b "$MISC_DEV" ]; then
         printf 'bootonce-bootloader\0\0\0\0\0\0\0\0\0\0\0\0\0' | dd of="$MISC_DEV" bs=32 count=1 conv=notrunc 2>/dev/null || true
         sync
+        return 0
     fi
-    sleep 2
-    reboot -f
+    return 1
 }
 
 ANDROID_GIB=24
@@ -176,10 +192,9 @@ for part_num in "$USERDATA_NUM" "$ESP_NUM" "$DATA_NUM"; do
     fi
 done
 
-# Always write BCB bootonce-bootloader so OpenABL re-enters Fastboot automatically.
-printf 'bootonce-bootloader\0\0\0\0\0\0\0\0\0\0\0\0\0' | dd of="$MISC_DEV" bs=32 count=1 conv=notrunc 2>/dev/null \
-    || fail "failed to write bootonce-bootloader to $MISC_DEV"
-sync
+# Set SM8750 PMIC SDAM reboot-reason (mode-bootloader = 2 -> 0x04 at offset 0x48)
+# so OpenABL v1.3 re-enters Fastboot automatically on reboot.
+enter_fastboot || fail "failed to arm bootloader reboot mode"
 echo "COUCHMIX-BOOTSTRAP: done, rebooting into Fastboot"
 reboot -f
 """

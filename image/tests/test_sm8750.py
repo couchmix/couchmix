@@ -56,6 +56,48 @@ def _make_pil_elf32(directory, stem, segs):
     return mdt, b00
 
 
+def _make_aw883xx_acf(i2sctrl1_vals=(0x04E8, 0x08E8)):
+    """Build a minimal valid Awinic ACF container with one multi-bin DDE per channel."""
+    ddes = []
+    blobs = []
+    hdr_size = 80
+    dde_size = 64
+    data_cursor = hdr_size + dde_size * len(i2sctrl1_vals)
+    for idx, i2s_val in enumerate(i2sctrl1_vals):
+        regs = [(0x0004, 0x5640), (0x0006, i2s_val), (0x0007, 0x0010)]
+        reg_payload = struct.pack("<I", len(regs)) + b"".join(struct.pack("<HH", a, v) for a, v in regs)
+        sub_hdr = bytearray(60)
+        struct.pack_into("<IIIII", sub_hdr, 0, 0, 0x01000000, fw.ACF_BIN_DATA_TYPE_REG, 1, len(reg_payload))
+        sub_bin = bytearray(sub_hdr) + reg_payload
+        struct.pack_into("<I", sub_bin, 0, sum(sub_bin[4:]) & 0xFFFFFFFF)
+
+        # Multi-bin header: 60-byte bin header + bin_num(4) + 1*(rel(4), size(4))
+        sub_rel = 12  # offset from outer+60
+        multi_table = struct.pack("<III", 1, sub_rel, len(sub_bin))
+        outer_hdr = bytearray(60)
+        struct.pack_into("<IIIII", outer_hdr, 0, 0, 0x01000000, 0x00002000, 1, len(multi_table) + len(sub_bin))
+        outer_bin = bytearray(outer_hdr) + multi_table + sub_bin
+        struct.pack_into("<I", outer_bin, 0, sum(outer_bin[4:]) & 0xFFFFFFFF)
+
+        dde = bytearray(dde_size)
+        struct.pack_into(
+            "<I16sHHHHIIII", dde, 0,
+            0, b"aw88166", idx, 0, 0x34 + idx, 0,
+            fw.ACF_SEC_TYPE_MULTIPLE_BIN, len(outer_bin), data_cursor, fw._aw_crc8(outer_bin),
+        )
+        ddes.append(bytes(dde))
+        blobs.append(bytes(outer_bin))
+        data_cursor += len(outer_bin)
+
+    hdr = bytearray(hdr_size)
+    struct.pack_into(
+        "<I24s16s4sIIIII", hdr, 0,
+        fw.ACF_FILE_ID, b"odin3-test", b"ayn", b"v1", 0,
+        dde_size * len(ddes), len(ddes), hdr_size, 1,
+    )
+    return bytes(hdr) + b"".join(ddes) + b"".join(blobs)
+
+
 class Sm8750Selector(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -159,6 +201,33 @@ class Odin3FirmwareExtractorTests(unittest.TestCase):
         self.assertEqual(seen[fw.ATH12K_BD_IE_BOARD], (fw.WCN7860_BOARD_NAMES, bdwlan))
         self.assertEqual(seen[fw.ATH12K_BD_IE_REGDB], (fw.WCN7860_BOARD_NAMES, regdb))
 
+    def test_patch_aw883xx_acf_16bit_i2s_and_checksums(self):
+        raw = _make_aw883xx_acf((0x04E8, 0x08E8))
+        patched = fw.patch_aw883xx_acf(raw)
+        self.assertNotEqual(patched, raw)
+        # Idempotent once patched.
+        self.assertEqual(fw.patch_aw883xx_acf(patched), patched)
+        # Verify both channels' I2SCTRL1 cleared from 0x04e8/0x08e8 -> 0x0408/0x0808,
+        # and every sub-bin checksum, outer checksum, and DDE CRC-8 verifies cleanly.
+        seen_vals = []
+        for idx in range(2):
+            dde_off = 80 + idx * 64
+            _, _, _, _, _, _, dtype, dsize, doff, dcrc = struct.unpack_from("<I16sHHHHIIII", patched, dde_off)
+            self.assertEqual(dtype, fw.ACF_SEC_TYPE_MULTIPLE_BIN)
+            self.assertEqual(fw._aw_crc8(patched[doff:doff + dsize]), dcrc)
+            outer_cs = struct.unpack_from("<I", patched, doff)[0]
+            self.assertEqual(outer_cs, sum(patched[doff + 4:doff + dsize]) & 0xFFFFFFFF)
+            sub_rel, sub_size = struct.unpack_from("<II", patched, doff + 64)
+            sub_off = doff + 60 + sub_rel
+            sub_cs = struct.unpack_from("<I", patched, sub_off)[0]
+            self.assertEqual(sub_cs, sum(patched[sub_off + 4:sub_off + sub_size]) & 0xFFFFFFFF)
+            regs = dict(struct.unpack_from("<HH", patched, sub_off + 64 + r * 4) for r in range(3))
+            seen_vals.append(regs[0x0006])
+        self.assertEqual(seen_vals, [0x0408, 0x0808])
+
+        with self.assertRaises(ValueError):
+            fw.patch_aw883xx_acf(b"NOT_AN_ACF" * 16)
+
     def test_extract_from_mounts_and_idempotency(self):
         modem = self.root / "modem"
         bt = self.root / "bt"
@@ -188,7 +257,8 @@ class Odin3FirmwareExtractorTests(unittest.TestCase):
         (bt / "image/gngbtnv20.b01").write_bytes(b"BTNV20-B01")
 
         (vendor / "firmware/gen80000_zap.mbn").write_bytes(b"\x7fELFzap830")
-        (vendor / "firmware/aw883xx_acf.bin").write_bytes(b"ACFDATA8750")
+        raw_acf = _make_aw883xx_acf((0x04E8, 0x08E8))
+        (vendor / "firmware/aw883xx_acf.bin").write_bytes(raw_acf)
 
         self.assertFalse(fw.is_extracted(dest))
         manifest = fw.extract_from_mounts(modem, bt, vendor, dest)
@@ -196,6 +266,7 @@ class Odin3FirmwareExtractorTests(unittest.TestCase):
         self.assertIn("qca/gngbtnv20.b01", manifest)
         self.assertTrue(fw.is_extracted(dest))
         self.assertEqual((dest / fw.ZAP_REL).read_bytes(), b"\x7fELFzap830")
+        self.assertEqual((dest / fw.AW883XX_ACF_REL).read_bytes(), fw.patch_aw883xx_acf(raw_acf))
         self.assertEqual((dest / "ath12k/WCN7860/hw2.0/amss.bin").read_bytes(), b"AMSS20")
         self.assertEqual((dest / "qca/gngbtfw20.mbn").read_bytes(), b"BTFW20")
         self.assertEqual((dest / "qca/gngbtnv20.b01").read_bytes(), b"BTNV20-B01")
@@ -263,10 +334,12 @@ class Odin3BootstrapBuilderTests(unittest.TestCase):
             self.assertEqual(struct.unpack_from("<H", raw, 11)[0], 4096)
             self.assertEqual(raw[82:90], b"FAT32   ")
 
-        # Verify Odin 3 stock p1..p16 fingerprint (misc at p11, super at p15, rawdump at p16).
+        # Verify Odin 3 stock p1..p16 fingerprint (misc at p11, super at p15, rawdump at p16)
+        # and SM8750 PMIC SDAM reboot-reason fastboot handoff.
         self.assertIn("1:nvdata1 5:persist 11:misc 12:metadata 13:vbmeta_system_a 14:vbmeta_system_b 15:super 16:rawdump",
                       boot_builder.INIT_SCRIPT)
         self.assertIn('if [ "$num" -le 16 ]; then', boot_builder.INIT_SCRIPT)
+        self.assertIn("reboot-reason@48,1", boot_builder.INIT_SCRIPT)
 
 
 class Odin3PerformanceTuningTests(unittest.TestCase):

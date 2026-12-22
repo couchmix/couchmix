@@ -669,12 +669,14 @@ print(json.dumps({
 
 
 def reboot_console_to_fastboot(console):
-    """Reboot a running SM8550 Couchmix console hands-free into OpenABL Fastboot."""
+    """Reboot a running SM8550/SM8750 Couchmix console hands-free into OpenABL Fastboot."""
     say(f"Rebooting {console} hands-free into OpenABL Fastboot …")
     reboot_cmd = (
         "if sudo -n true 2>/dev/null; then "
+        "if [ ! -e /sys/bus/nvmem/devices/spmi_sdam1/cells/reboot-reason@48,1 ]; then "
         "sudo -n sh -c 'printf \"bootonce-bootloader\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\\0\" "
         "| dd of=/dev/disk/by-partlabel/misc bs=32 count=1 conv=notrunc 2>/dev/null || true; sync'; "
+        "fi; "
         "sudo -n systemctl reboot --reboot-argument=bootloader; "
         "else "
         "systemctl --no-ask-password reboot --reboot-argument=bootloader; "

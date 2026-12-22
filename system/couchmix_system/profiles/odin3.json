@@ -33,7 +33,7 @@
   "display": {
     "internal_panel": true,
     "dockable": true,
-    "internal_transform": "90"
+    "internal_transform": "270"
   },
   "power": {
     "has_battery": true,
