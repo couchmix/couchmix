@@ -5,9 +5,12 @@ import QtQuick
 
 Rectangle {
     id: toast
+    objectName: "toast"
     property bool shown
-    // Never cover the navigation the player is using.
-    required property bool atBottom
+    // Never cover the navigation the player is using; controller notices stay at the bottom.
+    required property bool forceBottom
+    property bool pinBottom: false  // the shown toast's, kept while it leaves
+    readonly property bool atBottom: forceBottom || pinBottom
     readonly property real u: root.u
     readonly property string text: backend.toast
     property real offset: 40 * u
@@ -29,6 +32,7 @@ Rectangle {
         if (text !== "") {
             label.text = text
             quiet = backend.toastQuiet
+            pinBottom = backend.toastBottom
             out.stop()
             if (root.frozen) {
                 opacity = 1

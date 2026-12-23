@@ -516,10 +516,27 @@ class PadTest(LivingBase):
     def test_test_beside_forget(self):
         c = self.open()
         v = c.picker_view()
-        self.assertEqual((v["title"], [r["label"] for r in v["rows"]]), ("Pro Controller", ["Test", "Forget"]))
+        self.assertEqual((v["title"], [r["label"] for r in v["rows"]]), ("Pro Controller", ["Test", "Disconnect", "Forget"]))
         self.assertTrue(v["rows"][0]["focused"])
-        self.press("down", "confirm")
+        self.press("down", "down", "confirm")
         self.assertEqual(c.dialog_view()["title"], "Forget Pro Controller?")
+
+    def test_manual_disconnect_from_pad_menu(self):
+        c = self.open()
+        self.press("down", "confirm")  # Disconnect
+        self.assertEqual(c.picker_view(), {})
+        self.assertEqual(c.dialog_view(), {}, "no confirmation dialog for disconnect")
+        self.assertEqual(self.bt.last("disconnect_pad"), {"cmd": "disconnect_pad", "address": "AA:00"})
+        # Routine disconnect toast is suppressed for intentional manual disconnect.
+        toasts_before = list(c.toasts_said)
+        c.on_bt({"reply_to": "disconnect_pad", "ok": True, "address": "AA:00"})
+        c.on_input({"event": "pads", "pads": []})
+        self.assertEqual(c.toasts_said, toasts_before)
+        # A failure toasts an error.
+        c.on_input({"event": "pads", "pads": self.PADS})
+        self.press("confirm", "down", "confirm")
+        c.on_bt({"reply_to": "disconnect_pad", "ok": False, "address": "AA:00", "error": "failed"})
+        self.assertEqual(c.toasts_said[-1], "Couldn't disconnect the controller.")
 
     def test_the_test_screen(self):
         c = self.open()
@@ -711,6 +728,148 @@ class ScreenOffSetting(LivingBase):
         self.assertEqual(c.picker_view(), {})
         c.on_system(screen(off_s=0))
         self.assertEqual(c.settings_view()["groups"][0]["rows"][0]["detail"], "Never")
+
+
+class SleepAndIdlePadDisconnect(LivingBase):
+    """Screen-off BT pad disconnect, pairing suppression while asleep,
+    bounce-back guard, and per-pad idle timeout disconnect."""
+
+    def setup_bt(self, state="idle"):
+        c = self.connect(state=state)
+        c.on_bt_up()
+        c.on_bt({"reply_to": "list", "ok": True, "pads": [
+            {"address": "AA:00", "name": "Pro 1", "connected": True},
+            {"address": "BB:00", "name": "Pro 2", "connected": True},
+        ]})
+        c.on_input({"event": "pads", "pads": [
+            {"key": "aa:00", "slot": 0, "name": "Pro 1", "layout": "nintendo"},
+            {"key": "bb:00", "slot": 1, "name": "Pro 2", "layout": "nintendo"},
+        ]})
+        c.toasts_said.clear()
+        return c
+
+    def test_screen_off_disconnects_bt_pads_and_suppresses_pairing_while_asleep(self):
+        for state in ("idle", "paused"):
+            with self.subTest(state=state):
+                self.setUp()
+                c = self.setup_bt(state=state)
+                if state == "paused":
+                    c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+                self.idle(301)
+                self.assertEqual(c.sleep, "off")
+                self.assertEqual(self.bt.last("disconnect_pads"), {"cmd": "disconnect_pads"})
+                # Both BT pads drop while asleep: no toasts, no Pairing, no BT scan, no game_pad_lost.
+                c.on_input({"event": "pads", "pads": []})
+                self.advance(10)
+                self.assertEqual(c.screen, "home")
+                self.assertFalse(c.game_pad_lost)
+                self.assertEqual(c.toasts_said, [])
+                self.assertNotIn("pair_start", self.bt.cmds())
+                # Picking up pad 2 wakes the screen cleanly with no Pairing flash.
+                self.advance(5)
+                c.on_input({"event": "pads", "pads": [{"key": "bb:00", "slot": 0, "name": "Pro 2"}]})
+                self.assertEqual((c.sleep, c.screen), ("awake", "home"))
+                self.assertEqual(self.kinds("screen_wake")[-1]["source"], "pad_connected")
+
+    def test_wake_from_off_with_no_pads_waits_fresh_grace_before_pairing(self):
+        c = self.setup_bt(state="idle")
+        self.idle(301)
+        c.on_input({"event": "pads", "pads": []})
+        self.advance(10)
+        self.assertEqual(c.screen, "home")
+        # Wake from keyboard with 0 pads connected: doesn't open Pairing immediately.
+        c.woken_by("keyboard", "confirm", False)
+        self.assertEqual((c.sleep, c.screen), ("awake", "home"))
+        self.advance(2.0)
+        self.assertEqual(c.screen, "home", "still inside fresh grace window")
+        self.advance(2.0)
+        self.assertEqual(c.screen, "pairing")
+
+    def test_bounce_back_guard_prevents_sleep_wake_loop_and_allows_prompt_real_wake(self):
+        c = self.setup_bt(state="idle")
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
+        c.on_input({"event": "pads", "pads": []})
+        # Misbehaving pad reconnects 1.5 s after idle(301) (< 3 s since screen-off): must NOT wake screen.
+        self.advance(1.5)
+        c.on_input({"event": "pads", "pads": [
+            {"key": "aa:00", "slot": 0, "name": "Pro 1"},
+            {"key": "bb:00", "slot": 1, "name": "Pro 2"},
+        ]})
+        self.assertEqual(c.sleep, "off")
+        self.assertIn("aa:00", c.no_auto_disconnect)
+        self.assertEqual(c.toasts_said, [])
+        # Wake via keyboard; pad_idle for bounced pad is suppressed until user actually presses it.
+        c.woken_by("keyboard", "confirm", False)
+        n = len(self.bt.sent)
+        c.on_input({"event": "pad_idle", "key": "aa:00", "slot": 0, "idle_s": 900.0})
+        self.assertEqual(self.bt.sent[n:], [])
+        # Real button press clears bounce flag; future pad_idle disconnects it (while bb:00 stays).
+        c.on_input({"event": "press", "action": "right", "slot": 0, "key": "aa:00", "repeat": False})
+        self.assertNotIn("aa:00", c.no_auto_disconnect)
+        c.on_input({"event": "pad_idle", "key": "aa:00", "slot": 0, "idle_s": 900.0})
+        self.assertEqual(self.bt.last("disconnect_pad"), {"cmd": "disconnect_pad", "address": "AA:00"})
+        # A real user picking up a pad 4 s (> 3 s) after screen-off wakes cleanly on the first reconnect.
+        c2 = self.setup_bt(state="idle")
+        self.idle(301)
+        c2.on_input({"event": "pads", "pads": []})
+        self.advance(4.0)
+        c2.on_input({"event": "pads", "pads": [{"key": "aa:00", "slot": 0, "name": "Pro 1"}]})
+        self.assertEqual(c2.sleep, "awake")
+
+    def test_pad_idle_ignores_last_connected_pad_while_awake(self):
+        for state in ("idle", "paused"):
+            with self.subTest(state=state):
+                self.setUp()
+                c = self.connect(state=state)
+                c.on_system(screen(off_s=0))  # Screen off: Never
+                c.on_bt_up()
+                c.on_bt({"reply_to": "list", "ok": True,
+                         "pads": [{"address": "AA:00", "name": "Pro 1", "connected": True}]})
+                c.on_input({"event": "pads", "pads": [{"key": "aa:00", "slot": 0, "name": "Pro 1"}]})
+                if state == "paused":
+                    c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+                n = len(self.bt.sent)
+                c.on_input({"event": "pad_idle", "key": "aa:00", "slot": 0, "idle_s": 900.0})
+                self.assertEqual(self.bt.sent[n:], [])
+                self.advance(5.0)
+                self.assertEqual(c.screen, "home")
+                self.assertNotIn("pair_start", self.bt.cmds())
+        # Two pads going idle back-to-back in one tick: only the first disconnects so one remains awake.
+        self.setUp()
+        c = self.setup_bt(state="idle")
+        n = len(self.bt.sent)
+        c.on_input({"event": "pad_idle", "key": "bb:00", "slot": 1, "idle_s": 900.0})
+        c.on_input({"event": "pad_idle", "key": "aa:00", "slot": 0, "idle_s": 900.0})
+        self.assertEqual([m for m in self.bt.sent[n:] if m["cmd"] == "disconnect_pad"],
+                         [{"cmd": "disconnect_pad", "address": "BB:00"}])
+
+    def test_pad_idle_disconnects_connected_bt_pad_silently_and_ignores_wired(self):
+        c = self.setup_bt(state="idle")
+        c.on_input({"event": "pads", "pads": [
+            {"key": "aa:00", "slot": 0, "name": "Pro 1"},
+            {"key": "usb-1", "slot": 1, "name": "Wired Pad"},
+        ]})
+        c.toasts_said.clear()
+        # Wired pad key has no BT entry -> ignored.
+        n = len(self.bt.sent)
+        c.on_input({"event": "pad_idle", "key": "usb-1", "slot": 1, "idle_s": 900.0})
+        self.assertEqual(self.bt.sent[n:], [])
+        # Connected BT pad -> disconnect_pad sent, disconnect toast suppressed.
+        c.on_input({"event": "pad_idle", "key": "aa:00", "slot": 0, "idle_s": 900.0})
+        self.assertEqual(self.bt.last("disconnect_pad"), {"cmd": "disconnect_pad", "address": "AA:00"})
+        c.on_input({"event": "pads", "pads": [{"key": "usb-1", "slot": 1, "name": "Wired Pad"}]})
+        self.assertEqual(c.toasts_said, [])
+
+    def test_resume_failed_event_restores_launcher_window(self):
+        c = self.setup_bt(state="paused")
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_input({"event": "press", "action": "home", "slot": 1, "key": "bb:00", "sent": "resume"})
+        self.assertTrue(c.resume_pending)
+        self.assertEqual(c.look(), "clear")
+        c.on_sup({"event": "resume_failed", "error": "could not thaw the game's scope"})
+        self.assertFalse(c.resume_pending)
+        self.assertEqual(c.look(), "content")
 
 
 if __name__ == "__main__":

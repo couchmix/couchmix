@@ -148,7 +148,7 @@ class Family(Base):
         self.assertFalse(c.resume_pending)
         self.locked()
         c.to_home()
-        self.press("up", "right", "right")
+        self.press("up", "right", "right", "right")
         self.assertEqual(c.bar, "avatar")
         self.assertEqual([k for k, _ in c.pmenu_items()], ["profile", "profile"])
         self.assertFalse(c.profile_deletable())

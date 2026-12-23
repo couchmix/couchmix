@@ -301,6 +301,7 @@ class Backend(QObject):
     launchChanged, launch = view_property("launch", "QVariantMap")
     toastChanged, toast = view_property("toast", str)
     toastQuietChanged, toastQuiet = view_property("toastQuiet", bool)
+    toastBottomChanged, toastBottom = view_property("toastBottom", bool)
     parentPanelChanged, parentPanel = view_property("parentPanel", "QVariantMap")
     settingsChanged, settings = view_property("settings", "QVariantMap")
     powerScreenChanged, powerScreen = view_property("powerScreen", "QVariantMap")
@@ -335,8 +336,9 @@ class Backend(QObject):
         "picker": LauncherMenus.picker_view,
         "dialog": LauncherMenus.dialog_view,
         "launch": LauncherMenus.launch_view,
-        # Before toast: Toast.qml reads it when the text changes.
+        # Before toast: Toast.qml reads them when the text changes.
         "toastQuiet": lambda c: c.toast in c.quiet,
+        "toastBottom": lambda c: c.toast in c.pad_toasts,
         "toast": lambda c: c.toast or "",
         "settings": LauncherMenus.settings_view,
         "powerScreen": LauncherMenus.power_view,

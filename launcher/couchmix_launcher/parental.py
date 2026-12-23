@@ -488,7 +488,7 @@ class Parental:
         self.close_parent()
         self.to_home()
         if self.state == "paused":
-            self.switch = ("once", (cmd, game))
+            self.switch = ("once", (cmd, game, self.press_key))
             if not self.sup.send(cmd="quit", t=self.clock()):
                 self.switch = None
                 self.sup.send(cmd="parental_end", token=cmd["token"])

@@ -211,7 +211,7 @@ class DevModeScreens(Driver, unittest.TestCase):
     def to_about(self):
         la = self.la
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
         self.tap("down", [s for s, _ in la.sections()].index("about"))
@@ -411,7 +411,7 @@ class DevModeScreens(Driver, unittest.TestCase):
         self.assertEqual([r[0] for r in la.collections()], ["Library", "Local Dev"])
         self.assertFalse(la.game_rec("dev:orbit")["internet"])
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.tap("a")
         self.tap("down", [s for s, _ in la.sections()].index("system"))
         self.tap("a")

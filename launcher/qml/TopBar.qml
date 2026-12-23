@@ -1,4 +1,4 @@
-// The header holds Home, Library, Search, the clock, avatar and settings.
+// The header holds Home, Library, Search, the clock, controllers, avatar and settings.
 // Up from Continue Playing focuses Home. The avatar is the
 // active profile's: its illustration. Who's playing
 // hides the buttons: nobody's playing yet. In the first-time setup
@@ -7,7 +7,7 @@ import QtQuick
 
 Item {
     id: bar
-    property string focused: ""  // "home", "library", "search", "avatar", "gear" or ""
+    property string focused: ""  // "home", "library", "search", "controllers", "avatar", "gear" or ""
     required property string heading
     property bool buttons: true
     readonly property string step: backend.header.step || ""
@@ -15,6 +15,7 @@ Item {
     // changes (Qt reads /etc/localtime afresh), not at the next minute.
     readonly property string zone: backend.header.zone || ""
     readonly property var battery: backend.header.battery || null
+    readonly property int padCount: backend.header.pads || 0
     readonly property real u: root.u
     property bool toastVisible: false
     readonly property real logoRight: x + brand.x + brand.width
@@ -209,7 +210,7 @@ Item {
         Text {
             id: clock
             objectName: "clock"
-            // Reserve the wider label while focus moves between the two buttons.
+            // Reserve the wider label while focus moves between Profile and Settings.
             rightPadding: bar.rightExpansion
                 * Math.max(playerButton.extraWidth, settingsButton.extraWidth)
                 - playerButton.extraWidth * playerButton.expansion
@@ -243,15 +244,93 @@ Item {
             }
         }
 
+        Item {
+            id: controllersButton
+            objectName: "controllers"
+            readonly property bool on: bar.focused === "controllers"
+            readonly property bool current: bar.heading === "Controllers"
+            readonly property bool activePill: on || current
+            readonly property int count: bar.padCount
+            readonly property bool hasBadge: count > 0
+            readonly property real iconInk: 34 * bar.u
+            readonly property real badgeWidth: hasBadge ? Math.max(30 * bar.u, countLabel.implicitWidth + 14 * bar.u) : 0
+            readonly property real badgeGap: hasBadge ? 6 * bar.u : 0
+            readonly property color ink: on ? Theme.accentInk : Theme.ground
+            visible: bar.buttons
+            Accessible.role: Accessible.Button
+            Accessible.name: "Controllers, " + count + " connected"
+            Accessible.selected: current
+            anchors.verticalCenter: parent.verticalCenter
+            width: hasBadge ? (24 * bar.u + iconInk + badgeGap + badgeWidth) : 64 * bar.u
+            height: 64 * bar.u
+
+            Item {
+                id: controllersVisual
+                anchors.fill: parent
+                z: controllersButton.on ? 2 : 0
+                transform: FocusLift {
+                    item: controllersVisual
+                    selected: controllersButton.on
+                    gain: 0
+                    pulseGain: root.focusPulseAmount * 1.35
+                }
+
+                Rectangle {
+                    anchors.fill: parent
+                    radius: height / 2
+                    color: controllersButton.on ? Theme.accent : Theme.text
+                    opacity: controllersButton.activePill ? 1 : 0
+                }
+
+                Row {
+                    anchors.centerIn: parent
+                    spacing: controllersButton.badgeGap
+
+                    Item {
+                        width: controllersButton.iconInk
+                        height: controllersButton.iconInk
+                        anchors.verticalCenter: parent.verticalCenter
+                        Icon {
+                            anchors.centerIn: parent
+                            width: 80 * bar.u
+                            height: width
+                            scale: 0.5
+                            path: Theme.icons.pad
+                            stroke: 1.6
+                            color: controllersButton.activePill ? controllersButton.ink
+                                 : (controllersButton.count === 0 ? Theme.muted : Theme.text)
+                        }
+                    }
+
+                    Rectangle {
+                        id: padBadge
+                        objectName: "controllersBadge"
+                        visible: controllersButton.hasBadge
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: controllersButton.badgeWidth
+                        height: 30 * bar.u
+                        radius: height / 2
+                        color: controllersButton.activePill ? Qt.alpha(controllersButton.ink, 0.16)
+                             : controllersButton.count >= 2 ? Theme.accent : Theme.raised2
+                        Text {
+                            id: countLabel
+                            objectName: "controllersCount"
+                            anchors.centerIn: parent
+                            text: String(controllersButton.count)
+                            textFormat: Text.PlainText
+                            font.family: Theme.sans
+                            font.weight: Theme.bold
+                            font.pixelSize: 22 * bar.u
+                            color: controllersButton.activePill ? controllersButton.ink
+                                 : controllersButton.count >= 2 ? Theme.accentInk : Theme.text
+                        }
+                    }
+                }
+            }
+        }
+
         HeaderButton {
             id: playerButton
-            // Center the resting badge between the last clock glyph and the first gear tooth.
-            readonly property real clockInset: clockMetrics.advanceWidth
-                                               - clockMetrics.tightBoundingRect.x - clockMetrics.tightBoundingRect.width
-            readonly property real gearInset: (56 * bar.u - settingsButton.iconInk) / 2
-            transform: Translate {
-                x: (playerButton.gearInset - playerButton.clockInset) / 2 * (1 - bar.rightExpansion)
-            }
             expansion: bar.rightExpansion * (1 - bar.gearShare)
             objectName: "avatar"
             on: bar.focused === "avatar"

@@ -3006,6 +3006,57 @@ class ValidationAndSocketTest(unittest.TestCase):
 
         asyncio.run(check())
 
+    def test_disconnect_pad_and_disconnect_pads(self):
+        import asyncio
+
+        async def check():
+            mgr, backend = self.make_manager(["--settle", "5"])
+            mgr.audio_enabled = False  # works on TV consoles without BT audio
+            await backend.start(mgr)
+            pad1 = "E4:17:D8:00:00:01"
+            pad2 = "E4:17:D8:00:00:02"
+            backend.add({"Address": pad2, "Name": "Pro Controller 2", "Icon": "input-gaming",
+                         "Class": 0x002508, "Paired": True, "Bonded": True, "Trusted": True,
+                         "Connected": True})
+            backend.add({"Address": EARBUDS, "Name": "Earbuds", "Icon": "audio-headphones",
+                         "Paired": True, "Bonded": True, "Trusted": True, "Connected": True})
+
+            # Rejects audio devices and unknown addresses.
+            self.assertFalse((await mgr.handle({"cmd": "disconnect_pad", "address": EARBUDS}))["ok"])
+            self.assertFalse((await mgr.handle({"cmd": "disconnect_pad", "address": "00:11:22:33:44:55"}))["ok"])
+
+            # Disconnects one gamepad cleanly without setting expect_back or holding discovery.
+            mgr.hold(backend.devices[pad1], "connected", 5.0)
+            mgr.expect_back.add(pad1)
+            r = await mgr.handle({"cmd": "disconnect_pad", "address": pad1.lower()})
+            self.assertEqual(r, {"ok": True, "address": pad1, "disconnected": True})
+            self.assertFalse(backend.devices[pad1].connected)
+            self.assertNotIn(pad1, mgr.expect_back)
+            self.assertNotIn(pad1, mgr.holds)
+
+            # Disconnecting an already-disconnected gamepad is idempotent and succeeds.
+            r2 = await mgr.handle({"cmd": "disconnect_pad", "address": pad1})
+            self.assertEqual(r2, {"ok": True, "address": pad1, "disconnected": False})
+
+            # disconnect_pads disconnects remaining connected gamepads but leaves audio alone.
+            r_all = await mgr.handle({"cmd": "disconnect_pads"})
+            self.assertEqual(r_all, {"ok": True, "disconnected": [pad2]})
+            self.assertFalse(backend.devices[pad2].connected)
+            self.assertTrue(backend.devices[EARBUDS].connected)
+            self.assertEqual(mgr.expect_back, set())
+            self.assertEqual(mgr.holds, {})
+
+            # Read-only mode refuses both commands.
+            mgr.args.read_only = True
+            self.assertEqual(await mgr.handle({"cmd": "disconnect_pad", "address": pad1}),
+                             {"ok": False, "error": "read-only"})
+            self.assertEqual(await mgr.handle({"cmd": "disconnect_pads"}),
+                             {"ok": False, "error": "read-only"})
+
+            await backend.stop()
+
+        asyncio.run(check())
+
         # Non-finite CLI burst default is also rejected cleanly.
         async def check_cli_nan():
             mgr, backend = self.make_manager(["--burst-on", "nan"])

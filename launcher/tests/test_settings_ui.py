@@ -125,7 +125,7 @@ class Headless(Driver, unittest.TestCase):
         """From the top bar's gear, up from home's row."""
         la = self.la
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.assertEqual(la.bar, "gear")
         self.tap("a")
         self.assertEqual(la.screen, "settings")
@@ -156,7 +156,7 @@ class Headless(Driver, unittest.TestCase):
     def test_every_settings_screen(self):
         la = self.ready()
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.shot("settings-tab")
         auto = la.settings_view()["groups"][0]["rows"][0]
@@ -476,7 +476,7 @@ class Headless(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: (self.backend.views.get("toast") or "").startswith("Storage is almost")))
         self.shot("home-low-storage")
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.to("storage")
         # Settings asked the (fake) supervisor again, and it has room: low

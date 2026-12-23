@@ -4,7 +4,7 @@ from collections import OrderedDict
 from . import itch_ui, osk
 from .console import Console, dicts
 
-TABS = ("home", "library", "search", "avatar", "gear")
+TABS = ("home", "library", "search", "controllers", "avatar", "gear")
 SEARCH_PLACEHOLDER = "Search catalog or enter owner/repo"
 
 

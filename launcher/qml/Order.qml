@@ -211,15 +211,16 @@ Fader {
                 objectName: "orderDone"
                 visible: (ord.info.done || "") !== ""
                 anchors.horizontalCenter: parent.horizontalCenter
-                width: 300 * ord.u
+                width: Math.max(300 * ord.u, doneLabel.implicitWidth + 64 * ord.u)
                 height: 84 * ord.u
-                focused: true
-                fill: focused ? Theme.accent : Theme.raised
+                focused: ord.info.ready !== false
+                fill: focused ? Theme.accent : Theme.raised2
                 Text {
+                    id: doneLabel
                     anchors.centerIn: parent
                     textFormat: Text.PlainText
                     text: ord.info.done || ""
-                    color: parent.labelColor
+                    color: parent.focused ? parent.labelColor : Theme.text
                     font.family: Theme.sans
                     font.weight: Theme.bold
                     font.pixelSize: 32 * ord.u

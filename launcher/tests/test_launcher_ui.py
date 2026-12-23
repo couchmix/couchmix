@@ -771,10 +771,11 @@ Rectangle {{
     def test_nav_pills_keep_their_gap_when_focus_reverses_mid_slide(self):
         la = self.ready()
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.assertEqual(la.bar, "avatar")
         self.draw()
-        clock, library, avatar, gear = [self.item(name) for name in ("clock", "library", "avatar", "gear")]
+        clock, library, controllers, avatar, gear = [
+            self.item(name) for name in ("clock", "library", "controllers", "avatar", "gear")]
         logo, tabs = (self.box(self.item(name)) for name in ("wordmark", "pageTabs"))
         self.assertLess(logo[2], tabs[0])
         self.assertLess(tabs[2], self.box(clock)[0])
@@ -785,10 +786,11 @@ Rectangle {{
             for _ in range(4):
                 self.pump(timeout=0.016)
                 self.view.grabWindow()
-                c, l, a, g = (self.box(it) for it in (clock, library, avatar, gear))
+                c, l, ct, a, g = (self.box(it) for it in (clock, library, controllers, avatar, gear))
                 self.assertLess(l[2], c[0])
                 self.assertAlmostEqual(c[0], clock_left, delta=1)
-                self.assertAlmostEqual(a[0] - c[2], gap, delta=1)
+                self.assertAlmostEqual(ct[0] - c[2], gap, delta=1)
+                self.assertAlmostEqual(a[0] - ct[2], gap, delta=1)
                 self.assertAlmostEqual(g[0] - a[2], gap, delta=1)
         self.draw()
         self.assertGreater(gear.width(), avatar.width() * 3)
@@ -811,7 +813,7 @@ Rectangle {{
         self.assertEqual(la.bar, "home")
         self.draw()
         self.assertEqual((round(first().width()), first().property("ring")), (246, False))
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.assertEqual(la.bar, "gear")
         self.assertEqual(self.item("topBar").property("heading"), "Home")
         self.tap("a")
@@ -819,6 +821,56 @@ Rectangle {{
         self.tap("b", 2)
         self.draw()
         self.assertEqual((round(first().width()), first().property("ring")), (258, True))
+
+    def test_controllers_header_badge_and_shortcut(self):
+        la = self.ready()
+        ctrl = self.item("controllers")
+        badge = self.item("controllersBadge")
+        count = self.item("controllersCount")
+        toast = self.item("toast")
+        hints = self.item("homeHints")
+        tabs = self.item("pageTabs")
+        theme = self.backend.views["theme"]
+        self.draw()
+        self.assertTrue(badge.isVisible())
+        self.assertEqual(count.property("text"), "1")
+        self.assertEqual(badge.property("color").name().lower(), theme["raised2"].lower())
+        self.assertTrue(hints.isVisible())
+        # Connecting a 2nd pad lights up the count badge, places the controller
+        # notification at the bottom, keeps top nav tabs visible, and hides bottom hints.
+        self.input({"event": "pads", "pads": [
+            dict(self.PAD), dict(self.PAD, key="p2", slot=1, name="Pro Controller")]})
+        self.assertTrue(self.pump(lambda: toast.isVisible() and toast.property("opacity") == 1))
+        self.draw()
+        self.assertEqual(count.property("text"), "2")
+        self.assertEqual(badge.property("color").name().lower(), theme["accent"].lower())
+        self.assertTrue(toast.property("atBottom"))
+        self.assertGreater(self.box(toast)[1], self.view.height() / 2)
+        self.assertTrue(tabs.isVisible(), "bottom controller toast does not hide top tabs")
+        self.assertFalse(hints.isVisible(), "bottom button hints hide while controller toast is shown")
+        # Clear the toast -> bottom hints return.
+        self.backend.wrap(lambda: (setattr(la, "toast", None), la.toast_queue.clear()))()
+        self.assertTrue(self.pump(lambda: not toast.isVisible()))
+        self.assertTrue(hints.isVisible())
+        # Focusing or opening Controllers keeps the compact pill width (no "Controllers" label).
+        resting_w = ctrl.width()
+        self.tap("up")
+        self.tap("right", 3)
+        self.assertEqual(la.bar, "controllers")
+        self.draw()
+        self.assertAlmostEqual(ctrl.width(), resting_w, delta=1)
+        self.assertFalse(any(it.property("text") == "Controllers" for it, _ in self.drawn(ctrl)))
+        self.tap("a")
+        self.assertEqual((la.screen, la.section(), la.pane), ("settings", "controllers", True))
+        self.assertEqual(self.item("topBar").property("heading"), "Controllers")
+        self.draw()
+        self.assertAlmostEqual(ctrl.width(), resting_w, delta=1)
+        self.tap("b", 2)
+        self.assertEqual((la.screen, la.bar), ("home", None))
+        # 0 pads hides the badge cleanly.
+        self.input({"event": "pads", "pads": []})
+        self.draw()
+        self.assertFalse(badge.isVisible())
 
     def test_repeats_and_the_players_line(self):
         la = self.ready()
@@ -908,9 +960,9 @@ Rectangle {{
         self.assertEqual(len(bt.sessions), 1, "nothing scans once it's closed")
         self.assertTrue(self.pump(lambda: len(la.bt_pads) == 2))
         self.tap("down", 3)  # past Change player order and the test's pad (by cable, player 1)
-        self.tap("a")  # connected: Test and Forget
-        self.assertEqual([r["label"] for r in self.backend.views["picker"]["rows"]], ["Test", "Forget"])
-        self.tap("down")
+        self.tap("a")  # connected: Test, Disconnect and Forget
+        self.assertEqual([r["label"] for r in self.backend.views["picker"]["rows"]], ["Test", "Disconnect", "Forget"])
+        self.tap("down", 2)
         self.tap("a")  # Forget it?
         self.assertEqual(self.backend.views["dialog"]["title"], "Forget Pro Controller?")
         self.shot("dialog-forget")
@@ -1066,8 +1118,8 @@ Rectangle {{
         self.assertTrue(self.pump(lambda: la.bt_pads))
         self.tap("a")
         self.tap("down", 2)
-        self.tap("a")  # Test and Forget
-        self.tap("down")
+        self.tap("a")  # Test, Disconnect and Forget
+        self.tap("down", 2)
         self.tap("a")
         self.tap("left")
         self.tap("a")  # Forget Pro Controller: it disconnects

@@ -174,8 +174,13 @@ class SessionScreens:
         self.session_state = {}
         self.pad_profiles = {}
 
-    def choose_players(self, cmd, rec):
+    def choose_players(self, cmd, rec, *, lead_key=None):
         if not rec.get("multi_profile") or len(self.profiles) < 2:
+            key = lead_key if lead_key is not None else self.press_key
+            if key and "players" not in cmd:
+                pad = self.pad_by_key(key)
+                if pad and pad.get("slot") != 0:
+                    cmd = {**cmd, "lead_key": pad["key"]}
             return self.play(cmd)
         online = rec.get("child_internet") if self.restricted else rec.get("internet", rec.get("default_internet"))
         self.session_grid = SessionPlayers("launch", rec.get("players"), online and not cmd.get("token"),

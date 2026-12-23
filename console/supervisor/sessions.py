@@ -30,9 +30,10 @@ def resolve_names(request, profiles):
     return result
 
 
-def assignments(request, slots, profiles, active, limit, *, require_keys=False):
+def assignments(request, slots, profiles, active, limit, *, require_keys=False, compact=False):
     connected = {s: slots[str(s)]["key"] for s in range(4)
                  if slots.get(str(s), {}).get("connected", False)}
+    explicit = request is not None
     if request is None:
         request = [{"slot": s, "profile": active if i == 0 else None}
                    for i, s in enumerate(list(connected)[:limit])] or [{"slot": 0, "profile": active}]
@@ -55,7 +56,11 @@ def assignments(request, slots, profiles, active, limit, *, require_keys=False):
                 or key and any(p["key"] == key for p in result)):
             raise InvalidPlayers("Check the controllers and try again.", "pads_changed")
         result.append(dict(slot=slot, key=key, profile=pid))
-    return sorted(result, key=lambda p: p["slot"])
+    result.sort(key=lambda p: p["slot"])
+    if compact and result and (explicit or result[0]["slot"] != 0):
+        for i, player in enumerate(result):
+            player["slot"] = i
+    return result
 
 
 class Session:
@@ -67,7 +72,7 @@ class Session:
         self.profiles = {p["id"]: p for p in profiles}  # names and avatars frozen at launch
         self.limit = min(4, limit)
         self.players = assignments(request, slots, self.profiles, active, self.limit,
-                                   require_keys=spare_keys is not None)
+                                   require_keys=spare_keys is not None, compact=True)
         self.primary = next(iter(self.participants), None)
         self.generation = 1
         self.pending = []  # FIFO of keys; unassigned also includes spares and dismissed pads
@@ -139,6 +144,26 @@ class Session:
         self.unassigned.pop(key, None)
         if key in self.pending:
             self.pending.remove(key)
+
+    def replace_key(self, slot, key):
+        """Rebind an existing session slot to a newly resuming physical pad.
+        If key currently occupies a Guest slot, swap the two keys so slot 0
+        keeps its profile and the absent pad moves to the Guest slot."""
+        if not isinstance(key, str) or not key:
+            return False
+        target = next((p for p in self.players if p["slot"] == slot), None)
+        if target is None:
+            return False
+        existing = next((p for p in self.players if p.get("key") == key), None)
+        if existing is not None:
+            if existing["slot"] == slot or existing.get("profile") is not None:
+                return False
+            existing["key"], target["key"] = target.get("key"), key
+            return True
+        target["key"] = key
+        self.drop(key)
+        self.dismissed.discard(key)
+        return True
 
     def join(self, key, pid, jail):
         if (self.full or key not in self.unassigned

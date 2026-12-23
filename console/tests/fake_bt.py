@@ -214,6 +214,26 @@ class FakeBt:
             self.audio[address]["connected"] = False
             self.emit(dict(event="disconnected", kind="audio", address=address))
             return {"ok": True}
+        if cmd == "disconnect_pad":
+            with self.lock:
+                p = self.paired.get(address)
+                if not p:
+                    return {"ok": False, "error": "no such gamepad"}
+                was = bool(p.get("connected"))
+                p["connected"] = False
+            if was:
+                self.emit(dict(event="disconnected", kind="gamepad", address=address, name=p["name"]))
+            return {"ok": True, "address": address, "disconnected": was}
+        if cmd == "disconnect_pads":
+            disconnected = []
+            with self.lock:
+                for a, p in sorted(self.paired.items()):
+                    if p.get("connected"):
+                        p["connected"] = False
+                        disconnected.append((a, p["name"]))
+            for a, name in disconnected:
+                self.emit(dict(event="disconnected", kind="gamepad", address=a, name=name))
+            return {"ok": True, "disconnected": [a for a, _ in disconnected]}
         if cmd == "forget" and (address in self.audio or address == self.audio_target):
             if self.audio_target == address:
                 self.audio_target = None

@@ -44,7 +44,7 @@ class FamilyConsole(Base, unittest.TestCase):
 
     def settings(self, down=0):
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.tap("down", [key for key, _ in self.la.sections()].index("parent"))
         self.assertEqual(self.la.section(), "parent")

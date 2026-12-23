@@ -172,9 +172,12 @@ players can send diagnostics for a fault, and the launcher hides manual
 reporting and the QR code. See [what a report includes](https://couchmix.gg/privacy/).
 
 Up from the first Home or Library row focuses the current tab. Left and Right
-move between Home, Library, Search, Profile, and Settings. The current page
+move between Home, Library, Search, Controllers, Profile, and Settings. The current page
 has a black or white pill. Controller focus is blue in Soft white and lime in
-Midnight. Profile and Settings expand to show their labels. Press A to open
+Midnight. Controllers shows a compact icon and connected controller count (highlighted when
+two or more are awake, without expanding a label) and jumps straight into Settings → Controllers;
+Profile and Settings expand to show their labels. Controller connect/disconnect
+notifications appear along the bottom (hiding the bottom button hints while shown). Press A to open
 the focused tab, Down to return to the visible page, or B to return to the
 home row. A focused game tile grows, gains an outline, and gently pulses.
 The bottom of Home and Library shows the selected action and any available
@@ -213,10 +216,13 @@ Midnight. If no pattern was saved, the launcher uses Paper waves.
 Sound's volume plays a
 short tick at the new level on each step (couchmix-system). Display also
 has Screen off after (5, 15 or 30 minutes, 1 hour, or Never;
-15 by default), kept in couchmix-system's `settings.json`. Controllers
+15 by default), kept in couchmix-system's `settings.json`. When the screen
+turns off, connected Bluetooth gamepads are disconnected so they sleep
+(wired and built-in pads stay untouched); unused spare Bluetooth pads also
+disconnect after 15 minutes of inactivity. Controllers
 has Pair a controller, Change player order (with a pad connected) and the
-pads, by player number. A on a connected paired pad offers Test and
-Forget; on one that isn't connected it asks to forget it; on one by cable
+pads, by player number. A on a connected paired pad offers Test, Disconnect
+and Forget; on one that isn't connected it asks to forget it; on one by cable
 it opens Test.
 
 On the Odin 2 Portal, open **Settings > Sound > Pair headphones or speaker**
@@ -537,9 +543,13 @@ confirm, there and in Settings, opens on Cancel: A presses the focused
 button.
 
 Change player order (Settings > Controllers): A on each pad in the order
-wanted makes it the next player, and its LEDs follow at once. Done comes,
-focused, once every pad has pressed; B leaves at any time,
+wanted makes it the next player, and its LEDs follow at once. Once at least
+one controller has confirmed, Start (+/Menu/Options) finishes early and puts
+unconfirmed wireless controllers to sleep; Done focuses once every pad has
+pressed so A also finishes. B leaves at any time without disconnecting pads,
 and the pads that didn't press keep their order after those that did.
 couchmix-input keeps the order as the library's numbering, which reaches
-games through the supervisor's sticky slots; a
-suspended game keeps its own until it's started again.
+games through the supervisor's sticky slots; launching from a non-slot-0 pad
+without the player picker promotes that pad to Player 1, and resuming a
+paused game while Player 1 is absent promotes the resuming pad (including a
+Guest spare on a one-profile console) into Player 1.

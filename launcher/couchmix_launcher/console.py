@@ -108,6 +108,12 @@ NO_PAD_GRACE_S = 3.0
 # waits for about 5 s of silence. The 8BitDo's own stalls, up to 3.5 s,
 # ride under it.
 SILENT_GONE_S = 4.5
+# A wireless pad that bounces straight back after a sleep or idle disconnect
+# must not wake the screen or enter a disconnect/reconnect loop. Kept short so
+# a player waking a pad right after the screen dims off still wakes on one press.
+DISCONNECT_BOUNCE_S = 3.0
+# Suppress routine "disconnected" toasts for pads we intentionally disconnected.
+QUIET_DISCONNECT_S = 10.0
 PAIR_RSSI_MIN = -85  # the pairing screen's cutoff: a pad across the street, not across the room
 PAIR_RETRY_S = 5.0  # a session couchmix-bt refused or ended is asked for again this often
 POWER_PAUSE_S = 3.0  # the power button over a game: the pause it asks for has this long to come
@@ -204,6 +210,7 @@ ORDER_LINE = "Press A on each controller in the order you want them."
 # Under it while a game is suspended: that game keeps the order it started
 # with until it's started again (the supervisor's sticky slots).
 ORDER_LATER = "The suspended game keeps its order until it's started again."
+ORDER_SLEEP_NOTE = "Unused wireless controllers will sleep when you finish."
 MAX_PLAYERS = 4  # couchmix-input's slots
 
 # Settings, the power menu and the library's place, with
@@ -554,6 +561,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.raise_held = False
         self.resume_pending = False  # Resume chosen: clear until the game is in front
         self.switch = None  # ("game", id) to play once the suspended game has quit
+        self.switch_key = None  # pad key that confirmed the switch, for slot promotion
         self.closing = False  # Close game sent: the suspended game is on its way out
         # couchmix-input.
         self.pads = []
@@ -577,6 +585,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.lost_pad = None  # the supervisor's pad_lost pause, including on launcher restart
         # couchmix-bt.
         self.bt_pads = []
+        self.sleep_disconnected = {}  # key.lower() -> monotonic time of sleep/idle disconnect
+        self.no_auto_disconnect = set()  # keys that bounced back: skip auto-disconnect until pressed
+        self.quiet_disconnects = {}  # key.lower() -> monotonic time of intentional disconnect
+        self.manual_pad_disconnects = 0  # in-flight manual Disconnect requests, for error toasts
         self.init_bt_audio()
         self.bt_adapter_present = None
         self.prompt = None
@@ -750,6 +762,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         the next one (None when there's none)."""
         self.toast = self.toast_queue.pop(0) if self.toast_queue else None
         self.quiet &= set(self.toast_queue) | {self.toast}
+        self.pad_toasts &= set(self.toast_queue) | {self.toast}
         return self.toast
 
     def set_screen(self, name):
@@ -1115,6 +1128,19 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if ev == "pads":
             self.pads_at = number(msg.get("t"))
             self.pads_changed(msg.get("pads"))
+        elif ev == "pad_idle":
+            key = string(msg.get("key"))
+            if not key or self.sleep == "off" or key.lower() in self.no_auto_disconnect:
+                return False
+            now = self.clock()
+            quiet = {k for k, t in self.quiet_disconnects.items() if now - t < QUIET_DISCONNECT_S}
+            active = [p for p in self.connected() if p["key"].lower() not in quiet]
+            if len(active) <= 1:
+                return False  # keep the last connected pad awake until screen-off
+            bt_pad = self.bt_pad_by_key(key)
+            if bt_pad and self.bt.up:
+                self.disconnect_bt_pad(bt_pad["address"], why="idle", key=key)
+            return False
         elif ev == "pad_state":
             return self.on_pad_state(msg)
         elif ev == "press":
@@ -1133,6 +1159,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                          focused=self.window_focused)
             if string(msg.get("key")):
                 self.last_pad = msg["key"]
+                self.no_auto_disconnect.discard(msg["key"].lower())
             if self.woken_by(f"pad{slot}", action, msg.get("repeat") is True):
                 return
             if action == "home" and self.screen == "padtest" and self.at_screens():
@@ -1235,6 +1262,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.pads = [p for p in dicts(pads) if string(p.get("key"))]
         self.refresh_players()
         now = self.clock()
+        self.sleep_disconnected = {k: t for k, t in self.sleep_disconnected.items()
+                                   if now - t < DISCONNECT_BOUNCE_S}
+        self.quiet_disconnects = {k: t for k, t in self.quiet_disconnects.items()
+                                  if now - t < QUIET_DISCONNECT_S}
         for p in self.pads:
             if not p.get("silent"):
                 self.silent_since.pop(p["key"], None)
@@ -1256,18 +1287,32 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.close_padtest("gone")
         if first:
             return
-        now = {p.get("key"): p for p in self.pads}
-        if any(key not in before for key in now):
+        cur = {p.get("key"): p for p in self.pads}
+        added = [key for key in cur if key not in before]
+        wake_added = []
+        for key in added:
+            kl = key.lower()
+            self.quiet_disconnects.pop(kl, None)
+            if kl in self.sleep_disconnected:
+                self.sleep_disconnected.pop(kl, None)
+                self.no_auto_disconnect.add(kl)
+                self.log("pad_disconnect_bounced", key=key, sleep=self.sleep)
+            else:
+                wake_added.append(key)
+        if wake_added:
             # A sleeping pad comes back with a press that doesn't reach us as
             # one: it wakes the screen too.
             self.woken_by("pad_connected", None, False)
         if not notify or self.lost_pad is not None:
             return
-        for key, p in now.items():
-            if key not in before:
-                self.pad_notice(p, "connected")
+        for key in added:
+            if self.sleep != "off" and key in wake_added:
+                self.pad_notice(cur[key], "connected")
         for key, p in before.items():
-            if key not in now:
+            if key not in cur:
+                quiet = self.quiet_disconnects.pop(key.lower(), None) is not None
+                if self.sleep == "off" or quiet:
+                    continue
                 self.pad_notice(p, "disconnected")
 
     def pad_notice(self, pad, change):
@@ -1406,14 +1451,23 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.browsing_tabs = True
 
     def press_bar(self, action):
-        """Back, down and A on the Library, avatar and gear tabs.
+        """Back, down and A on the Library, controllers, avatar and gear tabs.
         navigation.LauncherMenus moves along the header and owns the rest."""
         if action == "back":
             self.to_home()
         elif action == "down":
             # Return to the visible pane, even if a different tab is focused.
-            self.bar = "avatar" if self.pmenu else {"all": "library", "settings": "gear"}.get(self.screen)
+            self.bar = ("avatar" if self.pmenu else
+                        "controllers" if self.screen == "settings" and self.section() == "controllers"
+                        and self.bar == "controllers" else
+                        {"all": "library", "settings": "gear"}.get(self.screen))
             self.browsing_tabs = False
+            if self.bar == "controllers" and self.screen == "settings" and self.section() == "controllers":
+                acts = self.setting_acts()
+                if acts:
+                    self.pane = True
+                    if self.pane_key not in acts:
+                        self.pane_key = acts[0]
         elif action == "confirm":
             self.log(self.bar + "_press")
             if self.bar == "avatar":
@@ -1424,7 +1478,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     self.open_pmenu()
             else:
                 self.pmenu = None
-                if self.bar == "gear" and self.screen != "settings":
+                if self.bar == "controllers":
+                    if self.screen != "settings" or self.section() != "controllers":
+                        self.open_settings("controllers")
+                    acts = self.setting_acts()
+                    if acts:
+                        self.pane = True
+                        if self.pane_key not in acts:
+                            self.pane_key = acts[0]
+                elif self.bar == "gear" and self.screen != "settings":
                     self.open_settings()
                 elif self.bar == "library" and self.screen != "all":
                     self.open_all()
@@ -1468,7 +1530,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # Clear at once: the game is in front again before the next frame.
         self.resume_pending = True
         self.sync_pairing()
-        if not self.sup.send(cmd="resume", t=self.clock()):
+        extra = {}
+        if self.press_key and not any(slot_of(p.get("slot")) == 0 and not p.get("silent") for p in self.pads):
+            pad = self.pad_by_key(self.press_key)
+            if pad and pad.get("slot") != 0:
+                extra["lead_key"] = pad["key"]
+        if not self.sup.send(cmd="resume", t=self.clock(), **extra):
             self.resume_pending = False
             self.sync_pairing()
             self.say(NOT_ANSWERING)
@@ -1508,21 +1575,26 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         c, self.confirm = self.confirm, None
         self.log("switch_press", quit=self.game, play=list(c["play"]))
         self.switch = c["play"]
+        self.switch_key = self.press_key
         if not self.sup.send(cmd="quit", t=self.clock()):
-            self.switch = None
+            self.switch = self.switch_key = None
             self.say(NOT_ANSWERING)
 
     def switched(self):
         """The suspended game is gone: play the one chosen, as its A would."""
         kind, key = self.switch
-        self.switch = None
+        lead_key = self.switch_key
+        self.switch = self.switch_key = None
         if kind == "profile":
             self.send_profile(key)
         elif kind == "once":
-            self.choose_players(*key)
+            if len(key) == 3:
+                self.choose_players(key[0], key[1], lead_key=key[2])
+            else:
+                self.choose_players(*key)
         elif kind == "game":
             if self.game_rec(key):
-                self.start_play(key)
+                self.start_play(key, lead_key=lead_key)
 
     def ask_switch(self, play, name):
         """Play another game while one is suspended: the supervisor runs one
@@ -1912,12 +1984,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.send_game_cmd("game", gid)
         self.log("confirm_open", cmd=cmd, id=gid)
 
-    def start_play(self, gid):
+    def start_play(self, gid, *, lead_key=None):
         self.log("play_press", id=gid, anyway=gid in self.blocked)
         if gid in self.blocked:
             self.blocked.discard(gid)
             self.sup.send(cmd="reset_failures", game=gid)
-        self.choose_players({"cmd": "launch", "game": gid}, self.game_rec(gid) or {})
+        self.choose_players({"cmd": "launch", "game": gid}, self.game_rec(gid) or {}, lead_key=lead_key)
 
     def play(self, cmd):
         """Clear the window, then launch: backend.py sends it once a clear
@@ -2747,12 +2819,64 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def on_bt_down(self):
         self.audio_lost()
         self.bt_adapter_present = None
+        self.manual_pad_disconnects = 0
         self.pair_session = None
         self.pair_starts = []
         self.pair_stale = False
         self.pair_retry_at = None  # a new couchmix-bt is asked at once
         self.pair_error = None
         self.prompt = None
+
+    def bt_pad_by_key(self, key):
+        """The Bluetooth pad couchmix-bt lists for key, if connected."""
+        key = str(key or "").lower()
+        if not key:
+            return None
+        return next((p for p in self.bt_pads
+                     if p["address"].lower() == key and p.get("connected") is True), None)
+
+    def disconnect_bt_pad(self, address, *, why="manual", key=None):
+        """Ask couchmix-bt to disconnect a connected Bluetooth gamepad."""
+        if not address or not self.bt.up:
+            return False
+        now = self.clock()
+        k = str(key or address).lower()
+        self.quiet_disconnects[k] = now
+        self.quiet_disconnects[address.lower()] = now
+        if why in ("sleep", "idle"):
+            self.sleep_disconnected[k] = now
+            self.sleep_disconnected[address.lower()] = now
+        if not self.bt.send(cmd="disconnect_pad", address=address):
+            return False
+        if why == "manual":
+            self.manual_pad_disconnects += 1
+        self.log("pad_disconnect_sent", address=address, why=why)
+        return True
+
+    def disconnect_pads_for_sleep(self):
+        """Disconnect connected Bluetooth gamepads when the screen turns off so
+        they power down cleanly. Skip pads that previously bounced back until
+        the user presses a button on them."""
+        if not self.bt.up:
+            return
+        if self.no_auto_disconnect:
+            for pad in self.bt_pads:
+                if pad.get("connected") is True and pad["address"].lower() not in self.no_auto_disconnect:
+                    self.disconnect_bt_pad(pad["address"], why="sleep")
+            return
+        now = self.clock()
+        for pad in self.bt_pads:
+            if pad.get("connected") is True:
+                k = pad["address"].lower()
+                self.sleep_disconnected[k] = now
+                self.quiet_disconnects[k] = now
+        for p in self.pads:
+            k = p["key"].lower()
+            if ":" in k:
+                self.sleep_disconnected[k] = now
+                self.quiet_disconnects[k] = now
+        if self.bt.send(cmd="disconnect_pads"):
+            self.log("pads_disconnect_sent", state=self.state, count=len(self.pads))
 
     def on_bt(self, msg):
         self.on_audio_bt(msg)
@@ -2781,6 +2905,28 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             if not msg.get("ok") and self.pair_stale:
                 self.pair_stale = False  # it had ended already
                 self.sync_pairing()
+        elif rt == "disconnect_pad":
+            manual = self.manual_pad_disconnects > 0
+            if manual:
+                self.manual_pad_disconnects -= 1
+            if not msg.get("ok"):
+                self.log("pad_disconnect_failed", address=msg.get("address"), error=msg.get("error"))
+                if manual:
+                    self.say("Couldn't disconnect the controller.")
+            else:
+                self.bt.send(cmd="list")
+        elif rt == "disconnect_pads":
+            if not msg.get("ok"):
+                self.log("pads_disconnect_failed", error=msg.get("error"))
+            else:
+                now = self.clock()
+                for address in msg.get("disconnected") or ():
+                    if isinstance(address, str) and address:
+                        k = address.lower()
+                        self.sleep_disconnected[k] = now
+                        self.quiet_disconnects[k] = now
+                if msg.get("disconnected"):
+                    self.bt.send(cmd="list")
         elif ev == "adapter" and isinstance(msg.get("present"), bool):
             self.bt_adapter_present = msg["present"]
             self.sync_audio_scan()
@@ -2844,22 +2990,39 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.say("The controllers' service isn't running, so the order can't change right now.")
 
     def order_all_pressed(self):
-        """Every pad connected has pressed A: only then is there a Done."""
+        """Every pad connected has pressed A."""
         here = {p["key"] for p in self.pads}
         return bool(here) and here <= set(self.order["pressed"])
 
+    def unconfirmed_bt_pads(self):
+        """Connected Bluetooth pads that haven't confirmed on the order screen."""
+        if not self.order:
+            return []
+        pressed = {k.lower() for k in self.order["pressed"]}
+        return [p for p in self.bt_pads
+                if p.get("connected") is True and p["address"].lower() not in pressed]
+
+    def finish_order(self):
+        """Finish player order, sleeping any unconfirmed wireless controllers."""
+        for pad in self.unconfirmed_bt_pads():
+            self.disconnect_bt_pad(pad["address"], why="order_done")
+        self.close_order("done")
+
     def press_order(self, action):
-        """A on a pad that hasn't pressed yet: the next player. Once every
-        pad has, Done comes, focused, and A (any pad's, or the keyboard's)
-        presses it. Before that A on a pad that has pressed does nothing:
-        an early Done would leave the rest unordered. B leaves at
-        any time, keeping what was pressed."""
+        """A on a pad that hasn't pressed yet: the next player. Once at least
+        one pad has confirmed, Start finishes early and sleeps unconfirmed
+        wireless pads; once every pad has confirmed, A also finishes. B leaves
+        at any time, keeping what was pressed without disconnecting pads."""
         if action == "back":
             return self.close_order("back")
+        if action == "start":
+            if self.order["pressed"]:
+                return self.finish_order()
+            return
         if action != "confirm":
             return
         if self.order_all_pressed():
-            return self.close_order("done")
+            return self.finish_order()
         key = self.press_key
         if key and key in {p["key"] for p in self.pads} and key not in self.order["pressed"]:
             self.order["pressed"].append(key)
@@ -2896,9 +3059,17 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                          # Its own A: a DualSense's row says Press ×.
                          "status": "" if pressed else f"Press {self.glyph('A', p.get('layout') or 'generic')}",
                          "tone": "ok" if pressed else "muted"})
+        all_pressed = self.order_all_pressed()
+        any_pressed = bool(self.order["pressed"])
+        notes = []
+        if self.state == "paused":
+            notes.append(ORDER_LATER)
+        if any_pressed and not all_pressed and self.unconfirmed_bt_pads():
+            notes.append(ORDER_SLEEP_NOTE)
+        done = "Done" if all_pressed else (f"{self.control_names()[0]}  Done" if any_pressed else "")
         return {"title": ORDER_TITLE, "line": ORDER_LINE.replace("Press A", f"Press {self.glyph('A')}"),
-                "note": ORDER_LATER if self.state == "paused" else "",
-                "pads": rows[:PAIR_ROWS], "done": "Done" if self.order_all_pressed() else ""}
+                "note": " ".join(notes),
+                "pads": rows[:PAIR_ROWS], "done": done, "ready": all_pressed}
 
     # ── the test screen ──
     def pad_by_key(self, key):
@@ -3045,7 +3216,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 due = min(due, max(silent) + SILENT_GONE_S)
             self.no_pad_at = due
             self.no_pad_armed = True
-            if had and self.state in ("launching", "running", "paused"):
+            if had and self.state in ("launching", "running", "paused") and self.sleep != "off":
                 self.game_pad_lost = True
             self.log("no_pad", state=self.state, had=had, **({"silent_s": round(now - max(silent), 2)}
                                                              if silent else {}))
@@ -3092,7 +3263,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         pad went while the game started), we ask."""
         if (not self.no_pad_armed or self.no_pad_at is None or self.connected() or not self.pads_seen
                 or self.clock() < self.no_pad_at or (not self.bt.up and self.state != "running")
-                or not self.state_known or self.powering):
+                or not self.state_known or self.powering or self.sleep == "off"):
             return
         if self.screen in ("pairing", "install") and self.at_screens():
             self.no_pad_armed = False  # it's up already
@@ -3141,7 +3312,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.clear_itch()
         self.clear_support()
         self.page_request += 1  # invalidate any reply queued by the old connection
-        self.switch = None
+        self.switch = self.switch_key = None
         self.closing = False
         self.profile_sent = self.profile_deleting = None
         form = self.pform or (self.pmenu or {}).get("form")
@@ -3305,8 +3476,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             slot = msg.get("slot")
             if self.lost_pad is None:  # older supervisors didn't include the cause in state
                 who = f"Player {slot + 1}'s controller" if slot_of(slot) is not None else "A controller"
-                self.say(f"{who} disconnected. Reconnect it, then resume.")
+                text = f"{who} disconnected. Reconnect it, then resume."
+                self.say(text)
+                self.pad_toasts.add(text)
+                self.pad_toasts.intersection_update([self.toast, *self.toast_queue])
             self.log("pad_lost_seen", slot=slot, why=msg.get("why"))
+        elif ev == "resume_failed":
+            self.resume_pending = False
+            self.sync_pairing()
+            self.log("command_refused", cmd="resume", error=msg.get("error"))
         elif ev in ("terminated", "rejected"):
             self.on_ended(msg)
         elif ev == "loaded":
@@ -3764,13 +3942,17 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         p = self.current()
         # The first-time setup: "Step 2 of 4" where the buttons are. The
         # zone: the clock is drawn again as soon as it changes.
-        step = {"step": self.step_text()} if self.setup else {}
+        step = {"pads": len(self.connected())}
+        if self.setup:
+            step["step"] = self.step_text()
         if self.controls:
             step.update(restricted=self.restricted, unlocked=self.unlocked)
         if self.itch_notice and not self.restricted:
             step["itchNotice"] = self.itch_notice
         if self.browsing_tabs:
             step["tabFocus"] = self.bar
+        if self.screen == "settings" and self.section() == "controllers" and self.bar == "controllers":
+            step["tab"] = "controllers"
         if self.tz.get("zone"):
             step["zone"] = self.tz["zone"]
         bat = self.sys.get("battery")
@@ -4289,6 +4471,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.clear_report()
             self.clear_itch(keep_download=not self.controls)
             self.lock_parental("screen_off")
+            self.disconnect_pads_for_sleep()
         if level == "off" and self.screen == "padtest" and self.test:
             # couchmix-input silences the motors while it's dark; the test
             # itself ends with the screen.
@@ -4333,6 +4516,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if old == "off" and self.at_screens() and self.look() in SCREENS and len(self.profiles) >= 2:
             # Back from off, it may be someone else on the sofa.
             self.open_whos("wake")
+        if old == "off" and self.pads_seen and not self.connected() and self.no_pad_armed:
+            # Give sleeping pads a fresh grace window after waking with 0 pads.
+            self.no_pad_at = self.clock() + NO_PAD_GRACE_S
+            self.timer(NO_PAD_GRACE_S + 0.06, self.no_pad_due)
         self.join_screen_seen()
         self.sync_audio_scan()
         if old != "awake":
@@ -5001,8 +5188,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.pane_key = acts[0]  # its first row: Display's is the TV mode
             self.log("focus_moved", screen="settings", **{"from": i, "to": list(self.pane_key)})
         elif action == "back":
-            if self.bar == "gear":
-                self.focus_tab("gear")
+            if self.bar in ("gear", "controllers"):
+                self.focus_tab("controllers" if self.bar == "controllers" and self.section() == "controllers" else "gear")
             else:
                 self.set_screen("home")
 
@@ -5023,9 +5210,15 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.send_system("brightness", step=1 if action == "right" else -1)
         elif action in ("left", "right") and act[0] == "stick_lights_brightness":
             self.send_system("stick_lights", step=1 if action == "right" else -1)
+        elif action == "back" and self.bar == "controllers" and self.section() == "controllers":
+            self.tz_open = False
+            self.pane = False
+            self.focus_tab("controllers")
         elif action in ("back", "left"):
             self.tz_open = False
             self.pane = False
+            if self.bar == "controllers":
+                self.bar = "gear"
             self.log("focus_moved", screen="settings", **{"from": list(act), "to": self.set_sel})
         elif action == "confirm":
             self.setting_do(act)
@@ -5155,6 +5348,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if kind == "pad":
             p = self.picker or {}
             items = [("test", "Test", "")] if self.pad_by_key(p.get("key")) else []
+            if self.bt.up and self.bt_pad_by_key(p.get("address")):
+                items.append(("disconnect", "Disconnect", ""))
             return items + [("forget", "Forget", "")]
         if kind == "net":
             return self.net_picker_items((self.picker or {}).get("ssid"))
@@ -5293,6 +5488,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.send_system("stick_lights", mode=chosen)
             elif p["kind"] == "pad" and chosen == "test":
                 self.open_padtest(p["key"])
+            elif p["kind"] == "pad" and chosen == "disconnect":
+                if not self.disconnect_bt_pad(p["address"], why="manual", key=p.get("key")):
+                    self.say(NO_BT)
             elif p["kind"] == "tzregion":
                 self.open_picker("tzcity", region=chosen)
             elif p["kind"] == "tzcity":
@@ -5511,7 +5709,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             name = safe(pad.get("name") or (p or {}).get("name") or address, 60)
             slot = slot_of((p or {}).get("slot"))
             detail, tone = self.pad_state(p, pad.get("connected") is True, pad.get("battery"), "Connected")
-            act = ("padmenu", address, p["key"]) if p else ("forget", address)
+            act = ("padmenu", address, p["key"] if p else address) if (p or (self.bt.up and pad.get("connected") is True)) else ("forget", address)
             pads.append((slot, R("pad", name, detail, act, tone=tone, icon="pad", player=self.player(slot))))
         for key, p in connected.items():
             slot = slot_of(p.get("slot"))

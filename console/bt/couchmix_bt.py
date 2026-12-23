@@ -79,6 +79,9 @@ Commands (client -> manager):
   {"cmd": "pair_device", "address": ...}
   {"cmd": "connect", "address": ...}   select one audio device; connected or failed follows
   {"cmd": "disconnect", "address": ...}
+  {"cmd": "disconnect_pad", "address": ...}
+                                       disconnect one connected Bluetooth gamepad (no hold)
+  {"cmd": "disconnect_pads"}           disconnect every connected Bluetooth gamepad (no hold)
   {"cmd": "pair_start", "multi": true, "transport": ..., "rssi_min": -85,
    "burst_on": 5, "burst_off": 10, "idle_on": 1.5, "idle_off": 58.5, "fast_for": 120}
                                        the pairing screen: pair every gamepad
@@ -2674,6 +2677,50 @@ class Manager:
                 if e.short != "NotConnected":
                     return {"ok": False, "error": e.name, "detail": e.text}
             return {"ok": True}
+        if cmd == "disconnect_pad":
+            if self.args.read_only:
+                return {"ok": False, "error": "read-only"}
+            address = str(msg.get("address", "")).upper()
+            dev = self.backend.devices.get(address)
+            if not dev or dev.kind != "gamepad":
+                return {"ok": False, "error": "no such gamepad"}
+            if self.session and self.session.target == address:
+                return {"ok": False, "error": "busy"}
+            self.expect_back.discard(address)
+            self.input_watch.pop(address, None)
+            if not dev.connected:
+                return {"ok": True, "address": address, "disconnected": False}
+            try:
+                await self.backend.disconnect(address)
+            except BtError as e:
+                if e.short == "NotConnected":
+                    return {"ok": True, "address": address, "disconnected": False}
+                return {"ok": False, "error": e.name, "detail": e.text}
+            except asyncio.TimeoutError:
+                return {"ok": False, "error": "timeout", "detail": "no answer to Disconnect"}
+            return {"ok": True, "address": address, "disconnected": True}
+        if cmd == "disconnect_pads":
+            if self.args.read_only:
+                return {"ok": False, "error": "read-only"}
+            targets = [d for d in sorted(self.backend.devices.values(), key=lambda d: d.address)
+                       if d.kind == "gamepad" and d.connected
+                       and not (self.session and self.session.target == d.address)]
+            disconnected, errors = [], {}
+            for dev in targets:
+                address = dev.address
+                self.expect_back.discard(address)
+                self.input_watch.pop(address, None)
+                try:
+                    await self.backend.disconnect(address)
+                    disconnected.append(address)
+                except BtError as e:
+                    if e.short != "NotConnected":
+                        errors[address] = e.name
+                        self.log("disconnect_pad_failed", address=address, error=e.name, detail=e.text)
+                except asyncio.TimeoutError:
+                    errors[address] = "timeout"
+                    self.log("disconnect_pad_failed", address=address, error="timeout")
+            return {"ok": True, "disconnected": disconnected, **({"errors": errors} if errors else {})}
         if cmd == "pair_start":
             if self.args.read_only:
                 return {"ok": False, "error": "read-only: use scan"}

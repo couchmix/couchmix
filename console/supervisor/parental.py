@@ -412,7 +412,8 @@ class ParentalControls:
                 self.end(conn)
                 return INVALID
             result = self.sup.launch(msg["id"], conn=conn, once=identity(msg),
-                                     players=msg.get("players"), spare_keys=msg.get("spare_keys"))
+                                     players=msg.get("players"), spare_keys=msg.get("spare_keys"),
+                                     lead_key=msg.get("lead_key"))
             if not result or result.get("error") != "pads_changed":
                 self.end(conn)
             return result

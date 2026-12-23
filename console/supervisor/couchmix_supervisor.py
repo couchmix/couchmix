@@ -13,6 +13,7 @@ import json
 import math
 import os
 import re
+import secrets
 import selectors
 import signal
 import socket
@@ -651,6 +652,9 @@ class Game:
         self.pending = False
         self.played_before = None  # mark_played's: the profile's history before this launch, for a cancel
         self.front_since = None  # running in front since then, its playtime not yet added
+        self.takeover_token = None  # pending resume_takeover handshake with couchmix-input
+        self.takeover_t_press = None
+        self.takeover_conn = None
 
     @property
     def history_profiles(self):
@@ -1075,8 +1079,12 @@ class Supervisor:
 
     def broadcast_state(self):
         game = self.game
+        extra = {}
+        if game and not game.session and self.state == "launching" and self.slots:
+            extra["slots"] = self.slots
         self.broadcast({"event": "state", "state": self.state, "cart": game.cart if game else None,
                         "game": game.game_id if game else None,
+                        **extra,
                         **(game.launch_metadata() if game else {}),
                         **(game.session_fields() if game else {})})
 
@@ -1208,8 +1216,30 @@ class Supervisor:
             out["memory_max"] = val
         return out, None
 
+    def _promoted_slots(self, lead_key):
+        """Compute promoted/compacted slots for a non-picker launch without
+        mutating self.slots until all launch checks succeed."""
+        items = [
+            (int(s), dict(v))
+            for s, v in sorted(self.slots.items(), key=lambda kv: int(kv[0]))
+            if isinstance(s, str) and s.isascii() and s.isdigit()
+            and isinstance(v, dict) and v.get("connected", True) and isinstance(v.get("key"), str) and v["key"]
+        ]
+        if not items:
+            return self.slots, None, None
+        clean = (lead_key if isinstance(lead_key, str) and 1 <= len(lead_key) <= 256 and "\0" not in lead_key
+                 else None)
+        if clean is not None:
+            idx = next((i for i, (_, v) in enumerate(items) if v["key"] == clean), None)
+            if idx is not None and items[idx][0] != 0:
+                ordered = [items[idx], *[x for i, x in enumerate(items) if i != idx]]
+                return {str(i): v for i, (_, v) in enumerate(ordered)}, "lead_pad_promoted", clean
+        if items[0][0] != 0:
+            return {str(i): v for i, (_, v) in enumerate(items)}, "slots_compacted", None
+        return self.slots, None, None
+
     def launch(self, game, conn=None, *, once=None, watch=None, players=None, dev_players=None,
-               spare_keys=None, dev_hardware=None):
+               spare_keys=None, dev_hardware=None, lead_key=None):
         """Hold the installation stable through startup and its files until exit."""
         with self.lock:
             if self.game:
@@ -1267,11 +1297,14 @@ class Supervisor:
                     if not dev or not header.multi_profile or players is not None:
                         raise InvalidPlayers("--players requires a multi-profile Local Dev game.")
                     players = resolve_names(dev_players, store.profiles())
+                promoted_slots, promote_event, promoted_key = (
+                    self._promoted_slots(lead_key) if players is None else (self.slots, None, None)
+                )
                 if header.multi_profile:
-                    session = Session(players, self.slots, store.profiles(), profile, header.players,
+                    session = Session(players, promoted_slots, store.profiles(), profile, header.players,
                                       spare_keys=spare_keys)
                 elif players is not None:
-                    default = assignments(players, self.slots, {profile}, profile, 1)
+                    default = assignments(players, promoted_slots, {profile}, profile, 1)
                     if default[0]["slot"] != 0 or default[0]["profile"] != profile:
                         return {"ok": False, "error": "bad_request"}
                 save_dir = str(store.save_dir(game))
@@ -1314,6 +1347,10 @@ class Supervisor:
             elif game.startswith("itch:"):
                 itch_rel = rec.get("itch_release")
                 g.release_channel = itch_rel.get("channel") if isinstance(itch_rel, dict) else None
+            if promote_event is not None:
+                self.slots = promoted_slots
+                extra = {"key": promoted_key} if promoted_key is not None else {}
+                self.events.write(promote_event, slots=self.slots, **extra)
             g.initial_data = initial
             self.game = g
             g.data_path = str(data_dir)
@@ -2652,6 +2689,7 @@ class Supervisor:
             if getattr(game, "reaped", False):
                 return
             game.reaped = True
+            self._abort_takeover(game, "the game has ended")
             if game.data_thread and game.data_thread.is_alive():
                 # A late final scan mustn't supply a stale baseline to the next launch.
                 self.library.forget_data_size(game.data_path)
@@ -3206,6 +3244,8 @@ class Supervisor:
     def home(self, t_press=None, *, lost_pad=None):
         with self.lock:
             game = self.game
+            if game:
+                self._abort_takeover(game, "resume cancelled")
             if (game and self.state == "paused" and lost_pad is None
                     and (game.lost_pad is not None or game.session and game.session.resume_requested)):
                 # Home from a game overlay leaves the game frozen.
@@ -3240,7 +3280,27 @@ class Supervisor:
             self.add_playtime(game, played)
             return {"ok": True}
 
-    def resume(self, t_press=None):
+    def _abort_takeover(self, game, error):
+        """Cancel any pending resume_takeover handshake and answer its caller."""
+        conn = getattr(game, "takeover_conn", None)
+        had = getattr(game, "takeover_token", None) is not None
+        game.takeover_token = None
+        game.takeover_t_press = None
+        game.takeover_conn = None
+        if conn is not None:
+            self.reply(conn, {"reply_to": "resume", "ok": False, "error": error})
+        elif had:
+            self.broadcast({"event": "resume_failed", "error": error})
+
+    def _finish_takeover_resume(self, t_press, conn):
+        res = self.resume(t_press, _after_takeover=True)
+        if conn is not None:
+            self.reply(conn, {"reply_to": "resume", **res})
+        if not res.get("ok"):
+            self.broadcast({"event": "resume_failed", "error": res.get("error")})
+        return res
+
+    def resume(self, t_press=None, *, lead_key=None, _after_takeover=False, conn=None):
         with self.lock:
             game = self.game
             if not game or self.state != "paused":
@@ -3257,9 +3317,31 @@ class Supervisor:
                 # and a launcher waiting to start another game after it
                 # would be told it's running.
                 return {"ok": False, "error": f"the game is closing ({game.kill_reason})"}
+            if game.session and self.updates.blocked():
+                return {"ok": False, "error": "system_update_in_progress"}
+            clean_lead = (lead_key if isinstance(lead_key, str) and 1 <= len(lead_key) <= 256
+                          and "\0" not in lead_key else None)
+            if not _after_takeover and clean_lead and any(c.makes_pads for c in self.clients):
+                if game.takeover_token is not None:
+                    self._abort_takeover(game, "resume superseded")
+                token = secrets.token_hex(8)
+                game.takeover_token = token
+                game.takeover_t_press = t_press
+                game.takeover_conn = conn
+                extra = {}
+                if game.session:
+                    extra["pad_session"] = game.session.pad_session
+                    extra["guest_slots"] = [p["slot"] for p in game.session.players if p["profile"] is None]
+                self.broadcast({
+                    "event": "resume_takeover",
+                    "game": game.game_id,
+                    "key": clean_lead,
+                    "token": token,
+                    **extra,
+                })
+                later(self.args.pads_wait, self._takeover_timeout, game, token)
+                return None if conn is not None else {"ok": True}
             if game.session:
-                if self.updates.blocked():
-                    return {"ok": False, "error": "system_update_in_progress"}
                 joined = self.attach_waiting_pads(game)
                 if not joined["ok"]:
                     return joined
@@ -3285,11 +3367,68 @@ class Supervisor:
             self.front(game)
             return {"ok": True}
 
+    def takeover_done(self, msg):
+        with self.lock:
+            game = self.game
+            token = msg.get("token")
+            if not game or self.state != "paused" or not token or game.takeover_token != token:
+                return {"ok": True, "ignored": True}
+            game.takeover_token = None
+            t_press = game.takeover_t_press
+            conn = game.takeover_conn
+            game.takeover_t_press = None
+            game.takeover_conn = None
+            if game.kill_reason or game.exited.is_set():
+                if conn is not None:
+                    self.reply(conn, {"reply_to": "resume", "ok": False,
+                                      "error": f"the game is closing ({game.kill_reason})" if game.kill_reason
+                                      else "the game has ended"})
+                return {"ok": True, "ignored": True}
+            if msg.get("swapped"):
+                key = msg.get("key")
+                slot = msg.get("slot", 0)
+                if game.session and type(slot) is int and isinstance(key, str):
+                    game.session.replace_key(slot, key)
+                self.events.write("resume_takeover", game=game.game_id, key=key, old_key=msg.get("old_key"),
+                                  slot=slot, recreated=bool(msg.get("recreated")))
+                if msg.get("recreated"):
+                    node = msg.get("node")
+                    dev = msg.get("dev")
+                    if isinstance(node, str) and node == os.path.join(cartjail.PADS_DIR, f"event{slot}"):
+                        if (isinstance(dev, list) and len(dev) == 2
+                                and all(type(d) is int and 0 <= d < 1 << 20 for d in dev)):
+                            game.pad_devs[node] = os.makedev(*dev)
+                        later(0, self._wait_takeover_pad, game, node, t_press, conn)
+                        return {"ok": True}
+            self._finish_takeover_resume(t_press, conn)
+            return {"ok": True}
+
+    def _wait_takeover_pad(self, game, node, t_press, conn):
+        until = time.monotonic() + self.args.pads_wait
+        while time.monotonic() < until and not game.exited.is_set() and not self.pad_there(game, node):
+            time.sleep(0.005)
+        with self.lock:
+            if self.game is game and self.state == "paused" and not game.kill_reason and not game.exited.is_set():
+                self._finish_takeover_resume(t_press, conn)
+            elif conn is not None:
+                self.reply(conn, {"reply_to": "resume", "ok": False, "error": "the game has ended"})
+
+    def _takeover_timeout(self, game, token):
+        with self.lock:
+            if self.game is game and self.state == "paused" and game.takeover_token == token:
+                game.takeover_token = None
+                t_press = game.takeover_t_press
+                conn = game.takeover_conn
+                game.takeover_t_press = None
+                game.takeover_conn = None
+                self._finish_takeover_resume(t_press, conn)
+
     def quit(self):
         with self.lock:
             if not self.game:
                 return {"ok": False, "error": "no game"}
             game = self.game
+            self._abort_takeover(game, "the game is closing (quit)")
             if game.exited.is_set() and game.scope_cleanup_error:
                 # Retry only the unconfirmed scope. The process and saves already ended.
                 if not game.scope_retrying and not game.reaped:
@@ -3677,7 +3816,7 @@ class Supervisor:
         if cmd == "launch":
             return self.launch(msg.get("game") or msg.get("id"), conn=conn, players=msg.get("players"),
                                dev_players=msg.get("dev_players"), spare_keys=msg.get("spare_keys"),
-                               dev_hardware=msg.get("dev_hardware"))
+                               dev_hardware=msg.get("dev_hardware"), lead_key=msg.get("lead_key"))
         if cmd == "skip_prepare":
             raw_gid = msg.get("id") or msg.get("game")
             gid = None
@@ -3713,6 +3852,8 @@ class Supervisor:
             return self.session_command(cmd, msg)
         if cmd == "pads_ready":
             return self.pads_ready(msg.get("pads"))
+        if cmd == "takeover_done":
+            return self.takeover_done(msg)
         if cmd in LIBRARY_COMMANDS:
             return self.library.command(cmd, msg, conn)
         if cmd == "home":
@@ -3720,7 +3861,7 @@ class Supervisor:
             # before input was able to report a loss in a running game.
             return self.home(msg.get("t"), lost_pad={} if msg.get("pause_reason") == "pad_lost" else None)
         if cmd == "resume":
-            return self.resume(msg.get("t"))
+            return self.resume(msg.get("t"), lead_key=msg.get("lead_key"), conn=conn)
         if cmd == "quit":
             return self.quit()
         if cmd == "hold_raise":

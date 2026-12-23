@@ -187,7 +187,7 @@ Fader {
 
             Row {
                 objectName: "setHints"
-                visible: settings.interactive
+                visible: settings.interactive && !root.bottomToast
                 y: side.height + 54 * panel.u
                 spacing: 40 * panel.u
                 Repeater {

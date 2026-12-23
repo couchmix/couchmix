@@ -242,3 +242,16 @@ class Players(Base):
         self.advance(1)
         self.assertIsNone(self.sup.last("dismiss_pad_join"))
         self.assertEqual((c.look(), c.screen), ("content", "home"))
+
+    def test_one_profile_multi_profile_launch_from_slot1_sends_lead_key(self):
+        c = self.ready(people=PEOPLE[:1])
+        self.pads("p0", "p1")
+        self.tap("p1", "confirm")
+        self.assertEqual(c.launch_cmd, {"cmd": "launch", "game": GAME["id"], "lead_key": "p1"})
+        c.launch_cmd = None
+        # With 2+ profiles, multi_profile opens the picker instead of attaching lead_key.
+        c2 = self.ready(people=PEOPLE)
+        self.pads("p0", "p1")
+        self.tap("p1", "confirm")
+        self.assertEqual(c2.screen, "session_players")
+        self.assertIsNone(c2.launch_cmd)

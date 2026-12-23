@@ -275,7 +275,9 @@ default and the adapter pairable, and takes commands on
 `$XDG_RUNTIME_DIR/couchmix-bt.sock`: `status`, `list`, `pair_start`,
 `scan`, `pair_cancel`, `pair_liven` (the pairing screen sends it when
 someone wakes the console or plugs in a display: it brings a multi session
-back to fast bursts and lets pads that failed try again), `forget` and
+back to fast bursts and lets pads that failed try again), `disconnect_pad`,
+`disconnect_pads` (disconnect one or all connected Bluetooth gamepads without
+holding discovery or touching BT audio), `forget` and
 `answer` (for prompts). Its docstring has the full protocol. Everything it sees, including every RSSI reading during a
 pairing or scan session, goes to `bt-events.jsonl` in the results directory.
 

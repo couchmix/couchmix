@@ -68,8 +68,9 @@ GAMES = [
 
 
 # From home's row, up to the header's Home tab and right along
-# navigation.TABS (LauncherMenus): to the avatar, and to the gear.
-TO_AVATAR = ("up", "right", "right", "right")
+# navigation.TABS (LauncherMenus): to controllers, the avatar, and the gear.
+TO_CONTROLLERS = ("up", "right", "right", "right")
+TO_AVATAR = TO_CONTROLLERS + ("right",)
 TO_GEAR = TO_AVATAR + ("right",)
 
 
@@ -252,9 +253,11 @@ class Home(Base):
         self.press("left")
         self.assertEqual(c.bar, "home")
         self.press("right", "right", "right")
+        self.assertEqual(c.bar, "controllers")
+        self.press("right")
         self.press("confirm")  # the profile: nothing to open yet
         self.assertEqual((c.screen, self.kinds("avatar_press")[-1]["kind"]), ("home", "avatar_press"))
-        self.press("left")
+        self.press("left", "left")
         self.assertEqual(c.bar, "search")
         self.press("left")
         self.assertEqual((c.screen, c.browsing_tabs), ("home", True))
@@ -267,7 +270,7 @@ class Home(Base):
         self.assertEqual((c.screen, c.browsing_tabs), ("all", True))
         self.press("down")
         self.assertEqual((c.screen, c.browsing_tabs), ("all", False))
-        self.press("up", "right", "right", "right")
+        self.press("up", "right", "right", "right", "right")
         self.assertEqual(c.bar, "gear")
         self.press("right")
         self.assertEqual(c.bar, "gear")
@@ -282,6 +285,28 @@ class Home(Base):
         self.press("back")
         self.assertIsNone(c.bar)
 
+    def test_controllers_tab_opens_controllers_pane_in_one_hop(self):
+        c = self.connect()
+        c.on_bt_up()
+        c.on_input({"event": "pads", "pads": [{"key": "p0", "slot": 0, "name": "Pad 1"},
+                                              {"key": "p1", "slot": 1, "name": "Pad 2"}]})
+        self.assertEqual(c.header_view()["pads"], 2)
+        self.press(*TO_CONTROLLERS)
+        self.assertEqual((c.bar, c.browsing_tabs), ("controllers", True))
+        self.press("confirm")
+        self.assertEqual((c.screen, c.section(), c.pane, c.pane_key, c.bar),
+                         ("settings", "controllers", True, ("pair",), "controllers"))
+        self.assertEqual(c.header_view().get("tab"), "controllers")
+        # Back returns straight to the header's Controllers tab, then Home.
+        self.press("back")
+        self.assertEqual((c.screen, c.bar, c.browsing_tabs), ("settings", "controllers", True))
+        self.press("down")
+        self.assertEqual((c.screen, c.pane, c.bar), ("settings", True, "controllers"))
+        # Left steps out to the Settings sidebar so other sections are reachable.
+        self.press("left")
+        self.assertEqual((c.screen, c.pane, c.bar), ("settings", False, "gear"))
+        self.assertIsNone(c.header_view().get("tab"))
+
     def test_moves_along_the_header_are_logged(self):
         """The bench and the sim follow the header by its focus_moved."""
         self.connect()
@@ -289,13 +314,45 @@ class Home(Base):
         self.assertEqual(self.kinds("focus_moved")[-1],
                          {"kind": "focus_moved", "screen": "home", "from": 1, "to": "home"})
         n = len(self.kinds("focus_moved"))
-        self.press("right", "right", "right", "right", "right")  # no further than the gear
+        self.press("right", "right", "right", "right", "right", "right")  # no further than the gear
         self.assertEqual([(m["screen"], m["from"], m["to"]) for m in self.kinds("focus_moved")[n:]],
                          [("home", "home", "library"), ("home", "library", "search"),
-                          ("home", "search", "avatar"), ("home", "avatar", "gear")])
+                          ("home", "search", "controllers"), ("home", "controllers", "avatar"),
+                          ("home", "avatar", "gear")])
 
     def test_the_top_bar_has_the_profile(self):
-        self.assertEqual(self.connect().header_view(), {"initial": "C"})
+        self.assertEqual(self.connect().header_view(), {"initial": "C", "pads": 1})
+
+    def test_non_slot0_pad_attaches_lead_key_on_launch_switch_and_resume(self):
+        c = self.connect()
+        c.on_input({"event": "pads", "pads": [{"key": "p0", "slot": 0, "name": "Pad 1"},
+                                              {"key": "p1", "slot": 1, "name": "Pad 2"}]})
+        # Launching from slot 1 attaches lead_key; slot 0 does not.
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "p1", "repeat": False})
+        self.assertEqual(c.launch_cmd, {"cmd": "launch", "game": "a1", "lead_key": "p1"})
+        c.launch_cmd = None
+        c.on_input({"event": "press", "action": "confirm", "slot": 0, "key": "p0", "repeat": False})
+        self.assertEqual(c.launch_cmd, {"cmd": "launch", "game": "a1"})
+        c.launch_cmd = None
+        # Switch from paused game carries lead_key of confirming pad.
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_input({"event": "press", "action": "right", "slot": 1, "key": "p1", "repeat": False})
+        c.on_sup({"reply_to": "library", "ok": True,
+                  "games": [dict(GAMES[0]), dict(GAMES[1], state="installed")]})
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "p1", "repeat": False})
+        self.assertEqual(c.confirm["cmd"], "switch")
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "p1", "repeat": False})
+        c.on_sup({"event": "state", "state": "idle"})
+        self.assertEqual(c.launch_cmd, {"cmd": "launch", "game": "b2", "lead_key": "p1"})
+        c.launch_cmd = None
+        # Resume from slot 1 when slot 0 is absent sends lead_key; when slot 0 is connected, omits it.
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "p1", "repeat": False})
+        self.assertNotIn("lead_key", self.sup.last("resume"))
+        c.resume_pending = False
+        c.on_input({"event": "pads", "pads": [{"key": "p1", "slot": 1, "name": "Pad 2"}]})
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "p1", "repeat": False})
+        self.assertEqual(self.sup.last("resume")["lead_key"], "p1")
 
 
 class GitHubSearch(Base):
@@ -2011,17 +2068,20 @@ class Controllers(Base):
 
     def test_forget_asks_first(self):
         c = self.open()
-        c.on_input({"event": "pads", "pads": []})  # no pad by cable: the DualSense is first
+        c.on_input({"event": "pads", "pads": []})  # no pad by cable: connected DualSense is first
         self.press("confirm", "down")
         self.press("confirm")
+        # Connected wireless pad offers Disconnect and Forget in its picker.
+        self.assertEqual([r["label"] for r in c.picker_view()["rows"]], ["Disconnect", "Forget"])
+        self.press("down", "confirm")
         d = c.dialog_view()
         self.assertEqual((d["title"], d["yes"], d["no"], d["focus"]), ("Forget DualSense?", "Forget", "Cancel", "no"),
                          "it has to be paired again: the focus starts on Cancel")
         self.press("back")
         self.assertEqual((c.dialog_view(), self.bt.last("forget")), ({}, None))
-        self.press("confirm", "confirm")
+        self.press("confirm", "down", "confirm", "confirm")
         self.assertEqual((c.dialog_view(), self.bt.last("forget")), ({}, None), "A on Cancel")
-        self.press("confirm", "left", "confirm")
+        self.press("confirm", "down", "confirm", "left", "confirm")
         self.assertEqual(self.bt.last("forget"), {"cmd": "forget", "address": "AA:00"})
         self.assertEqual((c.screen, c.dialog_view()), ("settings", {}))
         self.bt.up = False
@@ -2983,21 +3043,71 @@ class PlayerOrder(Base):
         self.assertEqual([r[0] for r in self.rows()], ["Xbox Controller", "DualSense", "Pro Controller"])
         self.assertEqual(self.inp.cmds().count("set_slots"), 2)
         # A again on one that has pressed, before the last has: nothing
-        # (an early Done would leave the rest unordered).
+        # (Start finishes early, while A waits for the rest).
         self.tap("p2")
         c.press("confirm", "keyboard")
-        self.assertEqual((c.screen, c.order_view()["done"]), ("order", ""))
+        self.assertEqual((c.screen, c.order_view()["ready"], c.order_view()["done"]),
+                         ("order", False, "Menu  Done"))
         self.assertEqual(self.inp.cmds().count("set_slots"), 2)
         # The last pad: Done comes, focused, and A presses it.
         self.tap("p0")
         self.assertEqual(self.inp.last("set_slots")["slots"], {"0": "p2", "1": "p1", "2": "p0"})
-        self.assertEqual(c.order_view()["done"], "Done")
+        self.assertEqual((c.order_view()["done"], c.order_view()["ready"]), ("Done", True))
         self.tap("p1")
         self.assertEqual((c.screen, c.section(), c.pane_key), ("settings", "controllers", ("order",)))
         self.assertEqual(self.inp.cmds().count("set_slots"), 3, "nothing more to send")
         self.assertEqual(self.kinds("order_close")[-1]["why"], "done")
         self.assertEqual([p["kind"] for p in self.logged if p["kind"].startswith("order_")],
                          ["order_open", "order_press", "order_press", "order_press", "order_close"])
+
+    def test_start_finishes_early_and_disconnects_unconfirmed_wireless_pads(self):
+        c = self.connect()
+        pads = [{"key": "aa:00", "slot": 0, "name": "Pro 1", "layout": "nintendo"},
+                {"key": "bb:00", "slot": 1, "name": "Pro 2", "layout": "nintendo"},
+                {"key": "usb-1", "slot": 2, "name": "Wired Pad", "layout": "xbox"}]
+        c.on_input({"event": "pads", "pads": pads})
+        c.on_bt_up()
+        c.on_bt({"reply_to": "list", "ok": True, "pads": [
+            {"address": "AA:00", "name": "Pro 1", "connected": True},
+            {"address": "BB:00", "name": "Pro 2", "connected": True},
+        ]})
+        c.open_settings("controllers")
+        self.press("confirm", "down", "confirm")
+        self.assertEqual(c.screen, "order")
+        # Start before anyone confirms does nothing.
+        c.on_input({"event": "press", "action": "start", "slot": 1, "key": "bb:00", "repeat": False})
+        self.assertEqual(c.screen, "order")
+        # Pad 2 confirms as Player 1.
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "bb:00", "repeat": False})
+        v = c.order_view()
+        self.assertEqual((v["done"], v["ready"]), ("+  Done", False))
+        self.assertIn("Unused wireless controllers will sleep", v["note"])
+        # Start finishes early and disconnects unconfirmed wireless AA:00, leaving BB:00 and wired pad alone.
+        c.on_input({"event": "press", "action": "start", "slot": 1, "key": "bb:00", "repeat": False})
+        self.assertEqual(c.screen, "settings")
+        self.assertEqual([m for m in self.bt.sent if m["cmd"] == "disconnect_pad"],
+                         [{"cmd": "disconnect_pad", "address": "AA:00"}])
+        # Suppresses routine disconnect toast when AA:00 drops.
+        toasts_before = list(c.toasts_said)
+        c.on_input({"event": "pads", "pads": [pads[1], pads[2]]})
+        self.assertEqual(c.toasts_said, toasts_before)
+
+    def test_b_in_order_does_not_disconnect_unconfirmed_wireless_pads(self):
+        c = self.connect()
+        pads = [{"key": "aa:00", "slot": 0, "name": "Pro 1", "layout": "nintendo"},
+                {"key": "bb:00", "slot": 1, "name": "Pro 2", "layout": "nintendo"}]
+        c.on_input({"event": "pads", "pads": pads})
+        c.on_bt_up()
+        c.on_bt({"reply_to": "list", "ok": True, "pads": [
+            {"address": "AA:00", "name": "Pro 1", "connected": True},
+            {"address": "BB:00", "name": "Pro 2", "connected": True},
+        ]})
+        c.open_settings("controllers")
+        self.press("confirm", "down", "confirm")
+        c.on_input({"event": "press", "action": "confirm", "slot": 1, "key": "bb:00", "repeat": False})
+        c.on_input({"event": "press", "action": "back", "slot": 1, "key": "bb:00", "repeat": False})
+        self.assertEqual(c.screen, "settings")
+        self.assertEqual([m for m in self.bt.sent if m["cmd"] == "disconnect_pad"], [])
 
     def test_b_ends_it_and_keeps_what_was_pressed(self):
         c = self.open()
@@ -3022,16 +3132,16 @@ class PlayerOrder(Base):
             self.tap(key)
         self.assertEqual(c.order_view()["done"], "Done")
         c.on_input({"event": "pads", "pads": [dict(p) for p in self.PADS] + [{"key": "p3", "slot": 3, "name": "Pad"}]})
-        self.assertEqual(c.order_view()["done"], "")
+        self.assertEqual((c.order_view()["ready"], c.order_view()["done"]), (False, "Menu  Done"))
         self.tap("p0")
         self.assertEqual(c.screen, "order", "A on a pad that pressed waits for the new one")
         c.on_input({"event": "press", "action": "confirm", "slot": 3, "key": "p3", "repeat": False})
-        self.assertEqual(c.order_view()["done"], "Done")
+        self.assertEqual((c.order_view()["done"], c.order_view()["ready"]), ("Done", True))
         # One that hadn't pressed leaving brings it back too.
         c.on_input({"event": "pads", "pads": [dict(p) for p in self.PADS] + [{"key": "p4", "slot": 3, "name": "Pad"}]})
-        self.assertEqual(c.order_view()["done"], "")
+        self.assertEqual((c.order_view()["ready"], c.order_view()["done"]), (False, "+  Done"))
         c.on_input({"event": "pads", "pads": [dict(p) for p in self.PADS]})
-        self.assertEqual(c.order_view()["done"], "Done")
+        self.assertEqual((c.order_view()["done"], c.order_view()["ready"]), ("Done", True))
 
     def test_nothing_else_does_anything(self):
         c = self.open()

@@ -178,7 +178,7 @@ Fader {
     TileHints {
         objectName: "libraryHints"
         actionObjectName: "libraryAction"
-        visible: all.active && root.tabFocus === "" && !root.modalOpen && !!all.hint.label
+        visible: all.active && root.tabFocus === "" && !root.modalOpen && !root.bottomToast && !!all.hint.label
         x: all.edge
         width: all.width - 2 * x
         anchors.bottom: parent.bottom

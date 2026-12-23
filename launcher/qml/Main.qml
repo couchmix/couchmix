@@ -38,6 +38,7 @@ Item {
     readonly property bool browsePage: shelfHome || ["shelves", "search"].includes(root.screen)
     readonly property bool profilePage: screen === "home" && (backend.pmenu.rows || []).length > 0
     readonly property string tabFocus: backend.header.tabFocus || ""
+    readonly property bool bottomToast: (toast.visible && toast.atBottom) || (connected.visible && connected.atBottom)
 
     readonly property int fade: Theme.fade  // Fader.qml's
     readonly property color ground: Theme.ground  // what test_settings_ui reads
@@ -63,7 +64,8 @@ Item {
         TopBar {
             id: bar
             objectName: "topBar"
-            heading: root.screen === "search" ? "Search" : root.browsePage ? "Home" : root.profilePage ? "Profile" : root.screen === "settings" ? "Settings"
+            heading: root.screen === "search" ? "Search" : root.browsePage ? "Home" : root.profilePage ? "Profile"
+                     : root.screen === "settings" ? (backend.header.tab === "controllers" ? "Controllers" : "Settings")
                      : root.screen === "all" ? "Library" : ""
             focused: root.modalOpen ? "" : root.tabFocus
             buttons: root.screen !== "whos" && root.screen !== "session_players" && root.screen !== "hwbench"
@@ -182,7 +184,7 @@ Item {
 
     Toast {
         id: toast
-        atBottom: root.tabFocus !== ""
+        forceBottom: root.tabFocus !== ""
         leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
         rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
         shown: root.screens && !itch.visible && !report.visible && !connected.visible && root.screen !== "hwbench"

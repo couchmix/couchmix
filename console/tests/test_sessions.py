@@ -163,6 +163,7 @@ class Sessions(SessionBase):
         self.assertIn("/saves/" + sam, self.binds)
         self.assertEqual(snap["primary_profile"], leo)
         self.assertEqual(snap["players"][0]["avatar"], "cat")
+        self.assertEqual([p["slot"] for p in snap["players"]], [0, 1])
         self.assertEqual([p["name"] for p in snap["players"]], ["Leo", "Guest"])
         self.assertEqual(self.ok("profiles")["pad_profiles"]["pad-A"], leo)
         self.assertEqual(self.ok("status")["profile"], "default")
@@ -177,10 +178,10 @@ class Sessions(SessionBase):
             self.assertFalse(self.c.call("assign_player", key="pad-B", profile=pid)["ok"])
         mark = self.c.mark()
         self.ok("assign_player", key="pad-B", profile="default")
-        self.assertEqual(self.c.wait_event("accept_pad", mark)["slot"], 1)
+        self.assertEqual(self.c.wait_event("accept_pad", mark)["slot"], 2)
         self.assertEqual(self.ok("status")["state"], "running")
         data = json.loads(self.path.read_bytes())
-        self.assertEqual(data["players"][1]["id"], "default")
+        self.assertEqual(data["players"][2]["id"], "default")
         self.assertEqual((data["generation"], data["primary_profile"]), (2, leo))
         self.stop()
         active = self.game(self.game_id)
@@ -226,6 +227,147 @@ class Sessions(SessionBase):
         self.ok("resume")
         self.assertEqual(self.ok("status")["assigned_slots"]["1"], "first")
         self.ok("quit")
+
+    def test_sparse_picker_launch_compacts_from_slot_0_after_strict_validation(self):
+        leo = self.ok("add_profile", name="Leo")["id"]
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B", "2": "pad-C"})
+        # Wrong slot for pad-B still fails strict validation before compaction.
+        self.assertEqual(
+            self.c.call("launch", id=self.game_id, players=[dict(slot=0, key="pad-B", profile=leo)],
+                        spare_keys=["pad-A"])["error"],
+            "pads_changed",
+        )
+        # Valid solo player on slot 1 compacts to slot 0 (/dev/input/event0).
+        snap = self.start(players=[dict(slot=1, key="pad-B", profile=leo)], spare_keys=["pad-A", "pad-C"])
+        self.assertEqual([(p["slot"], p["device"], p["id"]) for p in snap["players"]],
+                         [(0, "/dev/input/event0", leo)])
+        self.assertEqual(self.ok("status")["assigned_slots"], {"0": "pad-B"})
+        self.stop()
+
+    def test_lead_key_promotes_launching_pad_for_single_profile_and_regular_games(self):
+        # 1-profile multi_profile game launched with lead_key on slot 2 -> promoted to slot 0 as active profile.
+        snap = self.start(lead_key="pad-C")
+        self.assertEqual([(p["slot"], p["id"]) for p in snap["players"]], [(0, "default"), (1, None)])
+        self.assertEqual(self.ok("status")["assigned_slots"], {"0": "pad-C", "1": "pad-A"})
+        self.stop()
+
+        # Regular (non-multi_profile) game launched with lead_key -> rotates slots and broadcasts them on launching.
+        regular = self.install(slug="solo", manifest={"players": 2, "multi_profile": False})
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B"})
+        mark = self.c.mark()
+        self.ok("launch", id=regular, lead_key="pad-B")
+        launching = self.c.wait_event("state", mark, state="launching")
+        self.assertIsNotNone(launching)
+        self.assertEqual(launching["slots"], {"0": {"key": "pad-B", "connected": True},
+                                              "1": {"key": "pad-A", "connected": True}})
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.ok("quit")
+        self.ended(mark)
+
+    def test_resume_takeover_rebinds_slot_0_in_multi_profile_and_regular_games(self):
+        # 1-profile multi-profile: spare pad-B joins as Guest in slot 1; resuming with pad-B
+        # swaps it into slot 0 (with default profile) and moves absent pad-A to Guest slot 1.
+        pads = self.sup.client()
+        pads.call("status", makes_pads=True)
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B"})
+        mark = self.c.mark()
+        self.c.sock.sendall(json.dumps({"cmd": "launch", "id": self.game_id}).encode() + b"\n")
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.assertEqual(self.ok("status")["session_players"], [
+            dict(slot=0, key="pad-A", profile="default"),
+            dict(slot=1, key="pad-B", profile=None),
+        ])
+        self.ok("home")
+        rmark = self.c.mark()
+        resumer = self.sup.client()
+        m1 = resumer.mark()
+        resumer.sock.sendall(json.dumps({"cmd": "resume", "lead_key": "pad-B"}).encode() + b"\n")
+        ev = pads.wait_event("resume_takeover", key="pad-B")
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.get("guest_slots"), [1])
+        self.assertTrue(pads.call("takeover_done", token=ev["token"], swapped=True, slot=0,
+                                  key="pad-B", old_key="pad-A", old_slot=1, recreated=False)["ok"])
+        self.assertTrue(resumer.wait(lambda m: m.get("reply_to") == "resume", since=m1)["ok"])
+        self.assertIsNotNone(self.c.wait_event("state", rmark, state="running"))
+        self.assertEqual(self.ok("status")["session_players"], [
+            dict(slot=0, key="pad-B", profile="default"),
+            dict(slot=1, key="pad-A", profile=None),
+        ])
+        self.ok("quit")
+        self.ended(rmark)
+
+        # Multi-profile (2 profiles): paused, pad-B arrives as pending, resuming with lead_key=pad-B
+        # takes over slot 0 without popping the player_join overlay.
+        self.ok("add_profile", name="Leo")
+        self.ok("set_pads", pads={"0": "pad-A"})
+        mark = self.c.mark()
+        self.c.sock.sendall(json.dumps({"cmd": "launch", "id": self.game_id,
+                                        "players": [dict(slot=0, key="pad-A", profile="default")],
+                                        "spare_keys": ["pad-C"]}).encode() + b"\n")
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.ok("home")
+        self.ok("pad_join_pending", key="pad-B")
+        self.assertEqual(len(self.ok("status")["pending_pads"]), 1)
+        rmark = self.c.mark()
+        pmark = pads.mark()
+        m2 = resumer.mark()
+        resumer.sock.sendall(json.dumps({"cmd": "resume", "lead_key": "pad-B"}).encode() + b"\n")
+        ev = pads.wait_event("resume_takeover", pmark, key="pad-B")
+        self.assertIsNotNone(ev)
+        self.assertEqual(ev.get("guest_slots"), [])
+        self.assertTrue(pads.call("takeover_done", token=ev["token"], swapped=True, slot=0,
+                                  key="pad-B", old_key="pad-A", recreated=False)["ok"])
+        self.assertTrue(resumer.wait(lambda m: m.get("reply_to") == "resume", since=m2)["ok"])
+        self.assertIsNotNone(self.c.wait_event("state", rmark, state="running"))
+        st = self.ok("status")
+        self.assertEqual(st["assigned_slots"], {"0": "pad-B"})
+        self.assertEqual(st["pending_pads"], [])
+        self.ok("quit")
+        self.ended(rmark)
+
+        # Regular game: resume waits for takeover_done before thawing, and an aborted takeover
+        # sends an error reply to the deferred resume caller instead of dropping it.
+        regular = self.install(slug="solo2", manifest={"players": 2, "multi_profile": False})
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B"})
+        mark = self.c.mark()
+        self.c.sock.sendall(json.dumps({"cmd": "launch", "id": regular}).encode() + b"\n")
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.ok("home")
+        rmark = self.c.mark()
+        pmark = pads.mark()
+        m3 = resumer.mark()
+        resumer.sock.sendall(json.dumps({"cmd": "resume", "lead_key": "pad-B"}).encode() + b"\n")
+        ev = pads.wait_event("resume_takeover", pmark, key="pad-B")
+        self.assertIsNotNone(ev)
+        self.assertEqual(self.ok("status")["state"], "paused")
+        self.assertTrue(pads.call("takeover_done", token=ev["token"], swapped=True, slot=0,
+                                  key="pad-B", old_key="pad-A", recreated=False)["ok"])
+        self.assertTrue(resumer.wait(lambda m: m.get("reply_to") == "resume", since=m3)["ok"])
+        self.assertIsNotNone(self.c.wait_event("state", rmark, state="running"))
+        # Quitting during a pending takeover sends an error reply on the deferred resume.
+        self.ok("home")
+        rmark = self.c.mark()
+        pmark = pads.mark()
+        m4 = resumer.mark()
+        resumer.sock.sendall(json.dumps({"cmd": "resume", "lead_key": "pad-B"}).encode() + b"\n")
+        self.assertIsNotNone(pads.wait_event("resume_takeover", pmark, key="pad-B"))
+        self.ok("quit")
+        reply = resumer.wait(lambda m: m.get("reply_to") == "resume", since=m4)
+        self.assertFalse(reply["ok"])
+        self.ended(rmark)
+
+    def test_rejected_launch_does_not_mutate_slots(self):
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B"})
+        reply = self.c.call("launch", id="dev:does-not-exist", lead_key="pad-B")
+        self.assertFalse(reply["ok"])
+        self.assertEqual(self.ok("status")["slots"],
+                         {"0": {"key": "pad-A", "connected": True}, "1": {"key": "pad-B", "connected": True}})
 
 
 class Sandbox(SessionBase):

@@ -75,9 +75,9 @@ class OneProfile(ProfileBase):
     def test_asks_for_the_profiles_and_shows_the_avatar(self):
         c = self.connect()
         self.assertIn("profiles", self.sup.cmds())
-        self.assertEqual(c.header_view(), {"initial": "C"}, "the monogram until the supervisor says")
+        self.assertEqual(c.header_view(), {"initial": "C", "pads": 1}, "the monogram until the supervisor says")
         c.on_sup(profiles_msg(ONE))
-        self.assertEqual(c.header_view(), {"art": "Fox"})
+        self.assertEqual(c.header_view(), {"art": "Fox", "pads": 1})
 
     def test_nothing_asks_at_boot(self):
         c = self.join()

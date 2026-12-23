@@ -302,7 +302,7 @@ Fader {
     TileHints {
         objectName: "homeHints"
         actionObjectName: "homeAction"
-        visible: browse.active && browse.home && root.tabFocus === "" && !root.modalOpen && !!browse.hint.label
+        visible: browse.active && browse.home && root.tabFocus === "" && !root.modalOpen && !root.bottomToast && !!browse.hint.label
         x: pane.contentInset
         width: browse.width - 2 * x
         anchors.bottom: parent.bottom

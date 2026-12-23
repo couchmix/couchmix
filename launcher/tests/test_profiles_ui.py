@@ -179,10 +179,15 @@ class Profiles(Driver, unittest.TestCase):
                         self.assertAlmostEqual((rows[0] + rows[-1] + 1) / 2,
                                                (tab_top + tab_bottom) / 2, delta=1)
 
-    def test_avatar_has_equal_visible_gaps_to_clock_and_gear(self):
+    def test_avatar_has_equal_visible_gaps_to_controllers_and_gear(self):
         self.ready([{"id": "default", "name": "Sam", "avatar": 22}])
         self.look("dark")
         self.item("clock").setProperty("text", "11:00 AM")
+        # Two pads connected lights up the count pill in Theme.accent so its visible edge is crisp.
+        self.input({"event": "pads", "pads": [
+            {"key": "p0", "slot": 0, "name": "Pad 1"},
+            {"key": "p1", "slot": 1, "name": "Pad 2"},
+        ]})
         for height in (720, 1080):
             with self.subTest(height=height):
                 self.view.resize(height * 16 // 9, height)
@@ -198,9 +203,11 @@ class Profiles(Driver, unittest.TestCase):
                     return columns[0], columns[-1] + 1
 
                 _, clock_end = visible_edges("clock")
+                ctrl_start, ctrl_end = visible_edges("controllers")
                 badge_start, badge_end = visible_edges("headerAvatar")
                 gear_start, _ = visible_edges("gear")
-                self.assertAlmostEqual(badge_start - clock_end, gear_start - badge_end, delta=2)
+                self.assertAlmostEqual(badge_start - ctrl_end, gear_start - badge_end, delta=2)
+                self.assertAlmostEqual(ctrl_start - clock_end, gear_start - badge_end, delta=4)
 
     def test_focused_nav_pill_alignment(self):
         self.ready(ONE)
@@ -209,7 +216,7 @@ class Profiles(Driver, unittest.TestCase):
         self.tap("right")
         baselines = []
         for name in ("avatar", "gear"):
-            self.tap("right", 2 if name == "avatar" else 1)
+            self.tap("right", 3 if name == "avatar" else 1)
             with self.subTest(name=name):
                 pill = self.item(name)
                 self.assertTrue(self.pump(lambda: pill.property("expansion") == 1))
@@ -276,11 +283,11 @@ class Profiles(Driver, unittest.TestCase):
         resting = self.box(grid)
         logo = self.box(self.item("wordmark"))
         self.tap("up")
-        self.tap("right", 2)
+        self.tap("right", 3)
         self.tap("a")
         self.assertTrue(self.item("profileMenu").isVisible())
         self.tap("b")
-        self.tap("left", 2)
+        self.tap("left", 3)
         self.tap("a")
         self.draw()
         self.assertTrue(grid.isVisible())
@@ -323,7 +330,7 @@ class Profiles(Driver, unittest.TestCase):
     def test_menu_add_edit_and_delete(self):
         la = self.ready()
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.assertFalse(self.item("profileMenu").isVisible())
         self.tap("a")
         self.assertTrue(self.pump(lambda: self.item("profileMenu").isVisible() and not self.view.rootObject().property("shelfHome")))
@@ -386,7 +393,7 @@ class Profiles(Driver, unittest.TestCase):
         # Sam's home: nothing played yet, so not Player 1's order.
         self.assertTrue(self.pump(lambda: not any(g.get("last_played") for g in la.games)))
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.tap("a")
         self.both("profile-menu-two")
         self.tap("up")
@@ -482,7 +489,7 @@ class Profiles(Driver, unittest.TestCase):
         self.both("whos-playing-eight", lambda m: self.on_screen("whosRow"))
         self.tap("a")
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.tap("a")
         menu = self.item("profileMenu")
         self.assertTrue(menu.isVisible())
@@ -514,7 +521,7 @@ class Profiles(Driver, unittest.TestCase):
         self.tap("home")
         self.assertTrue(self.pump(lambda: la.state == "paused" and la.look() == "content"))
         self.tap("up")
-        self.tap("right", 3)
+        self.tap("right", 4)
         self.tap("a")
         self.tap("right", 2)
         self.tap("a")  # Sam

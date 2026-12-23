@@ -1789,6 +1789,205 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.svc.slots.wire(), {"0": "pad-b", "1": "pad-a"})
         self.assertFalse(self.svc.ordered)
 
+    def test_is_bluetooth_node(self):
+        root = os.path.join(self.tmp, "sys-input")
+        for node, bustype, want in (
+            ("event10", "0005", True),
+            ("event11", "0003", False),
+            ("event12", "0013", False),
+            ("event13", "", None),
+        ):
+            d = os.path.join(root, node, "device", "id")
+            os.makedirs(d, exist_ok=True)
+            if bustype:
+                with open(os.path.join(d, "bustype"), "w") as f:
+                    f.write(bustype + "\n")
+            self.assertEqual(ci.is_bluetooth_node(node, root), want, node)
+        self.assertIsNone(ci.is_bluetooth_node(None, root))
+
+    def test_activity_tracking_ignores_drift_and_resets_on_real_input(self):
+        p = ci.Pad(10, None, "pad-a", None, "Pro Controller", 8, True, "nintendo")
+        t0 = p.last_active = 100.0
+        # Resting stick jitter and trigger noise don't count as activity.
+        self.assertFalse(p.record_activity(110.0, axis=0, value=2500))
+        self.assertFalse(p.record_activity(111.0, axis=1, value=-8000))
+        self.assertFalse(p.record_activity(112.0, axis=4, value=900))
+        self.assertEqual(p.last_active, t0)
+        # Deliberate stick deflection counts once, then tiny stuck-drift wiggles don't.
+        self.assertTrue(p.record_activity(120.0, axis=0, value=16000))
+        self.assertEqual(p.last_active, 120.0)
+        self.assertFalse(p.record_activity(130.0, axis=0, value=16800))
+        self.assertFalse(p.record_activity(131.0, axis=0, value=15200))
+        self.assertEqual(p.last_active, 120.0)
+        # Deliberate movement by >= STICK_MOVE counts again.
+        self.assertTrue(p.record_activity(140.0, axis=0, value=25000))
+        self.assertEqual(p.last_active, 140.0)
+        # Returning stick to center counts once.
+        self.assertTrue(p.record_activity(145.0, axis=0, value=0))
+        self.assertEqual(p.last_active, 145.0)
+        # Trigger pull >= TRIGGER_ACTIVE counts, button press counts, release alone doesn't.
+        self.assertTrue(p.record_activity(150.0, axis=5, value=10000))
+        self.assertEqual(p.last_active, 150.0)
+        self.assertFalse(p.record_activity(160.0, button=0, down=False))
+        self.assertEqual(p.last_active, 150.0)
+        p.idle = True
+        self.assertTrue(p.record_activity(165.0, button=0, down=True))
+        self.assertEqual((p.last_active, p.idle), (165.0, False))
+
+    def test_pad_idle_skips_wired_and_sole_running_pad_and_suppresses_spare_pad_lost(self):
+        self.args.pad_idle_timeout = 10.0
+        self.start()
+        p0 = ci.Pad(10, None, "pad-a", None, "Pro Controller", 8, True, "nintendo")
+        p0.wireless = True
+        p1 = ci.Pad(11, None, "pad-b", None, "Pro Controller", 8, True, "nintendo")
+        p1.wireless = True
+        p_usb = ci.Pad(12, None, "usb-pad", None, "Wired Pad", 8, True, "xbox")
+        p_usb.wireless = False
+        for p in (p0, p1, p_usb):
+            self.svc.pad_added(p)
+
+        # In launcher: wireless pads time out, wired pad never does.
+        now = time.monotonic()
+        p0.last_active = now - 5.0
+        p1.last_active = now - 15.0
+        p_usb.last_active = now - 100.0
+        self.svc.check_idle(now)
+        self.until(lambda: self.ui.events("pad_idle"))
+        idles = self.ui.events("pad_idle")
+        self.assertEqual([(e["key"], e["slot"]) for e in idles], [("pad-b", 1)])
+        self.assertTrue(p1.idle)
+        self.assertFalse(p0.idle)
+        self.assertFalse(p_usb.idle)
+
+        # Real input clears idle flag.
+        self.svc.pad_moved(p1, button=0, down=True, now=now + 1.0)
+        self.assertFalse(p1.idle)
+
+        # During a running game: unused spare times out AND disconnecting it (or
+        # going silent first) does NOT emit pad_lost while pad-a stays active.
+        self.svc.pad_removed(12)  # drop wired pad so only p0 & p1 remain
+        self.sup.set_state("launching")
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        now2 = time.monotonic()
+        p0.last_active = now2 - 1.0
+        p1.last_active = now2 - 20.0
+        self.svc.check_idle(now2)
+        self.until(lambda: len(self.ui.events("pad_idle")) == 2)
+        self.assertEqual(self.ui.events("pad_idle")[-1]["key"], "pad-b")
+        self.assertTrue(p1.idle)
+        # Silence watchdog on idle spare does not trip pad_lost.
+        silent, poll = [(["pad-b"], [])], self.svc.watch.poll
+        self.svc.watch.poll = lambda t: silent.pop() if silent else poll(t)
+        self.svc.check_silence(now2)
+        # Removal of idle spare does not trip pad_lost either.
+        self.svc.pad_removed(11)
+        self.svc.step(0.02)
+        self.assertEqual(self.sup.sent("pad_lost"), [])
+
+        # Sole connected pad while running NEVER emits pad_idle (A2).
+        p0.last_active = now2 - 100.0
+        self.svc.check_idle(now2 + 5.0)
+        self.svc.step(0.02)
+        self.assertFalse(p0.idle)
+        self.assertEqual(len(self.ui.events("pad_idle")), 2)
+
+    def test_game_started_adopts_promoted_slots_and_resume_takeover(self):
+        made, _ = self.clones()
+        self.start()
+        p0 = ci.Pad(10, None, "pad-a", "event-a", "Pro Controller", 8, True, "nintendo")
+        p0.identity = {"vendor": "057e", "product": "2009"}
+        p1 = ci.Pad(11, None, "pad-b", "event-b", "Pro Controller", 8, True, "nintendo")
+        p1.identity = {"vendor": "057e", "product": "2009"}
+        self.svc.pad_added(p0)
+        self.svc.pad_added(p1)
+
+        # Supervisor launches with pad-b promoted to slot 0.
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "slots": {"0": {"key": "pad-b", "connected": True}, "1": {"key": "pad-a", "connected": True}},
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.game_slot("pad-b") == 0)
+        self.assertEqual(self.svc.game_slot("pad-a"), 1)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+
+        # Slot 0 (pad-b) disconnects while paused; pad-a (same hardware!) resumes and takes over slot 0.
+        self.svc.pad_removed(11)
+        self.assertEqual(self.svc.game_slots[0], {"key": "pad-b", "connected": False})
+        made.clear()
+        self.sup.send({"event": "resume_takeover", "key": "pad-a", "token": "t1"})
+        self.until(lambda: self.sup.sent("takeover_done"))
+        done = self.sup.sent("takeover_done")[-1]
+        self.assertTrue(done["swapped"])
+        self.assertFalse(done["recreated"], "identical hardware reuses VirtualPad in-place")
+        self.assertEqual(made, [])
+        self.assertEqual(self.svc.game_slots[0], {"key": "pad-a", "connected": True})
+        self.assertEqual(self.svc.game_slots[1], {"key": "pad-b", "connected": False})
+
+        # Now slot 0 (pad-a) disconnects and a DIFFERENT hardware model (DualSense) takes over: recreates clone!
+        self.svc.pad_removed(10)
+        p2 = ci.Pad(12, None, "pad-ds", "event-ds", "DualSense", 8, True, "playstation")
+        p2.identity = {"vendor": "054c", "product": "0ce6"}
+        self.svc.pad_added(p2)
+        made.clear()
+        self.sup.send({"event": "resume_takeover", "key": "pad-ds", "token": "t2"})
+        self.until(lambda: len(self.sup.sent("takeover_done")) == 2)
+        done2 = self.sup.sent("takeover_done")[-1]
+        self.assertTrue(done2["swapped"])
+        self.assertTrue(done2["recreated"], "different hardware recreates VirtualPad at slot 0")
+        self.assertIn(("made", 0, "event-ds"), made)
+        self.assertEqual(self.svc.game_slots[0], {"key": "pad-ds", "connected": True})
+
+        # Home press from a non-slot-0 pad while paused includes lead_key on resume command.
+        self.svc.pad_removed(12)  # slot 0 absent again
+        p3 = ci.Pad(13, None, "pad-c", "event-c", "Xbox Pad", 8, True, "xbox")
+        self.svc.pad_added(p3)  # lands in slot 2
+        self.tap(13, "home")
+        self.until(lambda: self.sup.sent("resume"))
+        self.assertEqual(self.sup.sent("resume")[-1].get("lead_key"), "pad-c")
+
+    def test_resume_takeover_in_multi_profile_session(self):
+        self.start()
+        p0 = ci.Pad(10, None, "pad-a", None, "Pro Controller", 8, True, "nintendo")
+        p1 = ci.Pad(11, None, "pad-b", None, "Pro Controller", 8, True, "nintendo")
+        self.svc.pad_added(p0)
+        self.svc.pad_added(p1)
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s1",
+            "assigned_slots": {"0": "pad-a", "1": "pad-b"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        # Slot 0 disconnects; already-assigned named P2 (pad-b) cannot steal P1's profile.
+        self.svc.pad_removed(10)
+        self.sup.send({"event": "resume_takeover", "key": "pad-b", "token": "t1", "pad_session": "s1",
+                       "guest_slots": []})
+        self.until(lambda: self.sup.sent("takeover_done"))
+        self.assertFalse(self.sup.sent("takeover_done")[-1]["swapped"])
+        # When P2 (pad-b) is a Guest slot (e.g. 1-profile console with 2 pads), it swaps into slot 0.
+        self.sup.send({"event": "resume_takeover", "key": "pad-b", "token": "t1g", "pad_session": "s1",
+                       "guest_slots": [1]})
+        self.until(lambda: len(self.sup.sent("takeover_done")) == 2)
+        self.assertTrue(self.sup.sent("takeover_done")[-1]["swapped"])
+        self.assertEqual(self.svc.game_slots[0], {"key": "pad-b", "connected": True})
+        self.assertEqual(self.svc.game_slots[1], {"key": "pad-a", "connected": False})
+        # Now slot 0 disconnects again; unassigned new pad (pad-c) takes over absent slot 0 cleanly.
+        self.svc.pad_removed(11)
+        p2 = ci.Pad(12, None, "pad-c", None, "Pro Controller", 8, True, "nintendo")
+        self.svc.pad_added(p2)
+        self.assertIn("pad-c", self.svc.pending_pads)
+        self.sup.send({"event": "resume_takeover", "key": "pad-c", "token": "t2", "pad_session": "s1",
+                       "guest_slots": [1]})
+        self.until(lambda: len(self.sup.sent("takeover_done")) == 3)
+        self.assertTrue(self.sup.sent("takeover_done")[-1]["swapped"])
+        self.assertEqual(self.svc.game_slots[0], {"key": "pad-c", "connected": True})
+        self.assertNotIn("pad-c", self.svc.pending_pads)
+
 
 # ── the real thing, with a uinput pad ──
 

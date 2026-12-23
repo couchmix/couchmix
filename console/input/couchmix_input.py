@@ -89,6 +89,14 @@ Events (service -> every client), one JSON object per line:
       the left (low-frequency) motor, the right trigger the right one, each
       as hard as it's pulled. They stop when the triggers
       are let go and when the test ends.
+  {"event": "pad_idle", "t": T, "key": ..., "slot": 0 | null, "idle_s": 900.0}
+      when a Bluetooth gamepad has had no real user input (buttons, triggers,
+      or deliberate stick movement; ignoring motion sensors and resting stick
+      drift) for --pad-idle-timeout seconds (default 900 s; 0 disables). Never
+      emitted for wired/built-in pads or for the sole active pad while a game
+      is launching or running. Re-emitted every 60 s if it remains untouched.
+      If an idle-marked spare disconnects while another active pad remains in
+      game_slots, pad_lost is suppressed so solo play is not interrupted.
 
 Commands (client -> service), answered {"reply_to": cmd, "ok": ...}:
   {"cmd": "status"}                      -> "state", "supervisor", "slots", "pads", "game_slots"
@@ -131,14 +139,18 @@ To the supervisor ($XDG_RUNTIME_DIR/couchmix.sock): status on connect
 (with "makes_pads": true, so a launch waits for this service's
 pads_ready), set_pads whenever the library's numbering changes, set_pads
 with "later": true for an order set while a game is suspended, home and
-resume, pad_lost (why: silent or removed; slot: the game's, which the
-supervisor's slots never had for a pad that came mid-game) for a pad that
-drops while a game runs, and pads_ready ({"pads": [{"slot", "node",
-"dev"}, ...]}, in slot order, the node where the game's jail finds each
-clone, event<slot>, and its device's [major, minor]) once a launching
-game's clones are made. From it: state, to know who owns
-input and slots, and in the status reply slots and later_slots, an order
-kept for after the game (one set before this service restarted).
+resume (with lead_key when resuming from a non-slot-0 pad), pad_lost (why:
+silent or removed; slot: the game's, which the supervisor's slots never had
+for a pad that came mid-game) for a pad that drops while a game runs,
+pads_ready ({"pads": [{"slot", "node", "dev"}, ...]}, in slot order, the
+node where the game's jail finds each clone, event<slot>, and its device's
+[major, minor]) once a launching game's clones are made, and takeover_done
+in reply to a supervisor resume_takeover event (promoting a resuming pad into
+an absent slot 0, reusing its virtual clone in-place when hardware matches or
+recreating it otherwise). From it: state, to know who owns input and slots
+(including promoted slots on launching), resume_takeover, and in the status
+reply slots and later_slots, an order kept for after the game (one set before
+this service restarted).
 
 Everything is also appended to <results>/input.jsonl with a CLOCK_MONOTONIC
 timestamp, the clock the supervisor, the launcher and the runner use. Past
@@ -185,6 +197,11 @@ REPEAT_DELAY_S = 0.4
 REPEAT_EVERY_S = 0.08
 REPEATS = ("up", "down", "left", "right", "x", "lb", "rb")
 STICK_ON, STICK_OFF = 20000, 12000  # left stick as a d-pad, with hysteresis
+STICK_ACTIVE = STICK_OFF  # deliberate stick deflection for idle tracking
+STICK_MOVE = 6000  # minimum delta while deflected (ignores stuck-stick drift/jitter)
+TRIGGER_ACTIVE = 8000  # deliberate trigger pull for idle tracking
+PAD_IDLE_TIMEOUT_S = 900.0  # 15 minutes untouched before emitting pad_idle (0 disables)
+PAD_IDLE_REEMIT_S = 60.0  # re-emit pad_idle if still connected and untouched
 LOST_AFTER_S = 0.5  # a pad that streams and goes this quiet has dropped
 WATCH_EVERY_S = 0.05  # how often the silence watchdog reads motion sensors
 BATTERY_EVERY_S = 10.0
@@ -437,6 +454,20 @@ def write_sys(path, value):
 def node_key(node, root="/sys/class/input"):
     k = read_sys(f"{root}/{node}/device/uniq") or read_sys(f"{root}/{node}/device/phys")
     return clean_key(k) if k else ""
+
+
+def is_bluetooth_node(node, root="/sys/class/input"):
+    """Whether an input event node's bus is Bluetooth (BUS_BLUETOOTH = 0x0005).
+    Returns None when node is absent or sysfs bustype cannot be read."""
+    if not node:
+        return None
+    bt = read_sys(f"{root}/{node}/device/id/bustype").lower()
+    if not bt:
+        return None
+    try:
+        return int(bt, 16) == 0x0005
+    except ValueError:
+        return None
 
 
 INPUT_PROP_ACCELEROMETER = 0x06
@@ -1055,12 +1086,17 @@ class Pad:
         self.swap_ab = False
         self.buttons = LAYOUT_BUTTONS.get(layout, BUTTONS)  # SDL button -> action
         self.identity = {}  # SDL's type, vendor and product, for the log
+        self.wireless = None  # True=Bluetooth, False=wired/built-in/dev, None=unknown
         self.fd = None  # our own read-only handle on its event node, to wake on
         self.shown = -1  # LED slot, initially unknown (kernel default). None means cleared.
         self.battery = None
         # Its first 30 s: input reports read from its node, and presses,
         # logged at REPORT_CHECKS (Service.check_reports).
         self.added = time.monotonic()
+        self.last_active = self.added
+        self.axis_anchor = [0] * len(PAD_AXES)
+        self.idle = False
+        self.idle_sent_at = None
         self.checks = list(REPORT_CHECKS)
         self.reports = 0
         self.presses = 0
@@ -1083,6 +1119,48 @@ class Pad:
     def position(self, button):
         return 1 - button if self.swap_ab and button in (0, 1) else button
 
+    def hardware_id(self):
+        return (self.identity.get("vendor"), self.identity.get("product"), self.name)
+
+    def touch(self, now):
+        self.last_active = now
+        self.idle = False
+        self.idle_sent_at = None
+
+    def record_activity(self, now, button=None, down=False, axis=None, value=0):
+        """Record deliberate user input (button press, trigger pull, or
+        meaningful stick movement), ignoring resting jitter and stuck drift."""
+        if button is not None:
+            if down:
+                self.touch(now)
+                return True
+            return False
+        if axis is None or not 0 <= axis < len(PAD_AXES):
+            return False
+        name = PAD_AXES[axis]
+        anchor = self.axis_anchor[axis]
+        if name in ("lt", "rt"):
+            if value >= TRIGGER_ACTIVE and (anchor < TRIGGER_ACTIVE or abs(value - anchor) >= STICK_MOVE):
+                self.axis_anchor[axis] = value
+                self.touch(now)
+                return True
+            if value < TRIGGER_DEAD:
+                self.axis_anchor[axis] = 0
+            return False
+        if abs(value) >= STICK_ACTIVE:
+            if abs(anchor) < STICK_ACTIVE or abs(value - anchor) >= STICK_MOVE:
+                self.axis_anchor[axis] = value
+                self.touch(now)
+                return True
+            return False
+        if abs(anchor) >= STICK_ACTIVE and abs(value - anchor) >= STICK_MOVE:
+            self.axis_anchor[axis] = value
+            self.touch(now)
+            return True
+        if abs(value) < STICK_ACTIVE // 2:
+            self.axis_anchor[axis] = 0
+        return False
+
     def state(self):
         return {"event": "pad_state", "key": self.key, "layout": self.layout,
                 "buttons": [PAD_BUTTONS[b] for b in sorted(self.down)],
@@ -1097,6 +1175,7 @@ class DevPad(Pad):
     def __init__(self, slot):
         super().__init__(-slot - 1, None, f"dev-pad-{slot + 1}", None,
                          f"Couchmix Dev Pad {slot + 1}", None, True, "xbox")
+        self.wireless = False
         self.owner = None
 
     def update(self, service, buttons, axes):
@@ -1212,6 +1291,7 @@ class Service:
         self.slots = Slots()
         self.game_slots = {}  # slot -> {"key", "connected"}: the game's numbering, while a game runs
         self.virtual = {}  # slot -> virtualpad.VirtualPad, while a game runs
+        self.virtual_id = {}  # slot -> Pad.hardware_id() of the clone in that slot
         self.gate_new_pads = False
         self.pause_overlay = False
         self.pending_pads = {}
@@ -1392,6 +1472,8 @@ class Service:
                                                       p.has_home))
             elif typ in (S.JOYBUTTONDOWN, S.JOYBUTTONUP):
                 p = self.pads.get(which)
+                if p and typ == S.JOYBUTTONDOWN and b == 1:
+                    p.touch(now)
                 if p and p.guide is not None and a == p.guide:
                     self.pad_moved(p, button=GUIDE, down=b == 1)
                     self.emit(self.actions.button(which, "home", b == 1, time.monotonic()))
@@ -1423,9 +1505,11 @@ class Service:
             if not opened:
                 continue
             gc, name, node, guide, has_home = opened
-            key = (node_key(node, os.path.join(self.args_sys(), "class", "input")) if node else "") or f"sdl-{iid}"
+            sys_input = os.path.join(self.args_sys(), "class", "input")
+            key = (node_key(node, sys_input) if node else "") or f"sdl-{iid}"
             ctype, vendor, product = self.sdl.identity(gc)
             p = Pad(iid, gc, key, node, name, guide, has_home, layout_of(ctype, vendor, product, name))
+            p.wireless = is_bluetooth_node(node, sys_input)
             if node and p.layout == "nintendo":
                 p.swap_ab = self.sdl.switch_ab_reversed(gc, node)
             p.identity = {"type": ctype, "vendor": f"{vendor:04x}", "product": f"{product:04x}"}
@@ -1482,7 +1566,7 @@ class Service:
                 self.log("pad_test", key=p.key, gone=True)
                 self.publish({"event": "pad_state", "key": p.key, "gone": True}, testers)
             self.watch.forget(p.key)
-            if self.state == "running" and (not self.gate_new_pads or self.game_slot(p.key) is not None):
+            if self.should_report_pad_lost(p.key, pad=p):
                 self.to_sup(cmd="pad_lost", key=p.key, why="removed", slot=self.game_slot(p.key))
             if self.state in GAME_OWNS_SLOTS:
                 self.game_pad_removed(p.key)
@@ -1516,6 +1600,7 @@ class Service:
             self.log("virtual_pad", slot=slot, error=str(e))
             return None
         self.virtual[slot] = vp
+        self.virtual_id[slot] = p.hardware_id()
         if isinstance(p, DevPad):  # no motors on a synthetic pad
             vp.publish()
             return vp
@@ -1526,13 +1611,20 @@ class Service:
         self.log("virtual_pad", slot=slot, key=p.key, of=p.node, node=vp.node, published=vp.publish())
         return vp
 
+    def close_virtual_slot(self, slot):
+        vp = self.virtual.pop(slot, None)
+        self.virtual_id.pop(slot, None)
+        if vp is None:
+            return
+        if self.ff:
+            self.ff.remove(vp)
+        vp.close()
+        self.log("virtual_pad", slot=slot, gone=True)
+
     def drop_virtual(self):
-        for slot, vp in list(sorted(self.virtual.items())):
-            self.virtual.pop(slot, None)
-            if self.ff:
-                self.ff.remove(vp)
-            vp.close()
-            self.log("virtual_pad", slot=slot, gone=True)
+        for slot in list(sorted(self.virtual)):
+            self.close_virtual_slot(slot)
+        self.virtual_id.clear()
 
     def start_session(self, msg):
         """Keep the game's numbering, even across input-service restarts.
@@ -1577,12 +1669,76 @@ class Service:
         self.to_sup(cmd="pad_accepted", pad_session=self.pad_session, key=key, slot=slot,
                     node=vp.path if vp else None, dev=list(vp.dev) if vp and vp.dev else None)
 
-    def game_started(self):
-        """A game launches: the library's numbering is its, and each
-        slot's virtual pad is made, in slot order (the order the game's SDL
-        numbers them in)."""
+    def game_started(self, slots=None):
+        """A game launches: the library's numbering (or the supervisor's
+        promoted order) is its, and each slot's virtual pad is made, in slot
+        order (the order the game's SDL numbers them in)."""
+        if isinstance(slots, dict) and slots:
+            theirs = {int(s): v["key"] for s, v in slots.items()
+                      if isinstance(v, dict) and isinstance(v.get("key"), str) and v["key"]
+                      and str(s).isdigit() and 0 <= int(s) < self.slots.max}
+            if theirs:
+                self.slots.adopt(theirs, self.connected_keys())
         self.game_slots = {s: {"key": k, "connected": True} for s, k in self.slots.by_slot.items()}
+        self.show_leds()
         self.make_clones()
+
+    def resume_takeover(self, msg):
+        """When resuming a paused game whose slot 0 controller is absent, let
+        the connected controller that asked to resume take over slot 0."""
+        key = msg.get("key")
+        token = msg.get("token")
+
+        def reply(swapped=False, **extra):
+            self.to_sup(cmd="takeover_done", token=token, swapped=swapped, **extra)
+
+        if self.state != "paused":
+            return reply(False)
+        if self.gate_new_pads and msg.get("pad_session") != self.pad_session:
+            return reply(False)
+        p = self.pad_of(key)
+        s0 = self.game_slots.get(0)
+        if p is None or s0 is None or s0.get("connected"):
+            return reply(False)
+        old_key = s0.get("key")
+        old_slot = self.game_slot(key)
+        if self.gate_new_pads:
+            guest_slots = set(msg.get("guest_slots") or ())
+            if old_slot is not None:
+                if old_slot not in guest_slots:
+                    return reply(False)  # don't steal P1's profile from another named player
+                self.game_slots[old_slot] = {"key": old_key, "connected": False}
+            else:
+                self.pending_pads.pop(key, None)
+            self.game_slots[0] = {"key": key, "connected": True}
+        else:
+            if old_slot is not None:
+                self.game_slots[old_slot] = {"key": old_key, "connected": False}
+            self.game_slots[0] = {"key": key, "connected": True}
+        old_hw0 = self.virtual_id.get(0)
+        same_hw = 0 in self.virtual and old_hw0 == p.hardware_id()
+        recreated = False
+        vp = self.virtual.get(0)
+        if same_hw:
+            vp.zero()
+            if old_slot is not None and old_slot in self.virtual:
+                self.virtual[old_slot].zero()
+        else:
+            if 0 in self.virtual:
+                self.close_virtual_slot(0)
+            if old_slot is not None and old_slot in self.virtual:
+                if self.virtual_id.get(old_slot) != old_hw0:
+                    self.close_virtual_slot(old_slot)
+                else:
+                    self.virtual[old_slot].zero()
+            vp = self.make_virtual(0, p)
+            recreated = vp is not None
+        self.show_leds()
+        self.publish_pads()
+        self.log("resume_takeover", key=key, old_key=old_key, old_slot=old_slot, recreated=recreated)
+        reply(True, slot=0, key=key, old_key=old_key, old_slot=old_slot, recreated=recreated,
+              node=vp.path if recreated and vp else None,
+              dev=list(vp.dev) if recreated and vp and vp.dev else None)
 
     def release_game_slots(self):
         """Keep the game's numbering for the pads still here, or the
@@ -1688,18 +1844,22 @@ class Service:
         self.pump_at = sorted(set(self.pump_at + [now + d for d in HOTPLUG_PUMPS]))
 
     # ── pad tests ──
-    def pad_moved(self, p, button=None, down=False, axis=None, value=0):
-        """Keep what's held and the axes for a pad test (test_pad). It goes
-        out from send_states, at most every TEST_EVERY_S."""
+    def pad_moved(self, p, button=None, down=False, axis=None, value=0, now=None):
+        """Keep what's held and the axes for a pad test (test_pad), and track
+        deliberate user input for per-pad idle timeouts. Snapshots go out from
+        send_states, at most every TEST_EVERY_S."""
+        t = time.monotonic() if now is None else now
         if button is not None and button < len(PAD_BUTTONS):
             changed = (button in p.down) != down
             if down:
                 p.down.add(button)
             else:
                 p.down.discard(button)
+            p.record_activity(t, button=button, down=down)
         elif axis is not None and axis < len(PAD_AXES):
             changed = p.axes[axis] != value
             p.axes[axis] = value
+            p.record_activity(t, axis=axis, value=value)
         else:
             return
         if changed and p.key in self.testing.values():
@@ -1916,7 +2076,8 @@ class Service:
             kept = "asleep" if self.asleep else "pad_test" if self.testing else None
         if kept:
             sent = None
-        if sent and not self.to_sup(cmd=sent, t=t):
+        if sent and not self.to_sup(cmd=sent, t=t,
+                                    **({"lead_key": key} if sent == "resume" and key and slot != 0 else {})):
             sent = None
         self.log("home_press", key=key, slot=slot, via=via, state=self.state, sent=sent,
                  took=time.monotonic() - t, **({"kept": kept} if kept else {}))
@@ -1968,6 +2129,8 @@ class Service:
                                   or bool(msg.get("waiting_for_pads")))
         if ev == "accept_pad":
             self.accept_pad(msg)
+        elif ev == "resume_takeover":
+            self.resume_takeover(msg)
         elif msg.get("reply_to") == "status" and msg.get("ok"):
             self.state = msg.get("state")
             if self.state in GAME_OWNS_INPUT:
@@ -2033,7 +2196,7 @@ class Service:
                 if msg.get("gate_new_pads"):
                     self.start_session(msg)
                 else:
-                    self.game_started()
+                    self.game_started(msg.get("slots"))
             elif self.state in GAME_OWNS_INPUT and self.ordered:
                 self.show_leds()  # resumed: the game's numbering on the LEDs again
             self.publish_pads()
@@ -2208,9 +2371,76 @@ class Service:
             due += [p.state_sent + TEST_EVERY_S for p in self.pads.values() if p.state_due]
         if (d := self.motors_due()) is not None:
             due.append(d)
+        if (d := self.idle_due()) is not None:
+            due.append(d)
         if not self.sup:
             due.append(self.sup_tried + SUP_RETRY_S)
         return min(due)
+
+    def pad_idle_timeout(self):
+        return float(getattr(self.args, "pad_idle_timeout", PAD_IDLE_TIMEOUT_S))
+
+    def idle_eligible(self, p):
+        """Whether p may trigger pad_idle. Wired/built-in pads and tested pads
+        never do; during a running game the sole active pad never does either."""
+        if p.wireless is False or p.key in self.testing.values():
+            return False
+        if self.state in GAME_OWNS_INPUT:
+            return any(q.key != p.key and not q.idle and q.key not in self.watch.lost
+                       for q in self.pads.values())
+        return True
+
+    def idle_due(self):
+        timeout = self.pad_idle_timeout()
+        if timeout <= 0:
+            return None
+        due = []
+        for p in self.pads.values():
+            if not self.idle_eligible(p):
+                continue
+            due.append(p.idle_sent_at + PAD_IDLE_REEMIT_S if p.idle_sent_at is not None
+                       else p.last_active + timeout)
+        return min(due) if due else None
+
+    def check_idle(self, now):
+        timeout = self.pad_idle_timeout()
+        if timeout <= 0:
+            return
+        # Unassigned spares first, then highest slot down, so if multiple pads
+        # time out together during a running game slot 0 stays connected.
+        ordered = sorted(
+            self.pads.values(),
+            key=lambda p: (self.slot_of(p.key) is None,
+                           self.slot_of(p.key) if self.slot_of(p.key) is not None else -1),
+            reverse=True,
+        )
+        for p in ordered:
+            if not self.idle_eligible(p):
+                continue
+            if now - p.last_active < timeout:
+                continue
+            if p.idle_sent_at is not None and now - p.idle_sent_at < PAD_IDLE_REEMIT_S:
+                continue
+            p.idle = True
+            p.idle_sent_at = now
+            slot = self.slot_of(p.key)
+            idle_s = round(now - p.last_active, 1)
+            self.log("pad_idle", key=p.key, slot=slot, idle_s=idle_s, state=self.state)
+            self.publish({"event": "pad_idle", "key": p.key, "slot": slot, "idle_s": idle_s})
+
+    def should_report_pad_lost(self, key, pad=None):
+        """Whether losing key should pause the running game. Suppresses
+        pad_lost for a spare pad we marked idle while another active pad stays."""
+        if self.state != "running":
+            return False
+        if self.gate_new_pads and self.game_slot(key) is None:
+            return False
+        p = pad if pad is not None else self.pad_of(key)
+        if p is not None and p.idle:
+            if any(v["connected"] and v["key"] != key and v["key"] not in self.watch.lost
+                   for v in self.game_slots.values()):
+                return False
+        return True
 
     def check_reports(self, now):
         """A new pad's input so far, at 5, 10 and 30 s: one that connected
@@ -2275,6 +2505,7 @@ class Service:
         if self.watch.active() and now - self.watched >= self.watch.every:
             self.watched = now
             self.check_silence(now)
+        self.check_idle(now)
         if any(p.checks and now - p.added >= p.checks[0] for p in self.pads.values()):
             self.check_reports(now)
         if self.pads and now - self.batteries_read >= BATTERY_EVERY_S:
@@ -2293,7 +2524,7 @@ class Service:
         lost, back = self.watch.poll(now)
         for key in lost:
             self.log("pad_silent", key=key, state=self.state)
-            if self.state == "running" and (not self.gate_new_pads or self.game_slot(key) is not None):
+            if self.should_report_pad_lost(key):
                 self.to_sup(cmd="pad_lost", key=key, why="silent", t=now, slot=self.game_slot(key))
         for key in back:
             self.log("pad_back", key=key)
@@ -2431,6 +2662,8 @@ def parse_args(argv=None, environ=None):
     p.add_argument("--results", default=os.path.expanduser("~/couchmix/results"))
     p.add_argument("--pads-dir", default=virtualpad.PADS_DIR,
                    help="where a game's jail finds its virtual pads' nodes (made here as root, else by udev)")
+    p.add_argument("--pad-idle-timeout", type=float, default=PAD_IDLE_TIMEOUT_S,
+                   help="seconds of inactivity before emitting pad_idle for a wireless pad (0 disables)")
     return p.parse_args(argv)
 
 

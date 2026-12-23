@@ -213,7 +213,7 @@ class TimeZone(Driver, unittest.TestCase):
     def to_section(self):
         la = self.la
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
         self.tap("down", [s for s, _ in la.sections()].index("system"))

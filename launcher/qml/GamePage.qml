@@ -322,7 +322,7 @@ Fader {
 
     Item {
         id: footer
-        visible: page.managing
+        visible: page.managing && !root.bottomToast
         x: page.contentX
         y: surface.contentBottom - height
         width: page.endX - x

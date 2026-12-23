@@ -120,7 +120,7 @@ class Screens(Driver, unittest.TestCase):
     def open_settings(self):
         la = self.la
         self.tap("up")
-        self.tap("right", 4)
+        self.tap("right", 5)
         self.tap("a")
         self.assertEqual(la.screen, "settings")
         self.assertTrue(self.pump(lambda: la.storage and la.storage.get("total") and la.sys_info))
@@ -310,16 +310,18 @@ class Screens(Driver, unittest.TestCase):
         self.tap("down")
         self.tap("a")
         self.assertEqual(la.screen, "order")
-        self.assertFalse(self.item("orderDone").isVisible(), "no Done until every pad has pressed")
+        self.assertFalse(self.item("orderDone").isVisible(), "no Done until a pad has pressed")
         self.both("order", lambda m: (self.on_screen("orderPage"), self.readable("orderPage"),
                                       self.fits_under_the_bar("orderPage")))
         self.input({"event": "press", "action": "confirm", "slot": 1, "key": xbox["key"], "repeat": False})
         self.assertEqual([(r["label"], r["player"], r["status"]) for r in self.backend.views["order"]["pads"]],
                          [("Xbox 360 Controller", "Player 1", ""), ("Pro Controller", "Player 2", "Press A")])
         self.both("order-one-pressed", lambda m: self.readable("orderPage"))
-        self.assertFalse(self.item("orderDone").isVisible())
+        self.assertTrue(self.item("orderDone").isVisible(), "early Start Done appears once 1 pad confirms")
+        self.assertFalse(self.item("orderDone").property("focused"))
         self.input({"event": "press", "action": "confirm", "slot": 0, "key": PRO.lower(), "repeat": False})
         self.assertTrue(self.item("orderDone").isVisible(), "every pad has pressed: Done")
+        self.assertTrue(self.item("orderDone").property("focused"))
         self.both("order-done", lambda m: self.readable("orderPage"))
         self.tap("b")
         self.assertEqual((la.screen, la.pane_key), ("settings", ("order",)))
@@ -341,8 +343,8 @@ class Screens(Driver, unittest.TestCase):
         self.to_section("controllers")
         self.tap("a")
         self.tap("down", 2)
-        self.tap("a")  # Test and Forget
-        self.tap("down")
+        self.tap("a")  # Test, Disconnect and Forget
+        self.tap("down", 2)
         self.tap("a")
         self.assertEqual(self.backend.views["dialog"]["title"], "Forget Pro Controller?")
         self.assertEqual(self.backend.views["dialog"]["focus"], "no")
@@ -639,7 +641,7 @@ class Screens(Driver, unittest.TestCase):
         self.tap("down", 2)  # the Pro Controller
         self.tap("a")
         v = self.backend.views["picker"]
-        self.assertEqual((v["title"], [r["label"] for r in v["rows"]]), ("Pro Controller", ["Test", "Forget"]))
+        self.assertEqual((v["title"], [r["label"] for r in v["rows"]]), ("Pro Controller", ["Test", "Disconnect", "Forget"]))
         self.both("settings-pad-menu", lambda m: (self.inside("picker"), self.readable("picker")))
         self.tap("a")
         self.assertEqual(la.screen, "padtest")
