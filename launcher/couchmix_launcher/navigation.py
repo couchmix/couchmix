@@ -1,8 +1,8 @@
-"""Home shelves, Library filters and Search navigation for the launcher."""
+"""Home shelves, header tab navigation and Search for the launcher."""
 from collections import OrderedDict
 
-from . import itch_ui, library_ui as lib, osk
-from .console import PAD_LABELS, Console, dicts
+from . import itch_ui, osk
+from .console import Console, dicts
 
 TABS = ("home", "library", "search", "avatar", "gear")
 SEARCH_PLACEHOLDER = "Search catalog or enter owner/repo"
@@ -372,28 +372,8 @@ class LauncherMenus(Console):
         return [self.tile(key, self.with_cover(rec, request=covers_visible)) for key, rec in entries]
 
     def shelf_hint(self, title, entry, card):
-        """Describe what confirm and Start do on this shelf for the active pad."""
-        key, rec = entry
-        name = card["name"]
-        layout = self.pad_layout()
-        hint = {"button": self.glyph("A", layout), "label": name}
-        if key[0] == "all":
-            hint["label"] = "Open library"
-        elif key[0] == "game":
-            if title == "Discover":
-                verb = "View"
-            elif key == self.paused_key() and not self.resume_locked:
-                if self.quitting():
-                    return {}
-                verb = "Resume"
-            elif lib.state_of(rec, self.downloads.get(key[1])) == "installed" and key[1] not in self.blocked:
-                verb = "Play"
-            else:
-                verb = "View"
-            hint["label"] = f"{verb} {name}"
-            if self.screen == "home" and self.option_items(key):
-                hint["options"] = PAD_LABELS.get(layout, PAD_LABELS["xbox"])["start"]
-        return hint
+        """Describe what confirm, X (Close) and Start (Game info) do on this shelf."""
+        return self.tile_hint(entry, card["name"], allow_info=title != "Discover")
 
     def home_view(self):
         # Save the selected place once the library has restored it.
@@ -477,12 +457,17 @@ class LauncherMenus(Console):
         items = self.entries(self.shelf)
         if action in ("left", "right"):
             self.item_index = max(0, min(len(items) - 1, self.item_index + (1 if action == "right" else -1)))
+        elif action == "x" and not search and items and self.collections()[self.shelf][0] != "Discover":
+            key, _ = items[min(self.item_index, len(items) - 1)]
+            if self.can_close(key):
+                self.ask_close("shelves")
         elif action in ("confirm", "start") and items:
             key, rec = items[min(self.item_index, len(items) - 1)]
-            if action == "confirm" and self.screen == "shelves" and self.collections()[self.shelf][0] != "Discover":
-                self.choose(key)
+            if search or action == "start" or self.collections()[self.shelf][0] == "Discover":
+                if key[0] == "game":
+                    self.open_game(key[1], catalog_identity=rec.get("catalog_identity"))
             else:
-                self.open_game(key[1], catalog_identity=rec.get("catalog_identity"))
+                self.choose(key)
         elif search and action == "up":
             self.search_field = True
         elif search and action == "back" and self.search_keys.text:

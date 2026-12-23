@@ -402,8 +402,10 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         inst_status = c.page_status_view()
         self.assertEqual(inst_status["tone"], "bad")
         self.assertIn("graphics hardware", inst_status["status"])
-        self.assertIn("An update is available in Details.", inst_status["status"])
+        self.assertIn("An update is available.", inst_status["status"])
         self.assertNotIn("Play", inst_page["actions"])
+        self.assertIn("Update", inst_page["actions"])
+        self.assertIn("Uninstall", inst_page["actions"])
         c.page_details = True
         self.assertIn("Update available (v2.0.0).", c.page_status_view()["detail"])
         inst_details = c.page_view()
@@ -443,7 +445,7 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertIn("This game ran slowly last time. Try Performance mode.", page["hardwareNote"])
         self.assertEqual(page["hardwareTone"], "dim")
         self.assertIn({"label": "Performance mode", "value": "Off"}, page["facts"])
-        self.assertEqual(page["actions"], ["Play", "Details"])
+        self.assertEqual(page["actions"], ["Play", "Details", "Uninstall"])
 
         # Performance mode toggle lives in Details alongside Internet and storage controls.
         c.page_details = True

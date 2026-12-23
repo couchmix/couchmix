@@ -167,14 +167,15 @@ class AllGames(Base, unittest.TestCase):
         self.assertLess(focused[3], peek_top, "pulse stays above the next row")
         self.assertGreaterEqual(min(round(b[1]) for it, b in self.drawn(self.item("allView"))), round(view[1]))
         self.shot("all-games-scrolled")
+        target = la.all_items()[la.all_index()][0][1]
         self.tap("start")
-        self.assertEqual(self.backend.views["options"]["on"], "all")
-        self.both("all-games-options-scrolled")
+        self.assertEqual((la.screen, la.page), ("game", target))
         self.tap("b")
+        self.assertEqual((la.screen, self.backend.views["allGames"]["row"]), ("all", 1))
         self.tap("up", 2)
         self.assertEqual(self.backend.views["allGames"]["row"], 0)
 
-    def test_large_library_virtualizes_delegates_and_sorts_cleanly(self):
+    def test_large_library_virtualizes_delegates_and_reorders_cleanly(self):
         la = self.start()
         self.more_games(60)
         self.assertTrue(self.pump(lambda: len(la.all_items()) >= 60))
@@ -184,32 +185,34 @@ class AllGames(Base, unittest.TestCase):
         instantiated = self.under("allView", "allTile")
         self.assertLess(len(instantiated), 40)
         self.assertGreaterEqual(len(self.tiles()), 3 * console.COLS)
-        self.tap("y")  # A-Z sort
+        reordered = list(reversed(la.games))
+        self.backend.wrap(la.on_sup)({"reply_to": "library", "ok": True, "games": reordered})
         self.draw()
-        self.assertEqual(self.backend.views["allGames"]["sort"], "A–Z")
         self.assertLess(len(self.under("allView", "allTile")), 40)
-        self.tap("x")  # Installed filter
-        self.draw()
-        self.assertEqual(self.backend.views["allGames"]["filter"], "Installed")
         self.assertTrue(any(t.property("focused") for t, _ in self.tiles()))
 
-    def test_options_beside_its_tile_inside_the_margins(self):
+    def test_library_hints_and_start_open_game_info(self):
         la = self.start()
         la.open_all()
-        for i, (key, _) in enumerate(la.all_items()[:console.COLS]):
-            la.all_key, la.all_idx = key, i
-            self.tap("start")
+        for width, height in ((1280, 720), (1920, 1080)):
+            self.view.resize(width, height)
             self.draw()
-            menu = self.box(self.item("allOptions"))
-            tile = next(b for t, b in self.tiles() if t.property("focused"))
-            self.assertTrue(menu[0] >= 120 and menu[2] <= 1800, f"column {i}: the menu at {menu}")
-            self.assertTrue(menu[0] >= tile[2] + 39 or menu[2] <= tile[0] - 39,
-                            f"column {i}: the menu at {menu} over its tile at {tile}")
-            self.assertLessEqual(menu[3], 976, f"column {i}: the menu at {menu}")
-            if i == 3:
-                self.both("all-games-options-left")
-            self.tap("b")
-            self.assertEqual(self.backend.views["options"], {})
+            self.assertTrue(self.item("libraryHints").isVisible())
+            self.on_screen("libraryHints", (width, height))
+            self.assertLess(self.box(self.item("allView"))[3], self.box(self.item("libraryHints"))[1])
+        first_gid = la.all_items()[0][0][1]
+        self.assertEqual(la.all_view()["hint"]["info"], "+")
+        self.tap("start")
+        self.assertEqual((la.screen, la.page), ("game", first_gid))
+        self.tap("b")
+        self.assertEqual((la.screen, la.all_index()), ("all", 0))
+        # Add owner/repo hides Game info shortcut and ignores Start.
+        la.all_key = ("repo",)
+        self.backend.refresh()
+        self.draw()
+        self.assertEqual(la.all_view()["hint"], {"button": "A", "label": "Add owner/repo"})
+        self.tap("start")
+        self.assertEqual((la.screen, la.page), ("all", None))
 
     def test_badges(self):
         """Active downloads have an icon-only badge, including before the size is known."""
@@ -307,11 +310,14 @@ class GameInfo(Base, unittest.TestCase):
         self.open("Comet Dash")
         self.assertTrue(self.pump(lambda: la.page_support))
         self.assertEqual(la.page_actions(), [("Play", "play"), ("Details", "details"),
-                                             ("Support developer", "support")])
+                                             ("Support developer", "support"), ("Uninstall", "remove")])
         self.assertEqual(la.page_index(), 0)
         self.draw()
         self.assertFalse(self.item("repoQr").isVisible())
         self.on_screen("buttons")
+        for label in self.under("buttons", "pageActionLabel")[2:]:
+            self.assertEqual(label.property("font").pixelSize(), 32)
+            self.assertFalse(label.property("truncated"))
         self.both("game-info-support")
         width = self.item("buttons").width()
         self.tap_to("Support developer")
@@ -368,7 +374,7 @@ class GameInfo(Base, unittest.TestCase):
         for width, height in ((1280, 720), (1920, 1080)):
             self.view.resize(width, height)
             self.draw()
-            self.assertEqual(la.page_view()["actions"], ["Play", "Details"])
+            self.assertEqual(la.page_view()["actions"], ["Play", "Details", "Uninstall"])
             self.assertFalse(self.item("repoQr").isVisible())
             self.assertFalse(self.item("pageSubtitle").isVisible())
             self.assertFalse(self.item("details").isVisible())
@@ -382,8 +388,12 @@ class GameInfo(Base, unittest.TestCase):
             self.assertGreater(cover.property("paintedWidth"), width * .40)
             self.assertLess(self.box(cover)[2], self.box(self.item("pageName"))[0])
             self.assertLess(self.box(self.item("gameDescription"))[3], self.box(self.item("buttons"))[1])
-            first, second = self.under("buttons", "pageButton")
+            first, second, third = self.under("buttons", "pageButton")[:3]
             self.assertLess(self.box(first)[2], self.box(second)[0])
+            self.assertAlmostEqual(self.box(third)[0], self.box(self.item("buttons"))[0], delta=1)
+            self.assertGreater(self.box(third)[1], self.box(first)[3])
+            third_label = self.under("buttons", "pageActionLabel")[2]
+            self.assertLess(self.box(third_label)[0], (self.box(third)[0] + self.box(third)[2]) / 2)
             self.open_details()
             self.draw()
             self.assertTrue(self.item("details").isVisible())
@@ -516,7 +526,8 @@ class GameInfo(Base, unittest.TestCase):
             values = [f["value"] for f in v["facts"]]
             self.assertFalse({"Creator", "Description", "Details"} & {f["label"] for f in v["facts"]}, name)
             self.assertFalse({lib.NOT_PROVIDED, lib.NOT_KNOWN} & set(values), name)
-            self.assertNotIn("Uninstall", v["actions"], name)
+            if la.page_rec["state"] in ("installed", "unplayable"):
+                self.assertIn("Uninstall", v["actions"], name)
             self.on_screen("about")
             self.on_screen("buttons")
             self.both("game-info-" + name.split()[0].lower())
@@ -533,7 +544,7 @@ class GameInfo(Base, unittest.TestCase):
             self.both("game-details-" + name.split()[0].lower())
             la.close_game()
         self.open("Probe")
-        self.assertEqual(self.backend.views["page"]["actions"], ["Play", "Details"])
+        self.assertEqual(self.backend.views["page"]["actions"], ["Play", "Details", "Uninstall"])
         self.open_details()
         self.assertEqual(self.backend.views["page"]["actions"],
                          ["Check for update", "Block internet", "Clear save data", "Uninstall"])
@@ -565,7 +576,7 @@ class GameInfo(Base, unittest.TestCase):
         la = self.start()
         self.open("Blocks Party")
         self.assertEqual(la.page_actions()[0][0], "Play")
-        self.tap("down")
+        self.tap("right")
         self.draw()
         buttons = self.under("buttons", "pageButton")
         self.assertEqual([i for i, button in enumerate(buttons) if button.property("focused")], [1])
@@ -594,13 +605,17 @@ class GameInfo(Base, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.state == "running" and self.backend.frozen_))
         self.tap("home")
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.backend.look_ == "content"))
+        self.assertEqual(la.home_view()["browse"]["hint"],
+                         {"button": "A", "label": "Resume Probe", "close": "X", "info": "+"})
         self.tap("start")
-        self.tap("down")
-        self.tap("a")  # Game info
         self.assertEqual((la.screen, la.page), ("game", gid))
-        self.assertEqual(la.page_actions()[0], ("Resume", "resume"))
-        self.assertEqual(self.backend.views["pageStatus"]["icon"], "pause")
+        self.assertEqual(la.page_actions(), [("Resume", "resume"), ("Details", "details"), ("Close game", "close")])
+        self.draw()
+        self.assertFalse(self.item("pageState").isVisible())
         self.both("game-info-suspended")
+        self.tap("x")
+        self.assertEqual(self.backend.views["dialog"]["title"], "Close Probe?")
+        self.tap("b")
         self.tap("a")  # Resume
         self.assertTrue(self.pump(lambda: la.state == "running"))
         self.fake_call({"cmd": "quit"})

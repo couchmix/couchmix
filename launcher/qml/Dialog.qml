@@ -1,7 +1,5 @@
-// A question over everything: the screen
-// under the ground's scrim, as behind the Options menu, and a raised panel
-// in the middle with the question, a muted line on what it means, and its
-// two buttons. Used for library actions, controller requests, system
+// A raised panel over a dimmed screen with a question, a muted line
+// on what it means, and two buttons. Used for library actions, controller requests, system
 // settings and a computer asking to pair (its name, where it asked from
 // and the code, big, over the line).
 //

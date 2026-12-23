@@ -615,11 +615,10 @@ class SettingsScreen(SystemBase):
         self.press("right")
         self.assertEqual(self.focused(), "Manage games")
         self.press("confirm")
-        self.assertEqual((c.screen, c.library_filter), ("all", "Installed"))
+        self.assertEqual(c.screen, "all")
         self.press("up", "down")  # visiting the Library tab preserves the return path
         self.press("back")
         self.assertEqual((c.screen, c.section(), self.focused()), ("settings", "storage", "Manage games"))
-        self.assertEqual(c.library_filter, "All games")
         self.assertEqual(self.sup.cmds()[-1], "storage")
         self.press("back", "back")
         self.assertEqual((c.bar, c.browsing_tabs), ("gear", True))
@@ -1349,7 +1348,7 @@ class Place(Base):
 
     def test_game_info_keeps_its_game_s_place(self):
         c = self.connect(games=self.many())
-        self.press("right", "start", "confirm")  # Game info
+        self.press("right", "start")  # Game info
         self.assertEqual(c.screen, "game")
         c.home_view()
         self.advance(PLACE_SAVE_S)

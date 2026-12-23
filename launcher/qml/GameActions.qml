@@ -10,8 +10,14 @@ Item {
     readonly property bool overview: !info.details
     readonly property real gap: (overview ? 24 : 8) * u
     readonly property int rows: Math.ceil(actions.length / 2)
-    readonly property real mainHeight: (rows > 1 ? 82 : 96) * u
-    implicitHeight: rows * mainHeight + Math.max(0, rows - 1) * gap
+    readonly property real primaryHeight: (rows > 1 ? 84 : 96) * u
+    readonly property real secondaryHeight: 68 * u
+    readonly property real primaryGap: 20 * u
+    readonly property real secondaryGap: 8 * u
+    readonly property int secondaryRows: Math.max(0, rows - 1)
+    implicitHeight: rows === 0 ? 0
+        : rows === 1 ? primaryHeight
+        : primaryHeight + primaryGap + secondaryRows * secondaryHeight + (secondaryRows - 1) * secondaryGap
     // At least 60 px per action, even with every storage control and a
     // multi-line warning. Leave the next action in view as focus moves.
     readonly property int capacity: overview ? actions.length : Math.max(1, Math.floor((height + gap) / (60 * u + gap)))
@@ -19,12 +25,15 @@ Item {
     readonly property int first: Math.max(0, Math.min(actions.length - capacity,
         current - Math.floor(capacity / 2)))
     readonly property int count: Math.min(capacity, actions.length)
-    readonly property real rowH: overview ? mainHeight : Math.min(80 * u, (height + gap) / Math.max(1, count) - gap)
+    readonly property real rowH: overview ? primaryHeight : Math.min(80 * u, (height + gap) / Math.max(1, count) - gap)
     readonly property string refresh: "M20 10a8 8 0 0 0-14-3l-2 3M4 5v5h5M4 14a8 8 0 0 0 14 3l2-3M20 19v-5h-5"
     readonly property string erase: "M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"
     readonly property var icons: ({
         play: "M6 4.8a.8.8 0 0 1 1.2-.7l12.3 7.2a.8.8 0 0 1 0 1.4L7.2 19.9A.8.8 0 0 1 6 19.2z",
         resume: "M4 5l11 7-11 7zM19 5v14",
+        close: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM9 9l6 6M15 9l-6 6",
+        allow: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3zM9 12l2 2 4-4",
+        report: Theme.icons.bad,
         details: "M4 6h16M4 12h16M4 18h16M8 4v4M16 10v4M10 16v4",
         support: "M12 20S2.5 14.2 2.5 8.7a5 5 0 0 1 9.5-2.2 5 5 0 0 1 9.5 2.2C21.5 14.2 12 20 12 20z",
         set_internet: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3C7 8 7 16 12 21 17 16 17 8 12 3",
@@ -64,44 +73,49 @@ Item {
             id: button
             required property int index
             readonly property string command: list.commands[index] || ""
+            readonly property bool primary: list.overview && index < 2
+            readonly property bool secondary: list.overview && index >= 2
+            readonly property int gridRow: Math.floor(index / 2)
             objectName: "pageButton"
             width: list.overview ? (list.width - list.gap) / 2 : list.width
-            height: list.rowH
+            height: primary ? list.primaryHeight : secondary ? list.secondaryHeight : list.rowH
             visible: index >= list.first && index < list.first + list.count
             x: list.overview ? (index % 2) * (width + list.gap) : 0
-            y: (list.overview ? Math.floor(index / 2) : index - list.first) * (height + list.gap)
-            radius: (list.overview ? 24 : 18) * list.u
-            focusOriginX: list.overview ? width / 2 : 78 * list.u
+            y: !list.overview ? (index - list.first) * (list.rowH + list.gap)
+               : primary ? 0
+               : list.primaryHeight + list.primaryGap + (gridRow - 1) * (list.secondaryHeight + list.secondaryGap)
+            radius: (primary ? 24 : 18) * list.u
+            focusOriginX: primary ? width / 2 : secondary ? 72 * list.u : 78 * list.u
             focused: index === list.current && !root.modalOpen
-            fill: focused ? Theme.accent : list.overview && index < 2 ? Theme.raised2 : "transparent"
+            fill: focused ? Theme.accent : primary ? Theme.raised2 : "transparent"
             Accessible.role: Accessible.Button
             Accessible.name: label.text
             Accessible.focused: focused
 
             Icon {
-                x: list.overview ? (parent.width - label.contentWidth - 52 * list.u) / 2 : 24 * list.u
+                x: button.primary ? (parent.width - label.contentWidth - 52 * list.u) / 2 : 24 * list.u
                 anchors.verticalCenter: parent.verticalCenter
-                width: (list.overview ? 38 : 34) * list.u
+                width: (button.primary ? 38 : button.secondary ? 32 : 34) * list.u
                 height: width
                 path: list.icons[button.command] || Theme.icons.chevron
-                color: button.focused || list.overview ? button.labelColor : Theme.muted
+                color: button.focused || button.primary ? button.labelColor : Theme.muted
                 stroke: 1.9
             }
             Text {
                 id: label
                 objectName: "pageActionLabel"
-                x: list.overview ? 67 * list.u : button.focusOriginX
-                width: parent.width - (list.overview ? 82 : 98) * list.u
+                x: button.primary ? 67 * list.u : button.focusOriginX
+                width: parent.width - (button.primary ? 82 : button.secondary ? 92 : 98) * list.u
                 height: parent.height
                 verticalAlignment: Text.AlignVCenter
                 textFormat: Text.PlainText
                 text: list.actions[button.index] || ""
-                color: button.labelColor
+                color: button.focused || !button.secondary ? button.labelColor : Theme.muted
                 font.family: Theme.sans
                 font.weight: button.index === 0 ? Theme.bold : Theme.semibold
-                font.pixelSize: (list.overview && button.index < 2 ? 36 : 30) * list.u
+                font.pixelSize: (button.primary ? 36 : button.secondary ? 32 : 30) * list.u
                 wrapMode: list.overview ? Text.WordWrap : Text.NoWrap
-                horizontalAlignment: list.overview ? Text.AlignHCenter : Text.AlignLeft
+                horizontalAlignment: button.primary ? Text.AlignHCenter : Text.AlignLeft
                 maximumLineCount: list.overview ? 2 : 1
                 fontSizeMode: Text.Fit
                 minimumPixelSize: 22 * list.u

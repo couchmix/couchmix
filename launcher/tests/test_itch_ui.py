@@ -376,7 +376,9 @@ class ItchController(Base):
         self.assertFalse({"version", "channel", "support", "download", "update"} & {cmd for _, cmd in actions})
         self.c.controls, self.c.unlocked = True, True
         self.c.games = [game]
-        self.assertIn(("Allow for everyone", "allow"), self.c.option_items(("game", GID)))
+        self.c.open_game(GID)
+        self.assertIn(("Allow for everyone", "allow"), self.c.page_actions())
+        self.c.close_game()
         self.c.review = {"mode": "approve"}
         self.c.fill_games(self.c.games)
         self.assertEqual(self.c.review["rows"], [game])

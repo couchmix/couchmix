@@ -15,7 +15,6 @@ Fader {
     readonly property real cardSide: 246 * u
     readonly property real cardGap: 40 * u
     readonly property bool scrolling: home && (homeInfo.rows || []).length > 2
-    readonly property bool optionsOpen: browse.active && home && backend.options.on === "home"
 
     function syncMode() {
         if (root.screen === "search")
@@ -127,13 +126,12 @@ Fader {
                 height: browse.cardSide
                 Tile {
                     objectName: "shelfTile"
-                    parent: browse.optionsOpen && entry.selected ? menuTileSlot : entry
                     visible: !entry.intro
                     anchors.centerIn: parent
                     target: entry.selected ? 258 * browse.u : browse.cardSide
                     side: 258 * browse.u
                     kind: entry.kind
-                    ring: entry.selected && !browse.optionsOpen && !root.modalOpen
+                    ring: entry.selected && !root.modalOpen
                     detailOpacity: strip.detailOpacity
                     badge: entry.badge
                     brief: entry.brief
@@ -301,51 +299,15 @@ Fader {
         }
     }
 
-    Item {
+    TileHints {
         objectName: "homeHints"
-        visible: browse.active && browse.home && root.tabFocus === "" && !root.modalOpen && !browse.optionsOpen && !!browse.hint.label
+        actionObjectName: "homeAction"
+        visible: browse.active && browse.home && root.tabFocus === "" && !root.modalOpen && !!browse.hint.label
         x: pane.contentInset
         width: browse.width - 2 * x
-        height: 44 * browse.u
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 78 * browse.u
-        Glyph { id: confirm; label: browse.hint.button || "" }
-        Label {
-            objectName: "homeAction"
-            anchors.left: confirm.right
-            anchors.leftMargin: 14 * browse.u
-            anchors.right: options.left
-            anchors.rightMargin: 36 * browse.u
-            anchors.verticalCenter: parent.verticalCenter
-            text: browse.hint.label || ""
-            elide: Text.ElideRight
-        }
-        Row {
-            id: options
-            anchors.right: parent.right
-            visible: !!browse.hint.options
-            spacing: 14 * browse.u
-            Glyph { label: browse.hint.options || "" }
-            Label { text: "Options"; anchors.verticalCenter: parent.verticalCenter }
-        }
-    }
-    ModalBackdrop { visible: browse.optionsOpen }
-    // Lift the actual game tile above the veil while its shelf slot stays in place.
-    Item {
-        id: menuTileSlot
-        visible: browse.optionsOpen
-        readonly property int col: (backend.options.index || 0) % 6
-        x: pane.contentInset + col * (browse.cardSide + browse.cardGap)
-        y: viewport.y + feed.y + viewport.cardTop
-        width: browse.cardSide
-        height: width
-    }
-    OptionsMenu {
-        visible: browse.optionsOpen
-        x: menuTileSlot.col < 4 ? menuTileSlot.x + 280 * browse.u : menuTileSlot.x - width - 36 * browse.u
-        y: Math.min(menuTileSlot.y, browse.height - height - 120 * browse.u)
-        items: backend.options.items || []
-        current: backend.options.focus || 0
+        hint: browse.hint
     }
     Item {
         id: keyboard

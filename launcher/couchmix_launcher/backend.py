@@ -218,7 +218,7 @@ class Tiles(QAbstractListModel):
             self._rebuild_index()
             self.endResetModel()
             return
-        # Bulk reorder/filter (e.g. sorting or filtering 200 games): update rows
+        # Bulk reorder (e.g. a library refresh across 200 games): update rows
         # in place so GridView keeps its visible delegates instead of destroying
         # and recreating them on beginResetModel().
         if len(gone) + len(came) > 4 or out_of_order > 4:
@@ -274,7 +274,6 @@ class Backend(QObject):
     homeChanged, home = view_property("home", "QVariantMap")
     searchChanged, search = view_property("search", "QVariantMap")
     allGamesChanged, allGames = view_property("allGames", "QVariantMap")
-    optionsChanged, options = view_property("options", "QVariantMap")
     headerChanged, header = view_property("header", "QVariantMap")
     pmenuChanged, pmenu = view_property("pmenu", "QVariantMap")
     sessionPlayersChanged, sessionPlayers = view_property("sessionPlayers", "QVariantMap")
@@ -313,7 +312,6 @@ class Backend(QObject):
         "home": LauncherMenus.home_view,
         "search": LauncherMenus.home_view,
         "allGames": LauncherMenus.all_view,
-        "options": LauncherMenus.options_view,
         "header": LauncherMenus.header_view,
         "parentPanel": LauncherMenus.parent_view,
         "pmenu": LauncherMenus.pmenu_view,
@@ -482,14 +480,14 @@ class Backend(QObject):
     def on_input(self, msg):
         c = self.console
         action = msg.get("action")
-        no_overlay = not (c.pmenu or c.opts or c.confirm or c.picker or c.power_menu
+        no_overlay = not (c.pmenu or c.confirm or c.picker or c.power_menu
                           or c.power_ask or c.prompt or c.pin or c.itch_flow or c.current_report())
         nav_only = (msg.get("event") == "press" and no_overlay
                     and ((c.screen in ("home", "shelves", "all", "search") and action in NAV_ACTIONS)
                          or (c.screen == "settings" and action in ("up", "down"))))
-        before = (c.screen, c.library_filter, c.library_sort, c.has_library, c.restricted) if nav_only else None
+        before = (c.screen, c.has_library, c.restricted) if nav_only else None
         res = c.on_input(msg)
-        if nav_only and (c.screen, c.library_filter, c.library_sort, c.has_library, c.restricted) == before:
+        if nav_only and (c.screen, c.has_library, c.restricted) == before:
             self._tiles_unchanged = True
         return res
 

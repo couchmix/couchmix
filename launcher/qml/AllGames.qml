@@ -1,19 +1,15 @@
 // All games: the whole library as a virtualized grid, recently played first,
 // then Add a game. Six tiles per row. Scroll a row at a time, leaving a quarter
 // of the next row visible. Hide badges on that row until it scrolls into view.
-//
-// Options on a game dims everything but its tile, as on home, and opens
-// its menu beside it.
 import QtQuick
 
 Fader {
     id: all
 
     readonly property real u: root.u
-    readonly property var opts: backend.options
-    readonly property bool menuOpen: opts.on === "all"
-    readonly property int sel: menuOpen && opts.index !== undefined ? opts.index : (backend.allGames.focus || 0)
+    readonly property int sel: backend.allGames.focus || 0
     readonly property int firstRow: backend.allGames.row || 0
+    readonly property var hint: backend.allGames.hint || ({})
     readonly property bool ringOn: active && backend.allGames.ring === true
     readonly property bool animate: active && root.live
     readonly property int cols: 6
@@ -33,21 +29,7 @@ Fader {
     readonly property real peekBottom: rowTop + 2 * pitch + peek
     readonly property real viewBottom: Math.min(peekBottom, lastTileBottom + focusInset)
 
-    function colOf(i) { return i % cols }
     function rowOf(i) { return Math.floor(i / cols) }
-
-    Text {
-        objectName: "librarySelection"
-        anchors.right: parent.right
-        anchors.rightMargin: all.edge
-        y: all.rowTop - height - 30 * all.u
-        text: (backend.allGames.filter || "") + "  ·  " + (backend.allGames.sort || "")
-        textFormat: Text.PlainText
-        color: Theme.text
-        font.family: Theme.sans
-        font.weight: Theme.semibold
-        font.pixelSize: 24 * all.u
-    }
 
     WidePane {
         id: surface
@@ -67,12 +49,6 @@ Fader {
         font.pixelSize: 30 * all.u
     }
 
-    // Keep the selected game clear above the menu backdrop.
-    ModalBackdrop {
-        z: 1
-        visible: all.menuOpen
-    }
-
     Item {
         id: view
         objectName: "allView"
@@ -80,7 +56,6 @@ Fader {
         width: all.width
         height: all.viewBottom - all.viewTop
         clip: true
-        z: all.menuOpen ? 2 : 0
 
         GridView {
             id: tiles
@@ -158,7 +133,6 @@ Fader {
 
                 width: all.pitch
                 height: all.pitch
-                z: focused && all.menuOpen ? 2 : 0
 
                 Tile {
                     id: t
@@ -183,7 +157,6 @@ Fader {
                     // the grid slides, the row on its way out too.
                     visible: cell.r >= all.firstRow - (slide.running ? 1 : 0)
                              && cell.r <= all.firstRow + (slide.running ? 3 : 2)
-                    opacity: all.menuOpen && !cell.focused ? 0.22 : 1
                     ring: cell.focused && all.ringOn && !root.modalOpen
 
                     Behavior on size {
@@ -202,20 +175,14 @@ Fader {
         }
     }
 
-    OptionsMenu {
-        id: menu
-        objectName: "allOptions"
-        readonly property int col: all.colOf(all.sel)
-        readonly property real tileLeft: all.edge + col * all.pitch - all.grow
-        readonly property real tileRight: tileLeft + all.tile + 2 * all.grow
-        readonly property real tileTop: all.rowTop + (all.rowOf(all.sel) - all.firstRow) * all.pitch - all.grow
-        z: 3
-        visible: all.menuOpen
-        // Beside its tile, 40 px off: to the right while it fits inside the
-        // margins, else to the left.
-        x: tileRight + 40 * all.u + width <= all.width - all.edge ? tileRight + 40 * all.u : tileLeft - width - 40 * all.u
-        y: Math.min(tileTop, parent.height - height - 140 * all.u)
-        items: all.opts.items || []
-        current: all.opts.focus || 0
+    TileHints {
+        objectName: "libraryHints"
+        actionObjectName: "libraryAction"
+        visible: all.active && root.tabFocus === "" && !root.modalOpen && !!all.hint.label
+        x: all.edge
+        width: all.width - 2 * x
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 78 * all.u
+        hint: all.hint
     }
 }

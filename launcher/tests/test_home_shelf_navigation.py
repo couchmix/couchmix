@@ -78,19 +78,19 @@ class HomeShelfNavigation(Base, unittest.TestCase):
     def test_home_hints_match_the_shelf_and_controller(self):
         la = self.start(seed="design")
         self.assertEqual(la.home_view()["browse"]["hint"],
-                         {"button": "A", "label": "Play Breakout", "options": "+"})
+                         {"button": "A", "label": "Play Breakout", "info": "+"})
         self.input({"event": "pads", "pads": [dict(self.PAD, layout="playstation")]})
         self.assertEqual(la.home_view()["browse"]["hint"]["button"], "×")
         self.tap("up")
         self.assertFalse(self.item("homeHints").isVisible())
         self.tap("down")
-        self.tap("start")
-        self.assertFalse(self.item("homeHints").isVisible())
-        self.tap("b")
-        self.tap("down", 2)
+        self.tap("down")
+        self.assertEqual(la.home_view()["browse"]["hint"]["info"], "≡")
+        self.tap("down")
         self.assertTrue(self.item("homeHints").isVisible())
         hint = la.home_view()["browse"]["hint"]
-        self.assertNotIn("options", hint)
+        self.assertNotIn("info", hint)
+        self.assertNotIn("close", hint)
         self.assertTrue(hint["label"].startswith("View "))
 
     def test_focus_outline_is_visible_at_the_shelf_edges(self):
@@ -119,11 +119,8 @@ class HomeShelfNavigation(Base, unittest.TestCase):
         self.tap("right")
         self.tap("a")
         self.assertEqual(la.screen, "all")
-        self.tap("x")
-        self.tap("y")
-        label = self.item("librarySelection")
-        self.assertTrue(label.isVisible())
-        self.assertEqual(label.property("text"), "Installed  ·  A–Z")
+        self.draw()
+        self.assertTrue(self.item("libraryHints").isVisible())
         self.tap("home")
         self.tap("up")
         self.tap("right", 2)
@@ -150,22 +147,33 @@ class HomeShelfNavigation(Base, unittest.TestCase):
         self.tap("left")
         self.assertTrue(itch_key.property("focused"))
 
-    def test_game_options_keep_only_the_selected_cover_bright(self):
-        self.start(seed="design")
-        self.view.rootObject().setProperty("focusPulseAmount", 0.0)
-        tiles = self.continue_playing_tiles()
-        for column in (0, 5):
-            self.tap("right", column)
-            before = self.draw()
-            sample = []
-            for tile in (tiles[column], tiles[5-column]):
-                left, top, right, bottom = self.box(tile)
-                sample.append((round((left + right) / 2), round((top + bottom) / 2)))
-            self.tap("start")
-            after = self.draw()
-            self.assertEqual(before.pixelColor(*sample[0]), after.pixelColor(*sample[0]))
-            self.assertNotEqual(before.pixelColor(*sample[1]), after.pixelColor(*sample[1]))
-            self.tap("b")
+    def test_start_opens_game_info_and_library_tab_shows_matching_hints(self):
+        la = self.start(seed="design")
+        self.tap("down")
+        self.pump(timeout=.35)
+        self.assertEqual((la.screen, la.shelf), ("shelves", 1))
+        self.tap("right")
+        key, _ = la.entries(la.shelf)[1]
+        self.tap("start")
+        self.assertEqual((la.screen, la.page), ("game", key[1]))
+        self.tap("b")
+        self.assertEqual((la.screen, la.shelf, la.item_index), ("shelves", 1, 1))
+        # Full Library tab shows matching bottom hints without overlapping the grid.
+        la.open_all()
+        self.draw()
+        self.assertTrue(self.item("libraryHints").isVisible())
+        self.assertEqual(la.all_view()["hint"],
+                         {"button": "A", "label": "Play Breakout", "info": "+"})
+        self.assertLess(self.box(self.item("allView"))[3], self.box(self.item("libraryHints"))[1])
+        self.on_screen("libraryHints")
+        self.tap("up")
+        self.assertFalse(self.item("libraryHints").isVisible())
+        self.tap("down")
+        self.assertTrue(self.item("libraryHints").isVisible())
+        self.tap("start")
+        self.assertEqual((la.screen, la.page), ("game", la.all_items()[0][0][1]))
+        self.tap("b")
+        self.assertEqual(la.screen, "all")
 
     def test_last_row_stops_at_the_bottom_padding(self):
         self.start(seed="design")

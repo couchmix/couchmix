@@ -36,6 +36,13 @@ class ReportControls(Base):
         request = self.reporter.last("report")
         self.c.on_report(dict(REPLY, request_id=request["request_id"], **fields))
 
+    def focus_game_detail(self, command):
+        self.press("start")
+        self.open_details()
+        commands = [cmd for _, cmd in self.c.page_actions()]
+        self.press(*(["down"] * commands.index(command)))
+        self.assertEqual(commands[self.c.page_index()], command)
+
     def test_game_ends_before_idle_queued_then_delivered(self):
         c = self.c
         c.on_sup(dict(event="state", state="running", game=GAME))
@@ -127,10 +134,10 @@ class ReportControls(Base):
             self.assertEqual(c.dialog_view()["state"], "prompt")
             self.press("back")
 
-    def test_manual_options_and_about_with_and_without_system(self):
+    def test_manual_game_details_and_about_with_and_without_system(self):
         c = self.c
-        self.press("start", "down")
-        self.assertIn("Sentry", c.options_view()["note"])
+        self.focus_game_detail("report")
+        self.assertIn("Sentry", c.page_view()["actionNote"])
         self.press("confirm")
         request = self.reporter.last("report")
         self.assertEqual((request["trigger"], request["game"]), ("manual", GAME))
@@ -150,7 +157,10 @@ class ReportControls(Base):
     def test_restrictions_omit_manual_entries_and_all_external_links(self):
         c = self.c
         c.parent_policy({"enabled": True})
-        self.assertNotIn("report", str(c.option_items(("game", GAME))))
+        c.open_game(GAME)
+        self.open_details()
+        self.assertNotIn("report", str(c.page_actions()))
+        c.close_game()
         self.assertNotIn("report", str(c.about_groups()))
         c.setting_do(("report",))
         self.assertFalse(self.reporter.sent)
@@ -179,7 +189,10 @@ class ReportControls(Base):
         c = self.c
         c.on_report(dict(STATUS, enabled=False))
         self.assertNotIn("report", str(c.about_groups()))
-        self.assertNotIn("report", str(c.option_items(("game", GAME))))
+        c.open_game(GAME)
+        self.open_details()
+        self.assertNotIn("report", str(c.page_actions()))
+        c.close_game()
         c.on_sup(CRASH)
         self.assertFalse(c.dialog_view())
         self.assertIn("crashed", c.toasts_said[-1])
@@ -196,20 +209,23 @@ class ReportControls(Base):
         self.advance(16)
         self.assertEqual(c.dialog_view()["state"], "unknown")
 
-    def test_reconnect_does_not_move_menu_focus_to_send(self):
+    def test_reconnect_does_not_move_details_focus_to_send(self):
         c = self.c
         c.report_down()
-        self.press("start", "down")
+        self.focus_game_detail("remove")
         c.on_report(STATUS)
         self.press("confirm")
         self.assertEqual(c.dialog_view()["kind"], "confirm")
+        self.assertEqual(c.confirm["cmd"], "remove")
         self.assertFalse(self.reporter.sent)
 
     def test_disconnect_does_not_change_report_to_close_game(self):
         c = self.c
         c.on_sup(dict(event="state", state="paused", game=GAME))
-        self.press("start", "down", "down")
-        self.assertIn("Sentry", c.options_view()["note"])
+        self.press("start")
+        self.open_details()
+        self.assertEqual(c.page_actions(), [("Report a problem", "report")])
+        self.assertIn("Sentry", c.page_view()["actionNote"])
         c.report_down()
         self.press("confirm")
         self.assertEqual(c.screen, "game")
@@ -342,12 +358,16 @@ class ReportViews(QtBase, unittest.TestCase):
         self.assertFalse(title.property("truncated"))
         self.shot("report-long-title")
 
-    def test_manual_menu_and_rollback_disclose_before_sending(self):
+    def test_manual_details_and_rollback_disclose_before_sending(self):
         self.tap("start")
-        self.tap("down")
-        self.assertIn("Sentry", self.backend.views["options"]["note"])
-        self.shot("report-options")
-        self.tap("b")
+        self.open_details()
+        self.tap_to("Report a problem")
+        self.draw()
+        self.assertIn("Sentry", self.backend.views["page"]["actionNote"])
+        self.assertTrue(self.item("pageActionNote").isVisible())
+        self.on_screen("pageActionNote")
+        self.shot("report-details")
+        self.tap("b", 2)
         self.la.open_settings("updates")
         self.sup_msg(dict(event="system_update", update=dict(eligible=True, state="idle", rollback=ROLLBACK)))
         self.on_screen("setPane")

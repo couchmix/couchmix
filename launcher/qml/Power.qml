@@ -1,10 +1,9 @@
 // The console power button opens this menu over home or over the game it
 // paused. Restart, Shut down or Cancel (where focus starts), with a
-// confirm (Dialog.qml) after the first two. Drawn as the Options menu is
-// (OptionsMenu.qml): the screen under the ground's scrim, a raised panel,
-// 84 px rows, the focused one enlarged; here in the middle, under its
-// title. Then, while the console restarts or shuts down, a screen over
-// everything that says so.
+// confirm (Dialog.qml) after the first two. Drawn over the ground's scrim
+// as a raised panel with 84 px rows, the focused one enlarged, centered
+// under its title. Then, while the console restarts or shuts down, a
+// screen over everything that says so.
 import QtQuick
 
 Item {

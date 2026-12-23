@@ -80,13 +80,13 @@ class QmlConventionsTest(unittest.TestCase):
                 )
         self.assertGreaterEqual(total, 100)
 
-    def test_qml_options_target_animation_cleanup_and_utf16_before_bindings(self):
+    def test_qml_animation_cleanup_and_utf16_before_bindings(self):
         def read_qml(name):
             with open(os.path.join(LAUNCHER_DIR, "qml", name), encoding="utf-8") as f:
                 return _strip_qml_comments(f.read())
 
         all_qml = read_qml("AllGames.qml")
-        self.assertIn("menuOpen && opts.index !== undefined ? opts.index", all_qml)
+        self.assertIn("TileHints", all_qml)
 
         whos_qml = read_qml("WhosPlaying.qml")
         self.assertIn("transform: FocusLift", whos_qml)

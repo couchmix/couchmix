@@ -553,7 +553,7 @@ class PadTest(LivingBase):
             self.pad(a, key="aa:00")
         self.pad("home", key="aa:00", sent=None)
         c.press("home", "keyboard")
-        self.assertEqual((c.screen, c.opts, c.picker, c.dialog_view()), ("padtest", None, None, {}))
+        self.assertEqual((c.screen, c.picker, c.dialog_view()), ("padtest", None, {}))
         self.pad("confirm", key="aa:00")
         self.assertIsNone(self.inp.last("rumble"), "A rumbles nothing")
         self.pad("back", key="aa:00")

@@ -154,20 +154,18 @@ class Headless(Driver, unittest.TestCase):
 
     def test_a_held_key_repeats_only_where_a_pad_would(self):
         """A held key that repeats on a pad (the arrows) repeats; one that
-        doesn't (Enter, Options) doesn't: a held Enter must not press Delete
-        in the confirm its first press opened, nor a held Options close the
-        menu it opened."""
+        doesn't (Enter, Start) doesn't: a held Enter must not press Uninstall
+        in the confirm its first press opened."""
         la = self.ready()
-        self.key(Qt.Key_F3)  # Options
-        self.assertEqual(self.backend.views["options"]["items"], ["Game info", "Uninstall"])
-        self.key(Qt.Key_F3, repeat=True)
-        self.assertIsNotNone(la.opts, "the held key didn't close it again")
+        self.key(Qt.Key_F3)  # Game info
+        self.assertEqual(la.screen, "game")
+        self.assertEqual(self.backend.views["page"]["actions"], ["Play", "Details", "Uninstall"])
         self.key(Qt.Key_Down)
         self.key(Qt.Key_Down, repeat=True)
-        self.assertEqual(self.backend.views["options"]["focus"], 1)
+        self.assertEqual(self.backend.views["page"]["focus"], 2)
         self.key(Qt.Key_Return)
         self.assertEqual(la.confirm["cmd"], "remove")
-        self.key(Qt.Key_Left)  # onto Delete
+        self.key(Qt.Key_Left)  # onto Uninstall
         for _ in range(5):
             self.key(Qt.Key_Return, repeat=True)
         self.assertIsNotNone(la.confirm, "the held Enter didn't answer the question")
@@ -194,7 +192,7 @@ class Headless(Driver, unittest.TestCase):
 
     def test_home_over_a_game_and_nothing_drawn_behind_it(self):
         """Home suspends the game: home, its tile first, focused and marked
-        Suspended. A on it resumes; its Options' Close game quits it."""
+        Suspended. A on it resumes; X asks to close it."""
         self.start_fake(play_seconds=30)
         la = self.launcher()
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"))
@@ -220,9 +218,9 @@ class Headless(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.state == "running"))
         self.fake_call({"cmd": "home"})
         self.assertTrue(self.pump(lambda: la.state == "paused" and self.backend.look_ == "content"))
-        self.tap("start")
-        self.assertEqual(self.backend.views["options"]["items"][0], "Close game")
-        self.shot("options-suspended")
+        self.tap("x")
+        self.assertEqual(self.backend.views["dialog"]["title"], "Close Hello GL?")
+        self.shot("close-suspended")
         self.tap("a")  # Close game
         self.assertTrue(self.pump(lambda: la.state == "idle" and la.look() == "content", timeout=8))
         self.assertEqual(self.shelf_cards()[la.row_index()]["badge"], "")
@@ -300,8 +298,6 @@ class Headless(Driver, unittest.TestCase):
         # Game info loads just the selected game's larger jacket. Changing
         # focus and returning to Home reuse the existing textures.
         self.tap("start")
-        self.tap("b")
-        la.open_game(la.games[0]["id"])
         self.assertTrue(self.pump(lambda: la.screen == "game"))
         self.draw()
         self.assertGreaterEqual(self.item("pageCover").property("rasterSide"), self.item("pageCover").width())
@@ -398,13 +394,9 @@ class Headless(Driver, unittest.TestCase):
             self.input({"event": "press", "t": time.monotonic(), "action": "left", "slot": 0, "key": "test-pad"})
             self.assertEqual(calls, [], "Library directional nav must skip all_tiles()")
 
-            # Sort (Y) and filter (X) invalidate and rebuild all_tiles().
-            self.input({"event": "press", "t": time.monotonic(), "action": "y", "slot": 0, "key": "test-pad"})
-            self.assertEqual(len(calls), 1, "Library sort must rebuild all_tiles()")
-            self.assertEqual(self.backend.views["allGames"]["sort"], "A–Z")
-            self.input({"event": "press", "t": time.monotonic(), "action": "x", "slot": 0, "key": "test-pad"})
-            self.assertEqual(len(calls), 2, "Library filter must rebuild all_tiles()")
-            self.assertEqual(self.backend.views["allGames"]["filter"], "Installed")
+            # Library refreshes still invalidate and rebuild all_tiles().
+            self.backend.wrap(self.backend.on_sup)({"reply_to": "library", "ok": True, "games": list(la.games)})
+            self.assertEqual(len(calls), 1, "Library refresh must rebuild all_tiles()")
         finally:
             la.all_tiles = orig
 
@@ -1455,10 +1447,9 @@ Canvas {
         self.assertEqual([r["was"] for r in self.logged("window_fit")], [[3840, 2160], [3840, 2160]])
 
     def test_hours_of_play_level_off(self):
-        """What the soak does for hours, in cycles: a launch, Home and
-        Resume, Home and along the row and its Options and Resume, Close
-        game, now and then a pad unplugged and plugged back
-        and the library's set of games changing (every tile rebuilt).
+        """Each soak cycle launches a game, suspends and resumes it, browses
+        Game info from Home, resumes again and closes the game. Some cycles
+        also reconnect a pad and change the library (every tile rebuilt).
         Once settled, more cycles add next to nothing: a delegate kept
         alive, a JS object kept per Home or a list that only grows would
         show here. The Pi's soak saw the launcher grow 11 MB in its first
@@ -1487,7 +1478,7 @@ Canvas {
             self.tap("a")  # Resume
             in_front()
             home()
-            self.tap("right")  # along the row, its Options and back
+            self.tap("right")  # along the row, into Game info and back
             self.tap("start")
             self.tap("b")
             self.tap("left")
@@ -1499,7 +1490,7 @@ Canvas {
             if i % 2:
                 self.fake_call({"cmd": "quit"})
             else:
-                self.tap("start")
+                self.tap("x")
                 self.tap("a")  # Close game
             wait(lambda: la.state == "idle" and la.look() == "content", "back on home")
             if i % 3 == 0:
@@ -1535,7 +1526,7 @@ Canvas {
 
 @unittest.skipIf(qt is None, "needs PySide6")
 class Design(Driver, unittest.TestCase):
-    """Render Home, a suspended game, and Options in Soft white and Midnight."""
+    """Render Home, a suspended game and its close dialog in both themes."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="design-")
@@ -1544,7 +1535,7 @@ class Design(Driver, unittest.TestCase):
     def tearDown(self):
         self.assertEqual(self.qml_warnings(), [])
 
-    def test_home_suspended_and_options_in_both_modes(self):
+    def test_home_suspended_and_close_dialog_in_both_modes(self):
         import fake_library_supervisor as fls
         self.fake = fls.Fake(types.SimpleNamespace(socket=self.sock, seed="design", play_seconds=600,
                                                    launch_seconds=0.2))
@@ -1569,9 +1560,9 @@ class Design(Driver, unittest.TestCase):
         for mode in ("light", "dark"):
             self.look(mode)
             self.shot(f"design-suspended-{mode}")
-            self.tap("start")
-            self.assertEqual(self.backend.views["options"]["items"][0], "Close game")
-            self.shot(f"design-options-{mode}")
+            self.tap("x")
+            self.assertEqual(self.backend.views["dialog"]["title"], "Close Planetoid?")
+            self.shot(f"design-close-{mode}")
             self.tap("b")
         self.fake_call({"cmd": "quit"})
 

@@ -302,7 +302,6 @@ class Parental:
         if (self.page in projects or (launch or {}).get("game") in projects
                 or self.session_grid and self.game in projects):
             self.to_home()
-        self.drop_stale_options()
 
     def clear_private(self):
         """Immediately remove private content, including cached views behind a modal."""
@@ -333,7 +332,7 @@ class Parental:
             self.close_parent()
             # A game page can remain behind the starting overlay until a
             # cancelled launch returns to idle. Erase it before that happens.
-            self.confirm = self.opts = self.picker = None
+            self.confirm = self.picker = None
             self.page = self.page_rec = None
             if (self.screen == "game" or self.lost_pad is not None
                     or not self.setup and self.screen not in ("install", "pairing", "whos")):

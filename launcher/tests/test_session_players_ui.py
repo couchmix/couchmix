@@ -56,6 +56,7 @@ class SessionScreens(Screens, unittest.TestCase):
         call("pad_join_pending", key="spare")
         self.assertTrue(self.pump(lambda: c.session_state.get("pending") == ["spare"]))
         self.tap("start")
+        self.tap_to("Players")
         self.tap("a")
         self.assertEqual(c.session_grid.mode, "home")
         # Both spare controllers can move, but the first to confirm gets P2,
@@ -73,6 +74,9 @@ class SessionScreens(Screens, unittest.TestCase):
         self.assertIn("Join as P3", c.session_view()["controls"])
         call("pad_join_cancelled", key="spare")
         self.tap("b")
+        self.assertEqual(c.screen, "game")
+        self.assertEqual(c.page_actions()[c.page_index()][1], "players")
+        self.tap_to("Resume")
         self.tap("a")
         self.assertTrue(self.pump(lambda: c.state == "running"))
         # Two sleeping controllers wake in Home. Resume must advance the

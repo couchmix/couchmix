@@ -8,7 +8,7 @@ image in this repository. See the [repository overview](../README.md).
 | Path | What |
 |---|---|
 | `couchmix_launcher/console.py` | The logic, without Qt: every screen's state, what each press does, what goes to the supervisor, couchmix-input and couchmix-bt. |
-| `couchmix_launcher/navigation.py` | `LauncherMenus`: Home shelves (`BrowseShelves.qml`), Library filters/sorting, header tab navigation, catalog search and direct GitHub lookup. |
+| `couchmix_launcher/navigation.py` | `LauncherMenus`: Home shelves (`BrowseShelves.qml`), header tab navigation, catalog search and direct GitHub lookup. |
 | `couchmix_launcher/backend.py` | Feeds `LauncherMenus` socket messages, presses and keys, and hands QML whatever changed. |
 | `couchmix_launcher/render.py` | Draws nothing while a game is in front (the gate), and the `painted`, `first_frame` and `frames` records used by the soak, the hardware checks and the launcher tests. |
 | `couchmix_launcher/app.py`, `sockets.py`, `power.py`, `log.py` | The native Wayland fullscreen window (`couchmix-launcher`), reconnecting JSON-line Unix sockets, physical power-button watcher (`pwr_button` / `rk805 pwrkey`), and non-blocking rotating JSONL log. |
@@ -21,7 +21,7 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/timezone.py` | Settings > System > Time zone, its regions and then its cities over Settings (LB and RB a letter at a time), mixed into the Console. |
 | `couchmix_launcher/theme.py`, `covers.py` | Soft white and Midnight palettes and deterministic procedural game covers. |
 | `assets/brand/` | The Couchmix wordmarks and first-run illustrations, bundled as PNGs for offline use. |
-| `qml/` | The screens: Home shelves, Library (`AllGames.qml`), Search, Game info with repository and support QR codes, Settings and its pickers, pairing, Change player order, the controller test, the Options menu, the power menu, dialogs, toasts, the starting screen and the veil a sleeping screen dims under. `Theme.qml` has the colours and type. |
+| `qml/` | The screens: Home shelves, Library (`AllGames.qml`), Search, Game info with repository and support QR codes, Settings and its pickers, pairing, Change player order, the controller test, the power menu, dialogs, toasts, the starting screen and the veil a sleeping screen dims under. `Theme.qml` has the colours and type. |
 | `fonts/` | Figtree 600 to 800, and its licence (OFL): loaded at start, so nothing depends on the system's fonts. |
 | `systemd/couchmix-launcher.service` | The user unit started by `couchmix.target`. |
 | `tests/` | Unit tests for `Console`/`LauncherMenus`, the keyboard and the sentences; the launcher headless against the fake supervisor; the end-to-end library flow against the real one. |
@@ -148,22 +148,23 @@ Cached browsing and installed games remain available.
 
 Home and Library show **Update** when an installed GitHub game differs from
 the release on its selected channel. This includes an older replacement if
-the developer withdraws a release. Choose Update in Options to install it.
+the developer withdraws a release. Choose **Update** in **Game info** to install it.
 The console starts checking after one minute, spaces background requests ten
 minutes apart, and checks the oldest due game first. A single request checks
 all due games in the same repository. Each game becomes due again after
 eight hours. **Game info → Details → Check for update** checks sooner.
 
-A on an installed Home or Library tile starts the game. Options (+, Menu,
-Options or Start on the controller) opens the tile menu, which includes
-Game info. Home suspends a game and returns to the launcher. A or Home
-resumes it, and Options offers Close game.
+A on an installed Home or Library tile starts the game. Start (+, Menu,
+Options or Start on the controller) opens **Game info**, which offers
+Play/Resume, Details, Update, Close game, Allow for everyone and Uninstall.
+Home suspends a game and returns to the launcher. A or Home resumes it, and
+X on its tile (or **Close game** in **Game info**) asks to close it.
 
-On consoles with reporting enabled, choose **Report a problem** in a game's
-Options or **Settings → About** to send recent diagnostics to Couchmix via
-Sentry. After a game failure or service reboot, press **Y** to send or **B**
-to dismiss. For a failed system update, use **Send report** in **Settings →
-Updates**. Reports saved offline can be retried for up to 72 hours.
+On consoles with reporting enabled, choose **Report a problem** in **Game
+info → Details** or **Settings → About** to send recent diagnostics to
+Couchmix via Sentry. After a game failure or service reboot, press **Y** to
+send or **B** to dismiss. For a failed system update, use **Send report** in
+**Settings → Updates**. Reports saved offline can be retried for up to 72 hours.
 
 The confirmation shows a report reference. Scan the optional QR code to add
 a description, a photo or contact details. While restrictions are active,
@@ -176,8 +177,8 @@ has a black or white pill. Controller focus is blue in Soft white and lime in
 Midnight. Profile and Settings expand to show their labels. Press A to open
 the focused tab, Down to return to the visible page, or B to return to the
 home row. A focused game tile grows, gains an outline, and gently pulses.
-The bottom of Home shows the selected action and any available Options
-shortcut using the connected controller’s button labels.
+The bottom of Home and Library shows the selected action and any available
+Close or Game info shortcuts using the connected controller’s button labels.
 
 Confirmation dialogs have two buttons, the action at the left and Cancel at the
 right ("Close and start" | "Cancel"): left and right move the focus, A
@@ -192,8 +193,8 @@ the focused row.
 
 - **Display → TV mode** shows the current mode. Press A to choose from
   the modes the TV offers, with Automatic first and seven modes per page.
-- **Storage → Manage games** opens the installed games in Library.
-  Press B to return to Storage and restore the previous Library filter.
+- **Storage → Manage games** opens Library.
+  Press B to return to Storage.
 - **Accounts** shows the current profile’s itch.io connection when available.
 - **Restrictions** manages the shared PIN, game approvals and internet access.
 - **System** includes the time zone, power actions and idle timers. Open
@@ -281,7 +282,7 @@ separately before you choose games.
 - **Temporarily lift restrictions** opens the full library, Search, Discover,
   Local Dev, developer support links and normal internet settings for
   other games. An open padlock appears in the
-  header. Use **Options → Allow for everyone** to review an installed game.
+  header. Use **Game info → Allow for everyone** to review an installed game.
   **Restore restrictions** ends this access immediately. Changing profiles,
   screen off, sleep, shutdown and restart also end it. Dimming alone keeps
   access. A suspended adult game needs a fresh unlock to resume. You can
@@ -471,7 +472,7 @@ controller uses that profile and the others join as Guests.
 A new controller can join while a spot is available. The game pauses and
 a panel appears over its last frame. Choose a profile or Guest, or press
 **B** to keep the controller out of the game. To add it later, press
-**Home**, open the paused game’s options and select **Players**. Controllers
+**Home**, open the paused game’s **Game info** and select **Players**. Controllers
 that wake while Home is open wait until you select **Players** or **Resume**.
 Reconnecting controllers keep their places. Restart the game to change an
 existing player’s profile.

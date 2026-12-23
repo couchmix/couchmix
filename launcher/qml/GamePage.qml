@@ -268,7 +268,7 @@ Fader {
         x: buttons.actions.length ? buttons.x + buttons.width + 80 * page.u : page.contentX
         y: page.below
         width: page.endX - x
-        height: Math.max(0, footer.y - 28 * page.u - y)
+        height: Math.max(0, (actionNote.visible ? actionNote.y - 16 * page.u : footer.y - 28 * page.u) - y)
 
         readonly property var rows: visible ? page.facts.filter(f => !f.icon).concat(page.info.notes || []) : []
         readonly property int capacity: Math.max(1, Math.floor(height / (80 * page.u)))
@@ -304,6 +304,20 @@ Fader {
                 }
             }
         }
+    }
+
+    Label {
+        id: actionNote
+        objectName: "pageActionNote"
+        visible: page.managing && !!page.info.actionNote
+        x: details.x
+        y: footer.y - height - 20 * page.u
+        width: details.width
+        wrapMode: Text.Wrap
+        elide: Text.ElideNone
+        text: page.info.actionNote || ""
+        font.pixelSize: 25 * page.u
+        color: Theme.muted
     }
 
     Item {

@@ -372,15 +372,16 @@ class Screens(Driver, unittest.TestCase):
         self.both("dialog-prompt")
         self.tap("a")
         self.assertTrue(self.pump(lambda: self.bt.sent("answer")))
-        # Delete, from a tile's Options: on Cancel.
+        # Uninstall, from Game info: on Cancel.
         self.tap("start")
-        self.assertEqual(self.backend.views["options"]["items"][1], "Uninstall")
+        self.assertEqual(self.backend.views["page"]["actions"][2], "Uninstall")
         self.tap("down")
         self.tap("a")
         self.assertEqual((self.backend.views["dialog"]["title"], self.backend.views["dialog"]["focus"]),
                          ("Uninstall Breakout?", "no"))
         self.both("dialog-delete", lambda m: (self.inside("dialogBox"), self.balanced("dialogBody", 928)))
         self.tap("b")
+        self.tap("b")  # back to Home
         # Another game while one is suspended.
         self.tap("right")
         self.tap("a")  # Planetoid starts

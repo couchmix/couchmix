@@ -122,7 +122,7 @@ class Reports:
             return self.report
         if (self.boot_offer and self.boot_checked and self.report_policy_known and self.screen == "home"
                 and self.state == "idle" and self.look() == "content" and self.sleep == "awake"
-                and not (self.setup_wanted or self.opts or self.pmenu or self.browsing_tabs)):
+                and not (self.setup_wanted or self.pmenu or self.browsing_tabs)):
             return self.boot_offer
         return None
 

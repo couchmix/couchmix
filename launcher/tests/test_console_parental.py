@@ -153,10 +153,10 @@ class Family(Base):
         self.assertEqual([k for k, _ in c.pmenu_items()], ["profile", "profile"])
         self.assertFalse(c.profile_deletable())
         self.assertNotIn("Discover", str(c.home_view()))
-        self.assertEqual(c.option_items(("game", SAFE["id"])), [("Game info", "info")])
         c.open_game(SAFE["id"])
         self.assertFalse(c.page_view()["qr"] or c.page_view()["subtitle"])
         self.assertEqual(c.page_view()["actions"], ["Play", "Details", "Content information"])
+        self.assertNotIn("Uninstall", c.page_view()["actions"])
         c.game_action("content")
         self.assertIn("Advertising — Moderate", c.parent_view()["lines"])
 

@@ -10,13 +10,12 @@ Sockets are any objects with send(**msg) -> bool and an `up` attribute.
 timer(seconds, fn) runs fn later; every timer callback checks it still
 applies, so nothing ever needs cancelling.
 
-Home, Library and Search open the game page for GitHub, itch.io and games
-pushed from a laptop. Options on a running game's tile can
-close it. The profile and Settings tabs cover the rest of the console.
+Start opens Game info from Home, Library and Search for GitHub, itch.io
+and games pushed from a laptop. The profile and Settings tabs cover the
+rest of the console.
 
-Home during a game suspends it (the supervisor pauses it) and shows home,
-the game's tile first and focused; A on it, or Home again, resumes, and
-its Options menu has Close game. look() says what the window shows:
+Home during a game suspends it and focuses its tile on Home. A or Home
+resumes the game. X asks to close it. look() says what the window shows:
 "content" (the screens), "launching" (a game that's slow to start: its
 name and a moving bar) or "clear" (nothing, while a game starts or is in
 front). Mid-game pairing and the player picker use "overlay" over the
@@ -226,9 +225,10 @@ DETAILS_PER_PAGE = 11
 # Rows in view at once, where a list can run long: it scrolls past them.
 PICKER_SHOWN = 7  # the TV's modes, in their picker (a TV can offer 44)
 GAME_PICKERS = ("channel", "version")  # the lists over Game info
-GAME_MANAGEMENT = {"check_update", "update", "itch_update", "channel", "version",
-                   "set_internet", "set_performance_mode",
-                   "clear_save", "clear_shared_save", "clear_data", "remove"}
+GAME_DETAILS_ONLY = {"check_update", "channel", "version",
+                     "set_internet", "set_performance_mode",
+                     "clear_save", "clear_shared_save", "clear_data", "report"}
+GAME_DETAILS_SHARED = {"update", "itch_update", "download", "skip_prepare", "remove"}
 PADS_SHOWN = 4  # the pads in Controllers, under Pair a controller and Change player order
 POWER_MENU = [("Restart", "reboot"), ("Shut down", "poweroff"), ("Cancel", "cancel")]
 POWER_CANCEL = 2  # the menu opens on Cancel
@@ -601,13 +601,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.row_idx = 0
         self.bar = None  # the focused header tab (navigation.TABS), or None: the page has it
         self.browsing_tabs = False
-        self.library_filter = "All games"
-        self.storage_filter = None  # restore the Library filter after Manage games
-        self.library_sort = "Recently played"
+        self.all_from_storage = False  # return to Settings > Storage after Manage games
         self.all_key = None  # All games' focused tile
         self.all_idx = 0
         self.all_row = 0  # All games' first row in view
-        self.opts = None  # the Options menu: {"key", "on": "home"|"all", "cmd"}
         self.page = None  # Game info's game
         self.page_rec = None
         self.page_identity = None  # expected GitHub identity for a catalog selection
@@ -757,8 +754,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def set_screen(self, name):
         if name != self.screen:
-            if name in ("home", "settings", "whos") and self.storage_filter is not None:
-                self.library_filter, self.storage_filter = self.storage_filter, None
+            if name in ("home", "settings", "whos"):
+                self.all_from_storage = False
             self.picker = None
             self.cancel_itch()
             self.itch_notice = ""
@@ -922,13 +919,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return self.press_dialog(action)
         if self.quitting():
             return  # nor while the suspended game closes
-        self.drop_stale_options()
         if self.power_menu:
             return self.press_power_menu(action)
         if self.dialog_key():
             return self.press_dialog(action)
-        if self.opts:
-            return self.press_options(action)
         if self.browsing_tabs:
             return self.press_bar(action)
         if self.picker:
@@ -1070,6 +1064,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return
         if cmd in ("switch", "profile_switch"):
             return self.start_switch()
+        if cmd == "close":
+            self.confirm = None
+            return self.close_suspended(c.get("source", "tile"))
         if cmd == "forget_net":
             return self.forget_net_answered(c)
         if cmd in ("install", "repair"):
@@ -1154,10 +1151,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     self.resume_pending = True
                     self.sync_audio_scan()
                     # Back to the game: a dialog (a switch question, or
-                    # Delete on another game) or the Options menu
-                    # is moot and must not reappear stale when it ends.
+                    # Delete on another game) is moot and must not reappear
+                    # stale when it ends.
                     self.confirm = None
-                    self.opts = None
                     self.support_open = False
                     self.clear_report()
                     self.cancel_itch()
@@ -1312,15 +1308,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         return (recent or games)[:HOME_MAX] + [(("all",), None)]
 
     def all_items(self):
-        games = self.game_items()
-        if self.library_filter == "Installed":
-            games = [(k, r) for k, r in games if not r or
-                     r.get("state") == "installed"]
-        if self.library_sort == "A–Z":
-            games.sort(key=lambda item: (lib.display_name(item[1]) if item[1] else item[0][-1]).casefold())
-        elif self.library_sort == "Most played":
-            games.sort(key=lambda item: (item[1] or {}).get("playtime_s") or 0, reverse=True)
-        return games + ([(("repo",), None)] if self.has_library and not self.restricted else [])
+        return self.game_items() + ([(("repo",), None)] if self.has_library and not self.restricted else [])
 
     @staticmethod
     def find(items, key, idx):
@@ -1364,7 +1352,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         """Every screen and menu closed, for home or Who's playing."""
         self.close_parent()
         self.clear_report()
-        self.opts = None
         self.confirm = None
         self.picker = None
         self.pmenu = None
@@ -1404,8 +1391,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             j = min(len(items) - 1, i + 1)
         elif action == "confirm" and items:
             self.choose(items[i][0])
-        elif action == "start" and items:
-            self.open_options(items[i][0], "home")
+        elif action == "start" and items and items[i][0][0] == "game":
+            self.open_game(items[i][0][1])
+        elif action == "x" and items and self.can_close(items[i][0]):
+            self.ask_close("home")
         if j != i:
             self.row_key, self.row_idx = items[j][0], j
             self.place_pending = None
@@ -1470,11 +1459,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                      "Close this game and start it again to apply its current settings.")
             return
         self.log("resume_press", source=source)
-        # A dialog (a switch question, or Delete on another game)
-        # or the Options menu is moot once we go back to the game, and would
-        # reappear stale when it ends.
+        # A dialog (a switch question, or Delete on another game) is moot
+        # once we go back to the game, and would reappear stale when it ends.
         self.confirm = None
-        self.opts = None
         self.support_open = False
         self.clear_report()
         self.cancel_itch()
@@ -1485,6 +1472,17 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.resume_pending = False
             self.sync_pairing()
             self.say(NOT_ANSWERING)
+
+    def can_close(self, key):
+        """Whether X on this tile (or Game info) offers to close the suspended game."""
+        return key == self.paused_key() and not self.resume_locked and not self.quitting()
+
+    def ask_close(self, source="tile"):
+        """Ask before closing the suspended game."""
+        if not self.paused_key() or self.quitting():
+            return
+        self.confirm = {"cmd": "close", "id": self.game, "name": self.paused_title(), "source": source}
+        self.log("confirm_open", cmd="close", id=self.game, source=source)
 
     def close_suspended(self, source):
         """Close game: Quit, which saves, and the supervisor stops it by
@@ -1589,96 +1587,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.default_channel = msg["default_channel"]
         self.refresh_library()
 
-    # ── the Options menu ──
-    def option_items(self, key):
-        if key[0] != "game":
-            return []
-        rec = self.game_rec(key[1]) or {}
-        choices = [("Game info", "info")]
-        if self.manual_reports:
-            choices.append(("Report a problem", "report"))
-        if self.unlocked and key[1].startswith(("github:", "itch:")) and rec.get("state") == "installed" and not rec.get("approved"):
-            choices.append(("Allow for everyone", "allow"))
-        if key == self.paused_key():
-            players = [("Players", "players")] if self.session_state and len(self.profiles) >= 2 else []
-            return [] if self.quitting() else players + [("Close game", "close")] + choices
-        if self.restricted:
-            return choices
-        return choices + [
-            action for action in lib.actions(self.game_rec(key[1]) or {}, self.downloads.get(key[1]))
-            if action[1] in ("update", "download", "remove")
-        ]
-
-    def open_options(self, key, on):
-        items = self.option_items(key)
-        if not items:
-            return
-        if on == "home":
-            self.row_key = key
-            self.place_pending = None
-            self.row_index()
-        elif on == "all":
-            self.all_key = key
-            self.all_index()
-        self.opts = {"key": key, "on": on, "cmd": items[0][1]}
-        self.log("options_open", key=list(key), on=on)
-
-    def drop_stale_options(self):
-        """The Options menu goes when there's nothing left to show: its tile
-        left the list some other way than its own Remove (another client
-        removed the game, a suspended game ended), or it has nothing to
-        offer. Kept, it would be drawn nowhere and still take the presses.
-        After every supervisor message and before every press."""
-        if self.opts and not self.options_view():
-            self.log("options_close", key=list(self.opts["key"]), why="gone")
-            self.opts = None
-
-    def options_index(self, items):
-        # A reporter reconnect must never turn the next A into an upload.
-        # If the selected row goes away, fall back to the harmless Game info.
-        for index, (_, cmd) in enumerate(items):
-            if cmd == self.opts["cmd"]:
-                return index
-        self.opts["cmd"] = "info"
-        return items.index(("Game info", "info"))
-
-    def press_options(self, action):
-        o = self.opts
-        items = self.option_items(o["key"])
-        if not items:
-            self.opts = None
-            return
-        i = self.options_index(items)
-        if action in ("up", "down"):
-            j = max(0, min(len(items) - 1, i + (1 if action == "down" else -1)))
-            if j != i:
-                o["cmd"] = items[j][1]
-                self.log("focus_moved", screen="options", **{"from": i, "to": j})
-        elif action in ("back", "start"):
-            self.opts = None
-            self.log("options_close", key=list(o["key"]))
-        elif action == "confirm":
-            self.opts = None
-            label, cmd = items[i]
-            key = o["key"]
-            self.log("options_choose", key=list(key), cmd=cmd)
-            if cmd == "close":
-                self.close_suspended("options")
-            elif cmd == "players":
-                self.open_players()
-            elif cmd == "info":
-                self.open_game(key[1])
-            elif cmd == "report":
-                self.send_report("manual", game=key[1])
-            elif cmd == "allow":
-                self.open_review("allow", game=self.game_rec(key[1]))
-            elif cmd == "download":
-                self.download(key[1])
-            elif cmd == "update":
-                self.update_game(key[1])
-            elif cmd in lib.CONFIRM:
-                self.ask_confirm(cmd, key[1])
-
     # ── All games ──
     def open_all(self):
         """All games, from the header or its tile on home: the whole library, focus on the
@@ -1688,7 +1596,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.set_screen("all")
 
     def close_all(self):
-        if self.storage_filter is not None:
+        if self.all_from_storage:
+            self.all_from_storage = False
             self.bar = "gear"
             self.set_screen("settings")
             self.section_shown()
@@ -1700,16 +1609,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.set_screen("home")
 
     def press_all(self, action):
-        if action in ("x", "y"):
-            if action == "x":
-                filters = ("All games", "Installed")
-                self.library_filter = filters[(filters.index(self.library_filter) + 1) % len(filters)]
-            else:
-                sorts = ("Recently played", "A–Z", "Most played")
-                self.library_sort = sorts[(sorts.index(self.library_sort) + 1) % len(sorts)]
-            self.all_key = None
-            self.all_idx = self.all_row = 0
-            return
         items = self.all_items()
         if not items:
             if action == "up":
@@ -1718,6 +1617,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.close_all()
             return
         i = self.all_index(items)
+        if action == "x" and self.can_close(items[i][0]):
+            return self.ask_close("all")
         n = len(items)
         j = i
         if action == "left":
@@ -1734,8 +1635,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return self.close_all()
         elif action == "confirm":
             return self.choose(items[i][0])
-        elif action == "start":
-            return self.open_options(items[i][0], "all")
+        elif action == "start" and items[i][0][0] == "game":
+            return self.open_game(items[i][0][1])
         if j != i:
             self.all_key, self.all_idx = items[j][0], j
             self.log("focus_moved", screen="all", **{"from": i, "to": j})
@@ -1860,13 +1761,18 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.support_timer = False
         self.check_support()
 
+    def can_allow(self, gid, rec):
+        return bool(self.unlocked and isinstance(gid, str) and gid.startswith(("github:", "itch:"))
+                    and rec.get("state") == "installed" and not rec.get("approved"))
+
     def game_actions(self):
         rec = self.page_rec or {}
-        extra = [("Content information", "content")] if "content_notes" in rec else []
+        allow = [("Allow for everyone", "allow")] if self.can_allow(self.page, rec) else []
+        content = [("Content information", "content")] if "content_notes" in rec else []
+        report = [("Report a problem", "report")] if self.manual_reports else []
         if ("game", self.page) == self.paused_key() and not self.resume_locked:
-            if self.session_state and len(self.profiles) >= 2:
-                extra.insert(0, ("Players", "players"))
-            return [("Resume", "resume")] + extra
+            players = [("Players", "players")] if self.session_state and len(self.profiles) >= 2 else []
+            return [("Resume", "resume"), ("Close game", "close")] + players + allow + content + report
         acts = lib.actions(rec, self.downloads.get(self.page), support=bool(self.page_support))
         if not self.itch_pilot and self.page and self.page.startswith("itch:"):
             acts = [act for act in acts if not act[1].startswith("itch_") and act[1] != "check_update"]
@@ -1875,10 +1781,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         elif self.controls and rec.get("shared_dev"):
             # Manage the shared rule in System > Game development even during an unlock.
             acts = [act for act in acts if act[1] != "set_internet"]
-        acts += extra
         if self.page in self.blocked:
             acts = [("Play anyway", "play") if cmd == "play" else (label, cmd) for label, cmd in acts]
-        return acts
+        # Keep Uninstall at the end of Overview, and Report a problem after it in Details.
+        remove = [a for a in acts if a[1] == "remove"]
+        acts = [a for a in acts if a[1] != "remove"]
+        return acts + allow + content + remove + report
 
     def page_actions(self):
         """Only the visible actions can receive focus or be activated."""
@@ -1886,21 +1794,24 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return []
         acts = self.game_actions()
         if self.page_details:
-            # Keep Install alongside the release controls so the selected
-            # channel and version are visible when installing a pre-release,
-            # and keep Skip shader preparation if an update/install started here.
-            return [a for a in acts if a[1] in GAME_MANAGEMENT or a[1] in ("download", "skip_prepare")]
-        main = [a for a in acts if a[1] not in GAME_MANAGEMENT]
+            # Keep Install, Update, Uninstall and Skip shader preparation
+            # alongside the release and storage controls in Details.
+            return [a for a in acts if a[1] in GAME_DETAILS_ONLY or a[1] in GAME_DETAILS_SHARED]
+        main = [a for a in acts if a[1] not in GAME_DETAILS_ONLY]
         # Keep the top pair in place as optional actions arrive.
         main.insert(1, ("Details", "details"))
         return main
 
     def page_index(self, acts=None):
         """The focused button. When it goes away (Clear save data, once
-        cleared), focus stays where it was."""
+        cleared), focus stays where it was — except Report a problem, whose
+        disappearance falls back safely instead of landing on Uninstall."""
         commands = [a[1] for a in (self.page_actions() if acts is None else acts)]
         if self.page_sel in commands:
             self.page_idx = commands.index(self.page_sel)
+        elif self.page_sel == "report":
+            self.page_idx = 0
+            self.page_sel = commands[0] if commands else None
         else:
             self.page_idx = max(0, min(self.page_idx, len(commands) - 1))
         return self.page_idx
@@ -1914,6 +1825,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.detail_page = 0
                 return
             return self.close_game()
+        if action == "x" and self.can_close(("game", self.page)):
+            return self.ask_close("game_info")
         if action in ("lb", "rb"):
             # Only the layout knows how many lines or facts fit on screen.
             self.detail_page += 1 if action == "rb" else -1
@@ -1959,6 +1872,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.open_players()
         elif cmd == "resume":
             self.resume("game_info")
+        elif cmd == "close":
+            self.ask_close("game_info")
+        elif cmd == "allow":
+            self.open_review("allow", game=self.page_rec)
+        elif cmd == "report":
+            self.send_report("manual", game=gid)
         elif cmd == "play" and self.paused_key():
             self.ask_switch(("game", gid), self.name_of(gid))
         elif cmd == "play":
@@ -2599,7 +2518,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.session_grid and self.session_grid.mode == "overlay":
             self.sup.send(cmd="home")
         self.confirm = None  # a question about what was under it has no answer now
-        self.opts = None
         self.picker = None
         self.pmenu = None
         if self.screen == "order":
@@ -3271,11 +3189,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.resume_pending = False
         if state != "paused":
             self.closing = False  # gone (or, from elsewhere, resumed)
+        # A reconnect can replace the paused game without an intervening idle event.
+        if (self.confirm and self.confirm["cmd"] == "close"
+                and not self.can_close(("game", self.confirm["id"]))):
+            self.confirm = None
         if state in GAME_FRONT:
             self.close_parent()
             self.clear_report()
             self.switch = None  # a game started meanwhile, from somewhere else
-            self.opts = None
             self.pmenu = None
             self.support_open = False
             self.cancel_itch()
@@ -3496,7 +3417,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             reason = string(msg.get("reason"))
             self.say(safe(msg.get("detail") or msg.get("error") or REASONS.get(reason, reason)
                           or "That didn't work.", 200))
-        self.drop_stale_options()
 
     def on_ended(self, msg):
         reason = string(msg.get("reason"))
@@ -3622,8 +3542,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.downloads.pop(gid, None)
         if self.page == gid:
             self.close_game()
-        if self.opts and self.opts["key"] == ("game", gid):
-            self.opts = None
 
     def update_game_fields(self, gid, **fields):
         for game in self.games + ([self.page_rec] if self.page_rec else []):
@@ -3638,8 +3556,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.update_game_fields(gid, update=upd, update_needed=bool(upd and upd.get("state") == "available"))
 
     def on_done(self, msg):
-        """A reply to a command on a game: from its Options menu, its tile
-        or Game info."""
+        """A reply to a command on a game: from its tile or Game info."""
         cmd = msg["reply_to"]
         gid = self.replied(cmd, string(msg.get("id")))
         if gid and gid.startswith("itch:") and cmd == "check_update":
@@ -3798,31 +3715,43 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             t.update(badge=words, brief=words, tone="text", icon="pause", progress=-2.0)
         return t
 
+    def tile_hint(self, entry, name=None, *, allow_info=True):
+        """Describe what confirm, X (Close) and Start (Game info) do on this tile."""
+        key, rec = entry
+        if name is None:
+            name = safe(lib.display_name(rec), 120) if key[0] == "game" else self.tile(key, rec)["name"]
+        layout = self.pad_layout()
+        hint = {"button": self.glyph("A", layout), "label": name}
+        if key[0] == "all":
+            hint["label"] = "Open library"
+        elif key[0] == "game":
+            if not allow_info:
+                verb = "View"
+            elif key == self.paused_key() and not self.resume_locked:
+                if self.quitting():
+                    return {}
+                verb = "Resume"
+            elif lib.state_of(rec, self.downloads.get(key[1])) == "installed" and key[1] not in self.blocked:
+                verb = "Play"
+            else:
+                verb = "View"
+            hint["label"] = f"{verb} {name}"
+            if allow_info and self.can_close(key):
+                hint["close"] = self.glyph("X", layout)
+            if allow_info and verb != "View":
+                hint["info"] = PAD_LABELS.get(layout, PAD_LABELS["xbox"])["start"]
+        return hint
+
     def all_tiles(self):
         return [self.tile(k, rec) for k, rec in self.all_items()]
 
     def all_view(self):
         active = self.screen == "all"
-        return {"focus": self.all_index(), "row": self.all_first_row() if active else self.all_row,
-                "ring": active and not (self.opts and self.opts["on"] == "all"),
-                "filter": self.library_filter, "sort": self.library_sort}
-
-    def options_view(self):
-        """The Options menu, beside its tile: {on: "home" | "all", index:
-        the tile's place there, items: [label], focus}, or {}."""
-        o = self.opts
-        if not o or not self.at_screens():
-            return {}
-        items = self.option_items(o["key"])
-        keys = [k for k, _ in (self.row_items() if o["on"] == "home" else self.all_items())]
-        if not items or o["key"] not in keys:
-            return {}
-        focus = self.options_index(items)
-        view = {"on": o["on"], "index": keys.index(o["key"]), "items": [label for label, _ in items],
-                "focus": focus}
-        if items[focus][1] == "report":
-            view["note"] = REPORT_DETAIL + ". Details at couchmix.gg/privacy."
-        return view
+        items = self.all_items()
+        focus = self.all_index(items)
+        hint = self.tile_hint(items[focus]) if active and items else {}
+        return {"focus": focus, "row": self.all_first_row() if active else self.all_row,
+                "ring": active, "hint": hint}
 
     def theme_view(self):
         mode = self.background
@@ -3912,6 +3841,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.screen != "game" or not self.page:
             return {}
         if ("game", self.page) == self.paused_key() and not self.resume_locked:
+            if not self.page_details:
+                return {}  # Resume already shows the game's state on the overview.
             return {"tone": "accent", "status": "Suspended.", "icon": "pause",
                     "detail": "", "progress": -2.0}
         rec, dl = self.page_rec or {"id": self.page}, self.downloads.get(self.page)
@@ -3930,11 +3861,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 sentence = "Getting ready to play…" if dl.get("state") == "web_runtime" else lib.row_status(dl)
             elif tone == "accent":
                 older = lib.downgrade_words(rec, lib.update_info(rec))
-                sentence = "Older release available in Details." if older else "Update available in Details."
+                sentence = "Older release available." if older else "Update available."
             elif tone == "dim" and rec.get("latest_prerelease_tag") and rec.get("release_status") != "unsupported_arch":
                 sentence = "Only a pre-release is available. See Details."
             elif tone == "bad" and lib.hardware_incompatible(rec) and lib.update_info(rec).get("state") == "available":
-                sentence = f"{sentence} An update is available in Details."
+                sentence = f"{sentence} An update is available."
         if not self.restricted and self.page.startswith("itch:") and rec.get("itch_note") and frac is None:
             detail = rec["itch_note"]
         icon = {"busy": "busy", "bad": "bad"}.get(tone, "")
@@ -4012,6 +3943,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 if label in highlights:
                     row["icon"] = highlights[label]
                 rows.append(row)
+        focus = self.page_index(acts)
+        action_note = (REPORT_DETAIL + ". Details at couchmix.gg/privacy."
+                       if self.page_details and 0 <= focus < len(acts) and acts[focus][1] == "report" else "")
         return {
             "name": safe(lib.display_name(rec), 200), "cover": cover_view(self.page, rec.get("cover_file")),
             "subtitle": safe(subtitle), "disclosure": ONLINE_NOTE if online and rec.get("multi_profile") else "",
@@ -4023,7 +3957,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             "notes": page_notes,
             "hardwareNote": safe(" ".join(lib.hardware_warnings(rec, allow_performance_mode=not self.restricted)), 300),
             "hardwareTone": lib.hardware_tone(rec),
-            "actions": [a[0] for a in acts], "commands": [a[1] for a in acts], "focus": self.page_index(acts),
+            "actionNote": action_note,
+            "actions": [a[0] for a in acts], "commands": [a[1] for a in acts], "focus": focus,
         }
 
     @staticmethod
@@ -4116,6 +4051,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return self.update_dialog(self.confirm["cmd"])
         if self.confirm and self.at_screens() and self.confirm["cmd"] in ("install", "repair"):
             return self.install_dialog(self.confirm)
+        if self.confirm and self.at_screens() and self.confirm["cmd"] == "close":
+            c = self.confirm
+            paused = "The paused game" if c["name"] == "the paused game" else c["name"]
+            return {"kind": "confirm", "title": safe(f"Close {c['name']}?", 300),
+                    "body": safe(f"{paused} is saved and closed.", 400),
+                    "yes": "Close game", "no": "Cancel"}
         if self.confirm and self.at_screens() and self.confirm["cmd"] in ("switch", "profile_switch"):
             c = self.confirm
             paused = "The paused game" if c["paused"] == "the paused game" else c["paused"]
@@ -5092,8 +5033,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def setting_do(self, act):
         what = act[0]
         if what == "manage_games":
-            self.storage_filter = self.library_filter
-            self.library_filter = "Installed"
+            self.all_from_storage = True
             self.open_all()
         elif what in SETTING_DETAILS:
             self.settings_detail = what
