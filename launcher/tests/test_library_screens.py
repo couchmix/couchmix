@@ -746,15 +746,19 @@ class CoverArt(Base, unittest.TestCase):
         # At this size both images use the same 266 px raster bucket.
         # A cached square tile must not replace the uncropped 2:1 cover.
         self.view.resize(624, 351)
+        self.assertTrue(self.pump(lambda: self.view.rootObject().width() == 624))
         la.open_game("breakout")
         cover = self.item("pageCover")
-        self.assertTrue(self.pump(lambda: cover.property("artworkReady")))
+        self.assertEqual(cover.property("rasterSide"), 266)
+        self.assertTrue(self.pump(lambda: cover.property("artworkReady")
+                                  and "screen" not in self.backend.anims))
         frame = self.draw()
         left, top, right, bottom = self.box(cover)
         mid = round((left + right) / 2)
         for fraction in (.2, .3, .7, .8):
             pixel = frame.pixelColor(mid, round(top + (bottom - top) * fraction))
-            self.assertEqual(pixel.name() == self.ART, .25 < fraction < .75)
+            self.assertEqual(pixel.name() == self.ART, .25 < fraction < .75,
+                             f"fraction={fraction}, pixel={pixel.name()}")
 
     def test_a_library_games_cover_on_its_tile_its_page_and_the_starting_screen(self):
         la = self.start("design")

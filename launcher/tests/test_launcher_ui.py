@@ -470,6 +470,49 @@ Canvas {
             self.assertGreater(union, 0, f"icon {name} rendered empty")
             self.assertGreaterEqual(inter / union, 0.98, f"icon {name} diverged from Canvas")
 
+    def test_fader_reaches_full_opacity_in_software_renderer(self):
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QColor
+        from PySide6.QtQuick import QQuickItem, QQuickView
+
+        qml_url = QUrl.fromLocalFile(os.path.join(os.path.dirname(HERE), "qml")).toString()
+        qml_path = os.path.join(self.tmp, "fader_opacity.qml")
+        with open(qml_path, "w", encoding="utf-8") as f:
+            f.write(f"""import QtQuick
+import "{qml_url}" as Launcher
+Rectangle {{
+    id: root
+    property bool live: false
+    property int fade: 180
+    width: 32; height: 32
+    color: "#101527"
+    Launcher.Fader {{
+        id: fader
+        objectName: "fader"
+        anchors.fill: parent
+        active: false
+        Rectangle {{ anchors.fill: parent; color: "#e0109a" }}
+    }}
+}}
+""")
+        view = QQuickView()
+        self.addCleanup(view.close)
+        view.setColor(QColor("#101527"))
+        view.setSource(QUrl.fromLocalFile(qml_path))
+        self.assertEqual(view.status(), QQuickView.Status.Ready, [e.toString() for e in view.errors()])
+        view.resize(32, 32)
+        view.show()
+        fader = view.rootObject().findChild(QQuickItem, "fader")
+        self.assertIsNotNone(fader)
+        # Step through the tail of an ease-out curve where Qt's software
+        # renderer compares node opacity with float qFuzzyCompare (1e-5).
+        for progress in (0.5, 0.9985, 0.999998, 1.0):
+            fader.setProperty("fadeProgress", progress)
+            qt.processEvents()
+            img = view.grabWindow()
+        self.assertEqual(fader.opacity(), 1.0)
+        self.assertEqual(img.pixelColor(16, 16).name(), "#e0109a")
+
     def test_another_game_over_a_suspended_one(self):
         """A on another game while one is suspended asks to close it first,
         then starts the other."""
