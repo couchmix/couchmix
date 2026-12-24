@@ -5,9 +5,10 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from couchmix_launcher.console import Console  # noqa: E402
+from couchmix_launcher.console import KEEP_AFTER_S, Console  # noqa: E402
 from couchmix_launcher.hwbench import HWBENCH_RETRY_SETTLE_S, HWBENCH_SETTLE_S  # noqa: E402
 from couchmix_launcher.navigation import LauncherMenus  # noqa: E402
+from couchmix_launcher.netsetup import FOUR_K_TRY_TIMEOUT_S, SETTLE_S, setup_resolution  # noqa: E402
 
 
 class FakeSocket:
@@ -64,17 +65,24 @@ class HardwareBenchLauncherTests(unittest.TestCase):
             for _, fn in due:
                 fn()
 
-    def _connect_system_ready(self, c, *, setup_wanted=False):
+    def _connect_system_ready(self, c, *, setup_wanted=False, modes=None, output_name="HDMI-A-1",
+                              mode=None, override=None, trial=None):
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        out_modes = list(modes) if modes is not None else [m1080]
+        cur = mode if mode is not None else m1080
         c.on_system({
             "event": "system",
             "setup": {"wanted": setup_wanted},
             "device": {
                 "model": "Orange Pi 6",
                 "input": {"builtin_pad": True},
-                "display": {"internal_panel": False},
+                "display": {"internal_panel": output_name.startswith(("DSI-", "eDP-", "LVDS-"))},
             },
-            "display": {"outputs": [{"name": "HDMI-A-1", "connected": True, "rule": "1080p60",
-                                     "mode": {"id": "1080p60"}, "auto": {"id": "1080p60"}}]},
+            "display": {
+                "outputs": [{"name": output_name, "connected": True, "rule": "1080p60",
+                             "mode": cur, "auto": m1080, "override": override, "modes": out_modes}],
+                "trial": trial,
+            },
             "network": {"connectivity": "full", "ethernet": {"connected": True}},
             "devmode": {"on": False},
         })
@@ -543,6 +551,213 @@ class HardwareBenchLauncherTests(unittest.TestCase):
         self.assertIn(("library", None), cmds)
         self.assertIn(("github_search", ""), cmds)
         self.assertIn(("github_search", "arcade"), cmds)
+
+    def test_offer_4k60_qualification_thresholds_and_guards(self):
+        m4k60 = {"id": "3840x2160@60000", "width": 3840, "height": 2160, "hz": 60.0}
+        m4k5994 = {"id": "3840x2160@59940", "width": 3840, "height": 2160, "hz": 59.94}
+        m4k30 = {"id": "3840x2160@30000", "width": 3840, "height": 2160, "hz": 30.0}
+        m4k120 = {"id": "3840x2160@120000", "width": 3840, "height": 2160, "hz": 120.0}
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        ok_hw = {"arch": "amd64", "memory_total_mb": 7716, "gpu_tier": 4, "cpu_tier": 3,
+                 "bench_needed": False, "bench_fallback": False, "software_gpu": False}
+
+        # Qualifies on nominal 8 GB + GPU tier 4 + 4K60 TV (prefers 60 Hz over 59.94 Hz).
+        c = self.make_console()
+        self._connect_system_ready(c, modes=[m4k5994, m4k60, m4k30, m1080])
+        c.on_hardware_profile(ok_hw)
+        self.assertEqual(c.offer_4k60_mode()["id"], "3840x2160@60000")
+
+        # 59.94 Hz alone also qualifies.
+        self._connect_system_ready(c, modes=[m4k5994, m1080])
+        self.assertEqual(c.offer_4k60_mode()["id"], "3840x2160@59940")
+
+        # Non-qualifying hardware combinations.
+        for bad_hw in (
+            {**ok_hw, "gpu_tier": 3},
+            {**ok_hw, "gpu_tier": None},
+            {**ok_hw, "memory_total_mb": 6144},
+            {**ok_hw, "memory_total_mb": 4096},
+            {**ok_hw, "software_gpu": True},
+            {**ok_hw, "bench_needed": True},
+            {**ok_hw, "bench_fallback": True},
+        ):
+            c.on_hardware_profile(bad_hw)
+            self.assertIsNone(c.offer_4k60_mode(), bad_hw)
+        c.on_hardware_profile(ok_hw)
+
+        # Non-qualifying display states: 4K30/4K120 only, internal panel, override set, already 4K, system down.
+        self._connect_system_ready(c, modes=[m4k30, m4k120, m1080])
+        self.assertIsNone(c.offer_4k60_mode())
+        self._connect_system_ready(c, modes=[m4k60, m1080], output_name="eDP-1")
+        self.assertIsNone(c.offer_4k60_mode())
+        self._connect_system_ready(c, modes=[m4k60, m1080], override=m1080)
+        self.assertIsNone(c.offer_4k60_mode())
+        self._connect_system_ready(c, modes=[m4k60, m1080], mode=m4k60)
+        self.assertIsNone(c.offer_4k60_mode())
+        self._connect_system_ready(c, modes=[m4k60, m1080])
+        self.system.up = False
+        self.assertIsNone(c.offer_4k60_mode())
+
+    def test_post_bench_4k60_prompt_try_trial_keep_and_finish_setup(self):
+        m4k60 = {"id": "3840x2160@60000", "width": 3840, "height": 2160, "hz": 60.0}
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        c = self.make_console()
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080])
+        c.on_sup({
+            "reply_to": "status", "ok": True, "state": "idle",
+            "hardware": {
+                "arch": "amd64", "memory_total_mb": 15872, "memory_max_mb": 15360,
+                "graphics": {"gles": "3.2", "vulkan": "1.4"},
+                "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False,
+            },
+        })
+        self.assertEqual((c.screen, c.step_text()), ("profile", "Step 1 of 2"))
+        c.setup_profile_saved()
+        self.assertEqual((c.screen, c.step_text()), ("hwbench", "Step 2 of 2"))
+        self.advance(HWBENCH_SETTLE_S + 0.01)
+
+        done_hw = {"arch": "amd64", "memory_total_mb": 15872, "graphics": {"gles": "3.2", "vulkan": "1.4"},
+                   "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False}
+        c.on_sup({"event": "hardware_changed", "hardware": done_hw})
+        c.on_sup({"event": "hardware_bench", "state": "done", "hardware": done_hw, "gpu_tier": 4, "cpu_tier": 3})
+
+        # Advances to unnumbered setup4k instead of Home (never growing the step total).
+        self.assertEqual((c.screen, c.step_text()), ("setup4k", ""))
+        self.assertTrue(c.header_view().get("setup"))
+        self.assertNotIn("step", c.header_view())
+        self.assertEqual(setup_resolution({"width": 2560, "height": 1440}), "1440p")
+        v = c.setuptv_view()
+        self.assertEqual(v, c.setup4k_view())
+        self.assertEqual(v["title"], "Use 4K?")
+        self.assertIn("look sharper", v["line"])
+        self.assertNotIn("Hz", v["line"])
+        self.assertEqual(v["buttons"], ["Try 4K", "Not now"])
+        self.assertEqual(v["focus"], 0)
+
+        # Early A and Back do not leave setup4k or re-run bench.
+        c.press("confirm", "pad")
+        c.press("back", "pad")
+        self.assertEqual(c.screen, "setup4k")
+        self.assertFalse(any(m.get("cmd") == "set_mode" for m in self.system.sent))
+
+        # Try 4K sends the exact mode once, ignoring duplicate presses while in flight.
+        self.advance(SETTLE_S + 0.05)
+        c.press("confirm", "pad")
+        c.press("confirm", "pad")
+        set_modes = [m for m in self.system.sent if m.get("cmd") == "set_mode"]
+        self.assertEqual(set_modes, [{"cmd": "set_mode", "mode": "3840x2160@60000", "output": "HDMI-A-1"}])
+
+        # Unrelated pre-trial system snapshot does not prematurely revert or exit.
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080])
+        self.assertEqual((c.screen, c.setup_sel), ("setup4k", 0))
+
+        # Trial starts -> Keep dialog appears over steady setup4k view.
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080], mode=m4k60,
+                                   trial={"mode": m4k60, "seconds": 15})
+        trial = c.dialog_view()
+        self.assertEqual((trial["kind"], trial["title"]), ("keep", "Keep 4K?"))
+        self.assertEqual(trial["body"], "The picture will switch back in 15 seconds unless you choose Keep.")
+        self.assertEqual(c.setup4k_view(), v)
+
+        # Confirm Keep after KEEP_AFTER_S -> keep_mode sent; confirmed override finishes setup on Home.
+        self.advance(KEEP_AFTER_S + 0.05)
+        c.press("confirm", "pad")
+        self.assertEqual(self.system.sent[-1], {"cmd": "keep_mode"})
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080], mode=m4k60, override=m4k60)
+        self.assertEqual(c.screen, "home")
+        self.assertIsNone(c.setup)
+        self.assertIn({"cmd": "setup", "done": True}, self.system.sent)
+
+    def test_post_bench_4k60_revert_refusal_stay_and_5994hz(self):
+        m4k5994 = {"id": "3840x2160@59940", "width": 3840, "height": 2160, "hz": 59.94}
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        c = self.make_console()
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k5994, m1080])
+        # Pre-cached Tier 4 console skips bench and still shows setup4k after profile.
+        c.on_sup({
+            "reply_to": "status", "ok": True, "state": "idle",
+            "hardware": {
+                "arch": "amd64", "memory_total_mb": 8192,
+                "graphics": {"gles": "3.2"}, "gpu_tier": 4, "cpu_tier": 3,
+                "bench_needed": False, "software_gpu": False,
+            },
+        })
+        self.assertEqual((c.screen, c.step_text()), ("profile", "Step 1 of 1"))
+        c.setup_profile_saved()
+        self.assertEqual((c.screen, c.step_text()), ("setup4k", ""))
+        self.assertEqual(c.setup4k_view()["title"], "Use 4K?")
+        self.assertEqual(c.setup4k_view()["buttons"], ["Try 4K", "Not now"])
+
+        # Refused set_mode clears in-flight state and moves focus to Not now.
+        self.advance(SETTLE_S + 0.05)
+        c.press("confirm", "pad")
+        self.assertEqual(self.system.sent[-1]["mode"], "3840x2160@59940")
+        c.on_system({"reply_to": "set_mode", "ok": False, "error": "The display didn't take that mode."})
+        self.assertEqual((c.screen, c.setup_sel), ("setup4k", 1))
+        self.assertIn("didn't take", c.toasts_said[-1])
+
+        # Retry, enter trial, then revert -> stays on setup4k with focus on Not now.
+        c.press("left", "pad")
+        c.press("confirm", "pad")
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k5994, m1080], mode=m4k5994,
+                                   trial={"mode": m4k5994, "seconds": 15})
+        self.assertEqual(c.dialog_view()["title"], "Keep 4K?")
+        self.advance(14)
+        self.assertIn("in 1 second unless", c.dialog_view()["body"])
+        c.press("back", "pad")
+        self.assertEqual(self.system.sent[-1], {"cmd": "revert_mode"})
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k5994, m1080], mode=m1080)
+        self.assertEqual((c.screen, c.setup_sel), ("setup4k", 1))
+
+        # Not now finishes setup without requesting another display change.
+        before = len(self.system.sent)
+        c.press("confirm", "pad")
+        self.assertEqual(c.screen, "home")
+        self.assertIsNone(c.setup)
+        self.assertFalse(any(m["cmd"] == "set_mode" for m in self.system.sent[before:]))
+
+    def test_setup4k_finishes_if_4k_tv_unplugged_while_open(self):
+        m4k60 = {"id": "3840x2160@60000", "width": 3840, "height": 2160, "hz": 60.0}
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        c = self.make_console()
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080])
+        c.on_sup({
+            "reply_to": "status", "ok": True, "state": "idle",
+            "hardware": {"arch": "amd64", "memory_total_mb": 8192, "graphics": {"gles": "3.2"},
+                         "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False},
+        })
+        c.setup_profile_saved()
+        self.assertEqual(c.screen, "setup4k")
+        # Swapped to a 1080p-only TV -> setup4k finishes cleanly.
+        self._connect_system_ready(c, setup_wanted=True, modes=[m1080])
+        self.assertEqual(c.screen, "home")
+        self.assertIsNone(c.setup)
+
+    def test_setup4k_try_timeout_unlocks_input_and_focuses_not_now(self):
+        m4k60 = {"id": "3840x2160@60000", "width": 3840, "height": 2160, "hz": 60.0}
+        m1080 = {"id": "1920x1080@60000", "width": 1920, "height": 1080, "hz": 60.0}
+        c = self.make_console()
+        self._connect_system_ready(c, setup_wanted=True, modes=[m4k60, m1080])
+        c.on_sup({
+            "reply_to": "status", "ok": True, "state": "idle",
+            "hardware": {"arch": "amd64", "memory_total_mb": 16384, "graphics": {"gles": "3.2"},
+                         "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False},
+        })
+        c.setup_profile_saved()
+        self.advance(SETTLE_S + 0.05)
+        c.press("confirm", "pad")
+        self.assertEqual(self.system.sent[-1]["cmd"], "set_mode")
+        # Input stays locked while set_mode is in flight before timeout.
+        c.press("right", "pad")
+        self.assertEqual(c.setup_sel, 0)
+        # If couchmix-system never starts a trial, timeout unlocks and focuses Not now.
+        self.advance(FOUR_K_TRY_TIMEOUT_S + 0.05)
+        self.assertEqual((c.screen, c.setup_sel), ("setup4k", 1))
+        self.assertIn("didn't switch to 4K", c.toasts_said[-1])
+        # Player can now press confirm on Not now and finish setup cleanly.
+        c.press("confirm", "pad")
+        self.assertEqual(c.screen, "home")
+        self.assertIsNone(c.setup)
 
 
 if __name__ == "__main__":

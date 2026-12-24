@@ -34,14 +34,17 @@ network in use asks twice. No press on the password keyboard is logged
 by name, here or in couchmix-input.
 
 The first-time setup runs while couchmix-system says it's wanted (its
-marker file in the persistent home directory). Steps run in order with dynamic "Step N of M" in the top
-bar: the pairing screen; the TV check ("Does this look right?", Keep or
-the mode picker — skipped when the TV is already cleanly in its automatic
-1080p60/59.94 mode); Wi-Fi (skipped if the console is online already; its
-list's focus kept by network, Set up Wi-Fi later always in view); and
-Who's playing, the Add profile screen renaming the first profile. Saving
-Who's playing ends setup on home, and couchmix-system takes the marker
-away.
+marker file in the persistent home directory). Numbered steps run in order
+with dynamic "Step N of M" in the top bar: the pairing screen; the TV check
+("Does this look right?", Keep or the mode picker — skipped when the TV is
+already cleanly in its automatic 1080p60/59.94 mode); Wi-Fi (skipped if the
+console is online already; its list's focus kept by network, Set up Wi-Fi
+later always in view); Who's playing, the Add profile screen renaming the
+first profile; and the static hardware performance check (when tiers aren't
+cached yet). After the check, qualifying consoles (GPU tier 4+, nominal
+8 GB+ RAM, hardware GPU) on a 4K@60/59.94 Hz TV see an optional unnumbered
+"Use 4K?" prompt that uses the existing 15-second Keep/Go back trial before
+landing on Home, and couchmix-system takes the marker away.
 
 The Wi-Fi country: a console from the image has none, and
 couchmix-system listens for the one the access points nearby announce
@@ -62,8 +65,10 @@ itself.
 
 import unicodedata
 
-from . import osk
+from . import hwbench, osk
 from . import profiles as prof
+
+INTERNAL_CONNECTORS = ("DSI-", "eDP-", "LVDS-")
 
 SCAN_EVERY_S = 20.0  # while the Network screen, or the setup's Wi-Fi step, is up
 NETS_SHOWN = 5  # nearby networks in view at once in Settings (3 with Ethernet above)
@@ -84,6 +89,16 @@ COUNTRY_STATES = ("unknown", "set", "unset", "finding", "pick", "setting", "fail
 COUNTRY_WAITING = ("unset", "finding", "setting")
 COUNTRY_FAILED = "The console couldn't set its Wi-Fi country."
 SETTLE_S = 0.6  # no A taken on the Wi-Fi step for this long after it opens, or what it shows changes
+FOUR_K_TRY_TIMEOUT_S = 10.0  # unlock the 4K prompt if set_mode never enters a trial
+
+
+def setup_resolution(mode):
+    """A short name for setup. The mode picker shows the full refresh rate."""
+    if not mode or not mode.get("width") or not mode.get("height"):
+        return ""
+    w, h = mode["width"], mode["height"]
+    return {(3840, 2160): "4K", (2560, 1440): "1440p", (1920, 1080): "1080p", (1280, 720): "720p"}.get(
+        (w, h), f"{w} × {h}")
 
 
 def initial(name):
@@ -943,7 +958,7 @@ class NetSetup:
     def start_setup(self):
         builtin = self.setup_pad_builtin()
         self.setup = {"step": "pairing", "pairing_skipped": builtin, "tv_skipped": None,
-                      "wifi_skipped": None, "bench_skipped": None}
+                      "wifi_skipped": None, "bench_skipped": None, "fourk_skipped": None}
         self.log("setup_start", pairing_skipped=builtin)
         self.close_screens()
         self.whos = None
@@ -951,6 +966,31 @@ class NetSetup:
             self.setup_go("tv")
         else:
             self.setup_show()
+
+    def offer_4k60_mode(self):
+        """Return the TV's 3840x2160@60/59.94 mode dict when this console and
+        display qualify for a 4K60 suggestion, else None."""
+        if not self.system.up:
+            return None
+        hw = self.hardware
+        gpu = hw.get("gpu_tier")
+        mem = hw.get("memory_total_mb")
+        if (hw.get("software_gpu") or hw.get("bench_needed") or hw.get("bench_fallback")
+                or type(gpu) is not int or gpu < hwbench.FOUR_K_MIN_GPU_TIER
+                or type(mem) is not int or mem < hwbench.FOUR_K_MIN_MEMORY_MB):
+            return None
+        o = self.output()
+        if not o or not o["modes"] or o["override"] or o["name"].startswith(INTERNAL_CONNECTORS):
+            return None
+        cur = o["mode"]
+        if cur and cur.get("width") == 3840 and cur.get("height") == 2160:
+            return None
+        candidates = [m for m in o["modes"]
+                      if m.get("width") == 3840 and m.get("height") == 2160
+                      and m.get("hz") is not None and abs(m["hz"] - 60.0) <= 0.5]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda m: abs(m["hz"] - 60.0))
 
     def setup_tv_clean(self):
         """True when couchmix-system is up and the display is cleanly in its
@@ -966,11 +1006,13 @@ class NetSetup:
             return False
         if o.get("rule") == "1080p60":
             return True
-        return bool((self.sys.get("device") or {}).get("internal_panel")) and o["name"].startswith(("DSI-", "eDP-"))
+        return bool((self.sys.get("device") or {}).get("internal_panel")) and o["name"].startswith(INTERNAL_CONNECTORS)
 
     def setup_active_steps(self):
-        """Active steps in order: optional pairing, optional TV check, optional Wi-Fi,
-        and Who's playing."""
+        """Numbered setup steps in order: optional pairing, optional TV check,
+        optional Wi-Fi, Who's playing, and optional performance check. The
+        post-benchmark 4K offer is unnumbered so the step count never grows
+        mid-setup."""
         s = self.setup
         if not s:
             return ()
@@ -990,7 +1032,7 @@ class NetSetup:
 
     def step_text(self):
         s = self.setup
-        if not s:
+        if not s or s["step"] == "4k":
             return ""
         steps = self.setup_active_steps()
         i = steps.index(s["step"]) + 1 if s["step"] in steps else 1
@@ -1018,9 +1060,16 @@ class NetSetup:
         if step == "bench":
             if skipped or not self.hardware_bench_needed():
                 s["bench_skipped"] = True
-                step = "done"
+                step = "4k"
+                skipped = False
             else:
                 s["bench_skipped"] = False
+        if step == "4k":
+            if skipped or not self.offer_4k60_mode():
+                s["fourk_skipped"] = True
+                step = "done"
+            else:
+                s["fourk_skipped"] = False
         if step == "done":
             return self.finish_setup()
         old, s["step"] = s["step"], step
@@ -1032,7 +1081,7 @@ class NetSetup:
         """B goes back a step across only the steps that were shown (after
         Set up Wi-Fi later, back to its list)."""
         s = self.setup
-        if not s or s["step"] in ("pairing", "bench"):
+        if not s or s["step"] in ("pairing", "bench", "4k"):
             return
         steps = self.setup_active_steps()
         i = steps.index(s["step"]) if s["step"] in steps else 0
@@ -1072,9 +1121,18 @@ class NetSetup:
             self.setup_wifi_items()  # what it shows, from now: finding's clock starts
         elif s["step"] == "bench":
             if not self.hardware_bench_needed():
-                self.setup_go("done")
+                self.setup_go("4k")
             else:
                 self.open_hwbench("setup")
+        elif s["step"] == "4k":
+            if not self.offer_4k60_mode():
+                self.setup_go("done")
+            else:
+                s["fourk_trying"] = None
+                s["fourk_trial_seen"] = False
+                self.setup_sel = 0
+                self.setup_settle_at = self.clock()
+                self.set_screen("setup4k")
         else:
             # On the first profile, renamed. Before the supervisor's list is
             # in there's none yet: the form waits for it (setup_profiles).
@@ -1087,7 +1145,7 @@ class NetSetup:
 
     def finish_setup(self):
         self.log("setup_done", tv_skipped=self.setup["tv_skipped"], wifi_skipped=self.setup["wifi_skipped"],
-                 wifi_later=self.setup.get("wifi_later"))
+                 wifi_later=self.setup.get("wifi_later"), fourk_skipped=self.setup.get("fourk_skipped"))
         self.setup = None
         self.setup_wanted = False
         self.setup_finished = True
@@ -1302,32 +1360,130 @@ class NetSetup:
             self.log("setup_tv_press_early", button=self.TV_BUTTONS[i])
         elif action == "confirm":
             if i == 0:
-                self.log("setup_tv", answer="keep", mode=self.tv_mode_name())
+                self.log("setup_tv", answer="keep", mode=self.setup_tv_mode().get("name"))
                 self.setup_go("wifi")
             else:
                 self.log("setup_tv", answer="choose")
                 self.open_picker("modes")
 
-    def tv_mode_name(self):
-        o = self.output()
-        if not o:
-            return None
-        if o["override"]:
-            return o["override"]["name"]
-        return (o["mode"] or o["auto"] or {}).get("name")
+    def setup_tv_mode(self):
+        o = self.output() or {}
+        return o.get("override") or o.get("mode") or o.get("auto") or {}
 
     def setuptv_view(self):
+        if self.screen == "setup4k":
+            return self.setup4k_view()
         if self.screen != "setuptv" or not self.setup:
             return {}
         o = self.output()
-        name = self.tv_mode_name()
+        mode = self.setup_tv_mode()
+        name = setup_resolution(mode)
         if not self.system.up:
             line = "The console can't read the TV right now. Keep goes on, and Settings has the TV's modes later."
-        elif not o or not name:
+        elif not o or not mode:
             line = "The console couldn't read the TV's modes. Settings has them later."
+        elif not name:
+            line = "Make sure you can see the whole picture and read the text."
         elif o["override"] or (o["mode"] and o["auto"] and o["mode"].get("id") != o["auto"].get("id")):
             line = f"The TV is showing {name}."
         else:
-            line = f"The TV is showing {name}, picked automatically."
+            line = f"Couchmix chose {name} for your TV."
         return {"title": "Does this look right?", "line": self.safe_text(line, 300),
                 "buttons": list(self.TV_BUTTONS), "focus": self.setup_sel}
+
+    # Optional post-benchmark 4K offer on qualifying hardware and TVs.
+    FOUR_K_BUTTONS = ("Try 4K", "Not now")
+
+    def press_setup4k(self, action):
+        s = self.setup
+        if not s or s.get("step") != "4k":
+            return
+        if s.get("fourk_trying"):
+            return
+        i = self.setup_sel = max(0, min(self.setup_sel, len(self.FOUR_K_BUTTONS) - 1))
+        if action in ("left", "right"):
+            j = 0 if action == "left" else 1
+            if j != i:
+                self.setup_sel = j
+                self.log("focus_moved", screen="setup4k", **{"from": i, "to": j})
+        elif action == "confirm" and self.clock() - (self.setup_settle_at or 0) < SETTLE_S:
+            self.log("setup_4k_press_early", button=self.FOUR_K_BUTTONS[i])
+        elif action == "confirm":
+            if i == 0:
+                mode = self.offer_4k60_mode()
+                o = self.output()
+                if not mode or not o:
+                    self.setup_go("done")
+                    return
+                seq = s.get("fourk_try_seq", 0) + 1
+                s["fourk_try_seq"] = seq
+                s["fourk_trying"] = mode["id"]
+                s["fourk_trial_seen"] = False
+                self.log("setup_4k", answer="try", mode=mode["id"])
+                if not self.send_system("set_mode", mode=mode["id"], output=o["name"]):
+                    s["fourk_trying"] = None
+                    self.setup_sel = 1
+                else:
+                    self.timer(FOUR_K_TRY_TIMEOUT_S, lambda seq=seq: self.setup_4k_try_timeout(seq))
+            else:
+                self.log("setup_4k", answer="stay")
+                self.setup_go("done")
+
+    def setup_4k_try_timeout(self, seq):
+        """Recover if set_mode never enters a display trial or refuses."""
+        s = self.setup
+        if (not s or s.get("step") != "4k" or self.screen != "setup4k"
+                or not s.get("fourk_trying") or s.get("fourk_trial_seen")
+                or s.get("fourk_try_seq") != seq):
+            return
+        mode = s["fourk_trying"]
+        s["fourk_trying"] = None
+        s["fourk_trial_seen"] = False
+        self.setup_sel = 1
+        self.log("setup_4k", answer="timeout", mode=mode)
+        self.say("The TV didn't switch to 4K.")
+
+    def sync_setup_4k(self):
+        """Follow the 4K60 trial started from setup: finish setup when kept,
+        return focus to Not now when reverted, or finish if 4K60 vanished."""
+        s = self.setup
+        if not s or s.get("step") != "4k" or self.screen != "setup4k":
+            return
+        t = (self.sys.get("display") or {}).get("trial")
+        trying = s.get("fourk_trying")
+        o = self.output()
+        if trying:
+            if t and t["mode"]["id"] == trying:
+                s["fourk_trial_seen"] = True
+                return
+            if not t and o and o["override"] and o["override"]["id"] == trying:
+                s["fourk_trying"] = None
+                s["fourk_trial_seen"] = False
+                self.log("setup_4k", answer="kept", mode=trying)
+                self.setup_go("done")
+                return
+            if s.get("fourk_trial_seen") and not t:
+                s["fourk_trying"] = None
+                s["fourk_trial_seen"] = False
+                self.log("setup_4k", answer="reverted", mode=trying)
+                if self.offer_4k60_mode():
+                    self.setup_sel = 1
+                else:
+                    self.setup_go("done")
+            return
+        if not t and not self.offer_4k60_mode():
+            self.setup_go("done")
+
+    def on_setup_4k_refused(self):
+        s = self.setup
+        if s and s.get("step") == "4k" and s.get("fourk_trying"):
+            s["fourk_trying"] = None
+            s["fourk_trial_seen"] = False
+            self.setup_sel = 1
+
+    def setup4k_view(self):
+        if self.screen != "setup4k" or not self.setup:
+            return {}
+        return {"title": "Use 4K?",
+                "line": "Your console and TV both support 4K. Menus and some games look sharper.",
+                "buttons": list(self.FOUR_K_BUTTONS), "focus": self.setup_sel}

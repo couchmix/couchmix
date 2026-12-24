@@ -110,11 +110,11 @@ class Headless(Driver, unittest.TestCase):
                 break
             time.sleep(0.02)
 
-    def ready(self, play_seconds=0.6, state=None, system=True, bt_socket=None):
+    def ready(self, play_seconds=0.6, state=None, system=True, bt_socket=None, outs=None):
         self.start_fake(play_seconds)
         self.sys = None
         if system:
-            self.sys = System(self.tmp, self.sock)
+            self.sys = System(self.tmp, self.sock, outs=outs)
             self.addCleanup(self.sys.close)
         la = self.launcher(system_socket=self.sys.path if system else None, state=state, bt_socket=bt_socket)
         self.assertTrue(self.pump(lambda: la.has_library and la.games and la.look() == "content"
@@ -691,6 +691,47 @@ class Headless(Driver, unittest.TestCase):
         self.tap("right")
         self.assertTrue(self.pump(lambda: (la.sys.get("stick_lights") or {}).get("brightness") == 55, timeout=3))
         self.on_screen("setPane")
+
+    def test_settings_display_4k60_hint_follows_mode_focus(self):
+        from couchmix_system.display import Mode, Output
+        modes = [Mode(3840, 2160, 60000), Mode(1920, 1080, 60000), Mode(1280, 720, 60000)]
+        la = self.ready(outs=[Output("HDMI-A-1", "LG", "OLED65C4", None, True, modes, modes[0], modes[0])])
+        self.sup_msg({
+            "event": "hardware_changed",
+            "hardware": {
+                "arch": "amd64", "memory_total_mb": 15872, "memory_max_mb": 15360,
+                "graphics": {"gles": "3.2", "vulkan": "1.4"},
+                "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False,
+            },
+        })
+        self.open_settings()
+
+        def check_hint(visible):
+            self.on_screen("setPane")
+            items = [it for it, _ in self.drawn(self.item("setPane"))
+                     if it.objectName() in ("setRowHint", "setNote")]
+            self.assertEqual([it.objectName() for it in items], ["setRowHint"] if visible else [])
+            if visible:
+                hint, = items
+                self.assertEqual(la.pane_key, ("modes",))
+                self.assertIn("4K at 60 Hz", hint.property("text"))
+                self.assertFalse(hint.property("truncated"))
+                self.assertEqual(hint.property("lineCount"), 1)
+
+        check_hint(False)  # Focus starts on the Display section.
+        self.tap("right")
+        for theme in ("light", "dark"):
+            self.look(theme)
+            check_hint(True)
+            self.shot(f"settings-display-4k60-{theme}")
+            self.tap("down")  # Screen off after
+            check_hint(False)
+            self.shot(f"settings-display-4k60-unfocused-{theme}")
+            self.tap("up")
+        self.view.resize(1280, 720)
+        check_hint(True)
+        self.tap("b")
+        check_hint(False)
 
 
 if __name__ == "__main__":

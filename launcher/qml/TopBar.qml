@@ -11,6 +11,7 @@ Item {
     required property string heading
     property bool buttons: true
     readonly property string step: backend.header.step || ""
+    readonly property bool inSetup: backend.header.setup === true
     // The console's time zone: the clock is drawn again as soon as it
     // changes (Qt reads /etc/localtime afresh), not at the next minute.
     readonly property string zone: backend.header.zone || ""
@@ -104,7 +105,7 @@ Item {
 
     Row {
         objectName: "pageTabs"
-        visible: bar.buttons && !bar.step && bar.heading !== "" && !bar.toastVisible
+        visible: bar.buttons && !bar.inSetup && !bar.step && bar.heading !== "" && !bar.toastVisible
         anchors.verticalCenter: parent.verticalCenter
         // On handhelds leave space for the battery, parental lock and clock.
         x: Math.min((bar.width - width) / 2, rightGroup.x - width - 28 * bar.u)
@@ -121,7 +122,7 @@ Item {
 
     Row {
         id: rightGroup
-        visible: bar.step === ""
+        visible: !bar.inSetup && bar.step === ""
         anchors.right: parent.right
         anchors.verticalCenter: parent.verticalCenter
         spacing: 28 * bar.u

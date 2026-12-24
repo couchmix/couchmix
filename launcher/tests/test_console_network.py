@@ -1024,7 +1024,7 @@ class Setup(NetBase):
         self.assertEqual(self.kinds("setup_tv_press_early")[-1]["button"], "Keep")
         v = c.setuptv_view()
         self.assertEqual((v["title"], v["line"], v["buttons"], v["focus"], c.header_view()["step"]),
-                         ("Does this look right?", "The TV is showing 1280 × 720 at 60 Hz, picked automatically.",
+                         ("Does this look right?", "Couchmix chose 720p for your TV.",
                           ["Keep", "Choose another"], 0, "Step 2 of 4"))
         self.assertNotIn("zone", v)
         self.settle()
@@ -1074,6 +1074,18 @@ class Setup(NetBase):
         self.press("confirm")
         self.assertEqual((c.screen, c.step_text()), ("setupwifi", "Step 2 of 3"))
 
+    def test_setup_never_falls_back_to_a_technical_mode_label(self):
+        display = system_state()["display"]
+        mode = {"id": "custom", "label": "Custom at 60 Hz"}
+        display["outputs"][0]["mode"] = mode
+        c = self.start(display=display)
+        self.press("confirm")
+        self.assertEqual(c.setuptv_view()["line"], "Make sure you can see the whole picture and read the text.")
+        display["trial"] = {"mode": mode, "seconds": 15}
+        self.sys(setup=True, display=display)
+        self.assertEqual(c.dialog_view()["title"], "Keep this picture?")
+        self.assertNotIn("Hz", c.dialog_view()["body"])
+
     def test_tv_check_shown_for_preferred_failed_modeset_missing_output_and_system_down(self):
         # 1. Preferred fallback rule.
         d = system_state()["display"]
@@ -1091,7 +1103,7 @@ class Setup(NetBase):
         self.assertEqual(c.step_text(), "Step 1 of 4")
         self.press("confirm")
         self.assertEqual((c.screen, c.step_text()), ("setuptv", "Step 2 of 4"))
-        self.assertEqual(c.setuptv_view()["line"], "The TV is showing 3840 × 2160 at 30 Hz.")
+        self.assertEqual(c.setuptv_view()["line"], "The TV is showing 4K.")
         # 3. Missing output.
         self.setUp()
         d = system_state()["display"]

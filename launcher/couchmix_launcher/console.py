@@ -52,7 +52,7 @@ never does, and nothing else asks anything.
 
 Wi-Fi and the first-time setup are netsetup.py's, mixed in:
 Settings > Network, the password keyboard (wifipass), the join screen
-(wifijoin), and the setup's own steps (setupwifi, setuptv) around the
+(wifijoin), and the setup's own steps (setupwifi, setuptv, setup4k) around the
 pairing screen and the profile form.
 
 Developer mode is devmode.py's, mixed in too: Settings >
@@ -374,16 +374,20 @@ class NoSocket:
         return False
 
 
+def format_hz(hz):
+    return f"{hz:.2f}".rstrip("0").rstrip(".")
+
+
 def mode_of(v):
-    """A display mode from couchmix-system, checked: {id, name}, the name
-    as Settings says it ("1920 × 1080 at 60 Hz"), or None."""
+    """A display mode from couchmix-system, checked: {id, name, width, height, hz},
+    the name as Settings says it ("1920 × 1080 at 60 Hz"), or None."""
     if not isinstance(v, dict) or not string(v.get("id")):
         return None
     w, h, hz = pixels(v.get("width")), pixels(v.get("height")), number(v.get("hz"))
     name = f"{w} × {h}" if w and h else safe(v.get("label") or v["id"], 80)
     if w and h and hz:
-        name += " at " + f"{hz:.2f}".rstrip("0").rstrip(".") + " Hz"
-    return {"id": safe(v["id"], 40), "name": safe(name, 80)}
+        name += " at " + format_hz(hz) + " Hz"
+    return {"id": safe(v["id"], 40), "name": safe(name, 80), "width": w, "height": h, "hz": hz}
 
 
 def pixels(v):
@@ -949,8 +953,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                    "padtest": self.press_padtest, "whos": self.press_whos,
                    "profile": self.press_pform, "wifipass": self.press_wifipass,
                    "wifijoin": self.press_wifijoin, "setupwifi": self.press_setupwifi,
-                   "install": self.press_install, "setuptv": self.press_setuptv, "devmode": self.press_devmode,
-                   "hwbench": self.press_hwbench}.get(self.screen, self.press_home)
+                   "install": self.press_install, "setuptv": self.press_setuptv, "setup4k": self.press_setup4k,
+                   "devmode": self.press_devmode, "hwbench": self.press_hwbench}.get(self.screen, self.press_home)
         handler(action)
 
     # ── dialogs ──
@@ -1409,7 +1413,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.close_padtest("home")
         elif self.screen == "profile":
             self.log("profile_form_close", why="home")
-        elif self.screen in ("wifipass", "wifijoin", "setupwifi", "setuptv"):
+        elif self.screen in ("wifipass", "wifijoin", "setupwifi", "setuptv", "setup4k"):
             if self.screen == "wifipass":
                 self.clear_wifipass_peek()
             elif self.screen == "wifijoin":
@@ -3443,7 +3447,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.maybe_install_pairing()
         self.check_sleep()
         if state == "idle" and old != "idle" and self.setup and self.screen not in (
-                "install", "pairing", "setupwifi", "setuptv", "profile", "wifipass", "wifijoin", "hwbench"):
+                "install", "pairing", "setupwifi", "setuptv", "setup4k", "profile", "wifipass", "wifijoin", "hwbench"):
             self.setup_show()  # a game from elsewhere took the screen meanwhile
         self.check_setup()
         self.check_hwbench()
@@ -3944,7 +3948,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # zone: the clock is drawn again as soon as it changes.
         step = {"pads": len(self.connected())}
         if self.setup:
-            step["step"] = self.step_text()
+            step["setup"] = True
+            step_label = self.step_text()
+            if step_label:
+                step["step"] = step_label
         if self.controls:
             step.update(restricted=self.restricted, unlocked=self.unlocked)
         if self.itch_notice and not self.restricted:
@@ -4356,7 +4363,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if not dev.get("internal_panel"):
             return False
         outs = (self.sys.get("display") or {}).get("outputs") or []
-        return any(not o["name"].startswith(("DSI-", "eDP-", "LVDS-")) for o in outs)
+        return any(not o["name"].startswith(netsetup.INTERNAL_CONNECTORS) for o in outs)
 
     def auto_sleep_setting(self):
         idle = self.sys.get("idle_power") or {}
@@ -4609,6 +4616,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.identity = {}
         self.tz = {}
         self.trial_until = self.trial_id = None
+        if self.setup and self.setup.get("step") == "4k":
+            self.setup["fourk_trying"] = None
+            self.setup["fourk_trial_seen"] = False
         self.on_net_down()
         # A restart takes the service down with everything else, so the
         # screen stays as it is; if the service comes back instead, its
@@ -4656,6 +4666,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             new_display = self.seen_displays is not None and bool(now_displays - self.seen_displays)
             self.seen_displays = now_displays
             self.trial_changed()
+            self.sync_setup_4k()
             self.power_changed()
             if self.screen == "audiopair" and not self.audio_supported():
                 self.set_screen("settings")
@@ -4693,6 +4704,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.say(safe(msg.get("error") or "That didn't work.", 200))
         elif rt in ("set_mode", "keep_mode", "revert_mode", "volume", "mute", "brightness", "stick_lights", "power") and not msg.get("ok"):
             self.log("system_refused", cmd=rt, error=msg.get("error"), detail=msg.get("detail"))
+            if rt == "set_mode":
+                self.on_setup_4k_refused()
             if rt == "power":
                 action, self.powering = self.powering, None
                 verb = POWER_WORDS.get(action, ("do that",))[0].lower()
@@ -5070,6 +5083,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     "body": game + "To turn it on again, press its power button.", "yes": verb, "no": "Cancel"}
         mode = self.sys["display"]["trial"]["mode"]
         left = max(0, math.ceil(self.trial_until - self.clock())) if self.trial_until else 0
+        if self.setup:
+            resolution = netsetup.setup_resolution(mode)
+            return {"kind": "keep", "title": f"Keep {resolution}?" if resolution else "Keep this picture?",
+                    "body": f"The picture will switch back in {lib.plural(left, 'second')} unless you choose Keep.",
+                    "yes": "Keep", "no": "Go back"}
         return {"kind": "keep", "title": "Keep this display mode?",
                 "body": f"{mode['name']}. If you don't answer, it goes back in {left} s.",
                 "yes": "Keep", "no": "Go back"}
@@ -5663,7 +5681,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             value = mode.get("name", "")
             if not o["override"]:
                 value = "Automatic" + (" · " + value if value else "")
-            rows.append(R("picker", title, value, ("modes",)))
+            mode_4k = self.offer_4k60_mode()
+            hint = f"Try 4K at {format_hz(mode_4k['hz'])} Hz for sharper menus." if mode_4k else ""
+            rows.append(R("picker", title, value, ("modes",), hint=hint))
         off = self.screen_setting()
         label = dict(SCREEN_OFF_CHOICES).get(off) or lib.plural(round(off / 60), "minute")
         strength = "" if self.wallpaper == "flat" else f" · {self.wallpaper_strength}%"

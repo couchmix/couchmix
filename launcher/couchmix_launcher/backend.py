@@ -359,7 +359,7 @@ class Backend(QObject):
         "wifipass": ("wifipass",),
         "wifijoin": ("wifijoin",),
         "setupwifi": ("setupwifi",),
-        "setuptv": ("setuptv",),
+        "setuptv": ("setuptv", "setup4k"),
         "install": ("install",),
         "devmode": ("devmode",),
         "hwbench": ("hwbench",),

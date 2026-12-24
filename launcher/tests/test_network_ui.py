@@ -457,6 +457,58 @@ class Network(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: la.screen == "setupwifi"))
         self.assertEqual(self.item("setupStep").property("text"), "Step 3 of 4")
 
+    def test_first_time_setup_post_bench_4k60_offer_and_trial(self):
+        from couchmix_system.display import Mode, Output
+        modes = [Mode(3840, 2160, 60000), Mode(1920, 1080, 60000), Mode(1280, 720, 60000)]
+        tv4k60 = [Output("HDMI-A-1", "LG", "OLED65C4", None, True, modes, modes[0], modes[0])]
+        la = self.ready(self.world(), setup=True, outs=tv4k60)
+        self.sup_msg({
+            "event": "hardware_changed",
+            "hardware": {
+                "arch": "amd64", "memory_total_mb": 15872, "memory_max_mb": 15360,
+                "graphics": {"gles": "3.2", "vulkan": "1.4"},
+                "gpu_tier": None, "cpu_tier": None, "bench_needed": True, "software_gpu": False,
+                "details": {
+                    "vulkan_device": "AMD Radeon 780M Graphics (RADV PHOENIX)",
+                    "cpu_model": "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+                    "cpu_cores": 16,
+                },
+            },
+        })
+        self.assertTrue(self.pump(lambda: la.setup and la.screen == "pairing"))
+        self.tap("a")  # Pairing -> Who's playing (TV clean at 1080p60, online over Ethernet)
+        self.assertTrue(self.pump(lambda: la.screen == "profile"))
+        self.tap("start")  # Save profile -> hwbench
+        self.assertTrue(self.pump(lambda: la.screen == "hwbench"))
+        done_hw = {
+            "arch": "amd64", "memory_total_mb": 15872, "memory_max_mb": 15360,
+            "graphics": {"gles": "3.2", "vulkan": "1.4"},
+            "gpu_tier": 4, "cpu_tier": 3, "bench_needed": False, "software_gpu": False,
+        }
+        self.sup_msg({"event": "hardware_changed", "hardware": done_hw})
+        self.sup_msg({"event": "hardware_bench", "state": "done", "hardware": done_hw, "gpu_tier": 4, "cpu_tier": 3})
+        self.assertTrue(self.pump(lambda: la.screen == "setup4k"))
+        self.draw()
+        self.assertFalse(self.item("setupStep").isVisible())
+        self.assertFalse(self.item("clock").isVisible())
+        self.assertFalse(self.item("gear").isVisible())
+        self.assertEqual(self.item("setupTvTitle").property("text"), "Use 4K?")
+        self.both("setup-4-4k60", lambda m: (self.on_screen("setupTvPage"),
+                                             self.readable("setupTvPage", self.panel_fill)))
+        # Wait past SETTLE_S and press A on Try 4K to start the real couchmix-system trial.
+        time.sleep(0.65)
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.dialog_view().get("kind") == "keep", timeout=5))
+        self.assertEqual(self.item("dialogTitle").property("text"), "Keep 4K?")
+        self.assertNotIn("Hz", self.item("dialogBody").property("text"))
+        self.both("setup-4-4k60-trial", lambda m: self.on_screen("dialogBox"))
+        # Wait past KEEP_AFTER_S and confirm Keep -> finishes setup at 4K@60 Hz on Home.
+        time.sleep(1.3)
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.screen == "home" and not la.setup, timeout=5))
+        self.assertEqual(la.output()["override"]["id"], "3840x2160@60000")
+        self.assertTrue(self.pump(lambda: not os.path.exists(self.netsys.marker), timeout=5))
+
     # ── the Wi-Fi country ──
     def setup_offline(self, aps):
         """The setup on a console from the image: no country, Wi-Fi blocked,

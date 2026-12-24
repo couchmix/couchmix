@@ -794,6 +794,38 @@ class DisplayModes(SystemBase):
         self.assertEqual(mode_of({"id": "x", "label": "Something"})["name"], "Something")
         self.assertIsNone(mode_of({"width": 5}))
 
+    def test_display_4k60_hint_on_qualifying_hardware_and_tv(self):
+        c = self.settings()
+        d = system_state()
+        output = d["display"]["outputs"][0]
+        output["modes"].insert(0, {"id": "3840x2160@60000", "width": 3840, "height": 2160, "hz": 60.0})
+        c.on_system(d)
+
+        def hints():
+            group = c.settings_view()["groups"][0]
+            self.assertEqual(group["note"], "")
+            return {r["label"]: r["hint"] for r in group["rows"] if r["hint"]}
+
+        hardware = dict(arch="amd64", gpu_tier=4, cpu_tier=3, memory_total_mb=7716,
+                        bench_needed=False, software_gpu=False)
+        self.assertEqual(hints(), {})
+        c.on_hardware_profile(dict(hardware, gpu_tier=3))
+        self.assertEqual(hints(), {})
+        c.on_hardware_profile(dict(hardware, memory_total_mb=4096))
+        self.assertEqual(hints(), {})
+        c.on_hardware_profile(hardware)
+        self.assertEqual(hints(), {"TV mode": "Try 4K at 60 Hz for sharper menus."})
+
+        # A docked handheld has Brightness first and calls the picker Display mode.
+        d["display"]["brightness"] = {"percent": 70, "writable": True}
+        output["modes"][0].update(id="3840x2160@59940", hz=59.94)
+        c.on_system(d)
+        self.assertEqual(hints(), {"Display mode": "Try 4K at 59.94 Hz for sharper menus."})
+
+        output["override"] = output["mode"] = output["modes"][0]
+        c.on_system(d)
+        self.assertEqual(hints(), {})
+
 
 class PowerMenu(SystemBase):
     """The Pi's power button: Restart, Shut down, Cancel,

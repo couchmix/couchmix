@@ -14,6 +14,11 @@ HWBENCH_RETRY_SETTLE_S = 0.12
 
 _NOMINAL_RAM_GB = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 _ARCH_LABELS = {"arm64": "ARM64", "aarch64": "ARM64", "amd64": "x86-64", "x86_64": "x86-64"}
+# Minimum console capability for suggesting 4K at 60 Hz on a 4K60 TV.
+# Nominal 8 GiB RAM uses the same 0.82x floor as _format_ram_gb so real 8 GB
+# systems with firmware/iGPU UMA carveouts qualify while 6 GB and smaller do not.
+FOUR_K_MIN_GPU_TIER = 4
+FOUR_K_MIN_MEMORY_MB = 6718
 
 
 def _clean_gpu_name(name):
@@ -306,7 +311,7 @@ class HardwareBenchScreen:
         if not on_screen:
             return
         if source == "setup":
-            self.setup_go("done")
+            self.setup_go("4k")
         elif source == "settings":
             self.set_screen("settings")
         else:

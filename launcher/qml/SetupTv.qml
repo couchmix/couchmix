@@ -1,10 +1,8 @@
-// The first-time setup's conditional TV check (shown right after pairing
-// when the TV isn't already cleanly in its automatic 1080p60 mode), laid
-// out as the pairing screen: centred, the title "Does this look right?",
-// a line saying the mode the TV is in, and two buttons as a dialog has
-// them, side by side: Keep, focused, and Choose another, which opens the
-// TV mode picker over it. Keep moves on to the next setup step. The top
-// bar says the step.
+// The first-time setup's display steps: the conditional TV check (right after
+// pairing when the TV isn't already cleanly in its automatic 1080p60 mode) and
+// the post-benchmark 4K at 60 Hz offer on qualifying hardware and TVs. Laid out
+// like the pairing screen: centred, a title, a balanced line, and two side-by-side
+// buttons. The top bar says the step.
 import QtQuick
 
 Fader {

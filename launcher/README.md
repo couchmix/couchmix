@@ -196,6 +196,9 @@ the focused row.
 
 - **Display → TV mode** shows the current mode. Press A to choose from
   the modes the TV offers, with Automatic first and seven modes per page.
+  On qualifying consoles (GPU tier 4+, nominal 8 GB+ RAM, hardware GPU)
+  connected to a 4K60 TV in Automatic mode, focusing **TV mode** shows a
+  hint suggesting 4K for sharper menus.
 - **Storage → Manage games** opens Library.
   Press B to return to Storage.
 - **Accounts** shows the current profile’s itch.io connection when available.
@@ -426,10 +429,15 @@ from `couchmix prepare-card --wifi`; a network that's connected but not
 online yet says Connected, and the step goes on by itself once it is;
 "Set up Wi-Fi later" is always the list's last row in view, and Up from
 the first network goes to it),
-and Who's playing (the profile form renaming the first profile), each with
-dynamic "Step N of M" in the top bar for the active steps. Home does
-nothing meanwhile. Saving Who's playing ends setup on home, and the marker
-goes. To run it again, a hidden command:
+and Who's playing (the profile form renaming the first profile), followed by
+the static hardware performance check when performance tiers aren't cached
+yet, each with dynamic "Step N of M" in the top bar for the active steps.
+When a qualifying console (GPU tier 4+, nominal 8 GB+ RAM, hardware GPU) is
+connected to a 4K@60/59.94 Hz TV in Automatic mode, an unnumbered "Use 4K?"
+prompt follows, letting the player try 4K through the 15-second Keep/Go back
+trial or choose "Not now". Home does nothing meanwhile. Completing setup
+lands on Home and couchmix-system takes the marker away. To run it again, a
+hidden command:
 `python3 -m couchmix_system --send '{"cmd": "setup", "run": true}'` from
 `~/couchmix-system`.
 

@@ -87,7 +87,7 @@ Item {
         WifiPassword { anchors.fill: parent; active: root.screen === "wifipass" }
         WifiJoin { anchors.fill: parent; active: root.screen === "wifijoin" }
         SetupWifi { anchors.fill: parent; active: root.screen === "setupwifi" }
-        SetupTv { anchors.fill: parent; active: root.screen === "setuptv" }
+        SetupTv { anchors.fill: parent; active: root.screen === "setuptv" || root.screen === "setup4k" }
         // Developer mode, from Settings > About.
         DevMode { anchors.fill: parent; active: root.screen === "devmode" }
         // Hardware performance check (first-boot, pre-Home re-check, Settings > About).
@@ -186,7 +186,7 @@ Item {
         id: toast
         forceBottom: root.tabFocus !== ""
         leftLimit: atBottom ? root.pageMargin : bar.logoRight + 20 * root.u
-        rightLimit: atBottom ? root.width - root.pageMargin : (bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
+        rightLimit: atBottom ? root.width - root.pageMargin : (bar.inSetup || bar.step ? root.width - 320 * root.u : bar.clockLeft - 20 * root.u)
         shown: root.screens && !itch.visible && !report.visible && !connected.visible && root.screen !== "hwbench"
     }
 
