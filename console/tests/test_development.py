@@ -28,6 +28,7 @@ from supervisor import dev_credentials
 
 sys.path.insert(0, str(Path(CONSOLE).parent / "dev/tests"))
 from idle_timer import IdleTimer  # noqa: E402
+sys.path.pop(0)  # some tests there are named like ours
 
 
 def load_kit():
