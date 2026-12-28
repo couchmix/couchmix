@@ -1123,6 +1123,9 @@ def check_unified(img, repo, board, records):
               and "AYN Odin3 Gamepad" in img.read("/etc/environment.d/99-couchmix-odin3-gamepad.conf", ""))
         check("Odin 3 stick LED udev rule installed",
               img.exists("/etc/udev/rules.d/65-couchmix-odin3-leds.rules"))
+        mesa_env = img.read("/etc/environment.d/50-couchmix-odin3-mesa.conf", "")
+        check("Odin 3 configures Adreno 830 Mesa and web ANGLE workarounds",
+              "FD_MESA_DEBUG=sysmem" in mesa_env and "COUCHMIX_WEB_ANGLE=vulkan" in mesa_env)
         check("Odin 3 configures s2idle sleep mode",
               "MemorySleepMode=s2idle" in img.read("/etc/systemd/sleep.conf.d/50-couchmix-odin3.conf", ""))
         check("Odin 3 audio RT limits are isolated to PipeWire daemons",
