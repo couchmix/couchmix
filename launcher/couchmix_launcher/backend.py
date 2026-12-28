@@ -3,11 +3,9 @@
 Every socket message, press, key and timer goes to the Console, and then
 refresh() works out what changed: each view (the theme, home's row, Game
 info, the keyboard, ...) is recomputed and handed to QML only if it
-differs. While
-the window is clear for a game (starting or in front) nothing is handed
-over at all: QML wouldn't draw it, and re-evaluating bindings behind a game
-is wasted CPU. The views catch up the moment the game leaves the front,
-before the first frame.
+differs. While the window is clear for a game (starting or in front) its
+views stay frozen. Only the separate volume window can update during play.
+The views catch up the moment the game leaves the front, before the first frame.
 
 The backend also owns what needs Qt: the render gate and frame records
 (render.py), clearing the window before a launch, toasts' timing, the
@@ -54,6 +52,7 @@ FREEZE_HELD_FALLBACK_MS = 1000
 SLEEP_FADE_MS = {"dim": 800, "off": 400, "awake": 150}
 TOAST_MS = 4500
 TOAST_GAP_MS = 350  # between one toast leaving and the next arriving
+GAME_VOLUME_MS = 1500  # from the last press, including repeats at 0% and 100%
 # Keys that repeat while held, as couchmix-input repeats a pad's buttons.
 REPEATS = ("up", "down", "left", "right", "x", "lb", "rb", "delete")
 NAV_ACTIONS = frozenset(("up", "down", "left", "right"))
@@ -302,6 +301,8 @@ class Backend(QObject):
     toastChanged, toast = view_property("toast", str)
     toastQuietChanged, toastQuiet = view_property("toastQuiet", bool)
     toastBottomChanged, toastBottom = view_property("toastBottom", bool)
+    toastVolumeChanged, toastVolume = view_property("toastVolume", "QVariantMap")
+    gameVolumeChanged, gameVolume = view_property("gameVolume", "QVariantMap")
     parentPanelChanged, parentPanel = view_property("parentPanel", "QVariantMap")
     settingsChanged, settings = view_property("settings", "QVariantMap")
     powerScreenChanged, powerScreen = view_property("powerScreen", "QVariantMap")
@@ -339,6 +340,7 @@ class Backend(QObject):
         # Before toast: Toast.qml reads them when the text changes.
         "toastQuiet": lambda c: c.toast in c.quiet,
         "toastBottom": lambda c: c.toast in c.pad_toasts,
+        "toastVolume": lambda c: c.volume_toast if c.toast == c.volume_toast.get("text") else {},
         "toast": lambda c: c.toast or "",
         "settings": LauncherMenus.settings_view,
         "powerScreen": LauncherMenus.power_view,
@@ -372,7 +374,7 @@ class Backend(QObject):
         self.view = None
         self.gate = None
         self.frames = None
-        self.views = {}
+        self.views = {"gameVolume": {}}
         self.look_ = "clear"
         self.look_seq = 0  # one more every time the look changes
         self.look_since = time.monotonic()  # when it last did
@@ -432,6 +434,10 @@ class Backend(QObject):
         self.toast_timer.timeout.connect(self.toast_done)
         self.toast_gap = False
         self.toast_timed = None  # the toast the timer runs for
+        self.volume_timer = QTimer(self)
+        self.volume_timer.setSingleShot(True)
+        self.volume_timer.setInterval(GAME_VOLUME_MS)
+        self.volume_timer.timeout.connect(self.set_game_volume)
         self.sup = LineSocket(args.socket, self.wrap(self.on_sup), self.wrap(self.on_sup_up),
                               self.wrap(lambda: self.console.on_sup_down()), parent=self, line_max=SUPERVISOR_LINE_MAX)
         self.inp = LineSocket(args.input_socket, self.wrap(self.on_input),
@@ -450,7 +456,8 @@ class Backend(QObject):
                                    self.wrap(lambda: self.reporter.send(cmd="status")),
                                    self.wrap(lambda: self.console.report_down()), parent=self)
         self.console = LauncherMenus(self.sup, self.inp, self.bt, log, self.timer, system=self.system,
-                                     place_path=args.state, boot_path=args.boot_mark, reporter=self.reporter)
+                                     place_path=args.state, boot_path=args.boot_mark, reporter=self.reporter,
+                                     on_game_volume=self.set_game_volume)
         # The power button is watched from the first frame on (on_first_frame):
         # its scan, systemd-inhibit and python3-evdev's import are 0.15 s of a
         # cold start at boot, and nothing can show a press before then anyway.
@@ -954,8 +961,21 @@ class Backend(QObject):
         self.refresh()
 
     # ── toasts ──
+    def set_game_volume(self, volume=None):
+        """Update only the small layer above the game. The launcher stays frozen."""
+        if volume:
+            self.volume_timer.start()
+        else:
+            volume = {}
+            self.volume_timer.stop()
+        if self.views["gameVolume"] != volume:
+            self.views["gameVolume"] = volume
+            self.gameVolumeChanged.emit()
+
     def schedule_toast(self):
         c = self.console
+        if self.views["gameVolume"] and (c.state != "running" or c.sleep != "awake" or c.sound_key_seq is None):
+            self.set_game_volume()
         if (self.look_ not in SCREENS or c.sleep != "awake" or c.update_blocking()
                 or (c.screen == "hwbench" and (c.hwbench or {}).get("state") == "running")):
             # Wait until the notification is visible before timing it.
@@ -1048,6 +1068,7 @@ class Backend(QObject):
         """Stop talking to everything (tests make several backends)."""
         self.closed = True
         self.power_wanted = False
+        self.set_game_volume()
         self.cover_loader.close()
         if self.power is not None:
             self.power.close()

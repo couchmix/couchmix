@@ -768,6 +768,69 @@ Rectangle {{
         self.shot("library-toast")
         self.assertTrue(self.pump(lambda: self.backend.views.get("toast") == "", timeout=6))
 
+    def test_handheld_volume_bar_tracks_only_the_volume_toast(self):
+        la = self.ready()
+        b = self.backend
+
+        def volume(seq, level):
+            b.wrap(b.on_system)({"event": "system", "sound": {"key_seq": seq, "volume": level}})
+
+        volume(0, 60)
+        b.wrap(la.say)("Controller connected.", True)
+        volume(1, 65)
+        self.assertFalse(self.item("volumeTrack").isVisible())
+        volume(1, 40)  # no press, so keep the queued level
+        b.wrap(la.next_toast)()
+        self.shot("handheld-volume")
+        label, track, fill = [self.item(name) for name in ("volumeLabel", "volumeTrack", "volumeFill")]
+        self.assertTrue(label.isVisible())
+        self.assertTrue(track.isVisible())
+        self.assertFalse(self.item("toastText").isVisible())
+        self.assertEqual(label.property("text"), "Volume")
+        self.assertLess(label.implicitWidth(), label.width())
+        self.assertLessEqual(self.box(label)[2], self.box(track)[0])
+        self.assertAlmostEqual(fill.width(), track.width() * 0.65)
+        bounds = self.box(track)
+        for seq, level in enumerate((0, 5, 100), 2):
+            volume(seq, level)
+            self.assertEqual(label.property("text"), "Volume")
+            self.assertFalse(self.item("toastText").isVisible())
+            self.assertEqual(self.box(track), bounds)
+            self.assertAlmostEqual(fill.width(), track.width() * level / 100)
+        b.wrap(la.say)("Download complete.")
+        b.wrap(la.next_toast)()
+        self.assertFalse(label.isVisible())
+        self.assertFalse(track.isVisible())
+        self.assertTrue(self.item("toastText").isVisible())
+
+    def test_game_volume_expires_while_launcher_stays_frozen_and_clears_on_home(self):
+        la = self.launcher()
+        b = self.backend
+        self.sup_msg({"event": "state", "state": "running", "game": "a1"})
+        self.assertTrue(self.pump(lambda: b.frozen_))
+        swaps = b.frames.count
+
+        def volume(seq, level):
+            b.wrap(b.on_system)({"event": "system", "sound": {"key_seq": seq, "volume": level}})
+
+        volume(0, 95)
+        self.assertEqual(b.gameVolume, {})
+        volume(1, 100)
+        self.assertEqual(b.gameVolume, {"text": "Volume 100%", "level": 1})
+        first = b.volume_timer.timerId()
+        volume(2, 100)
+        self.assertNotEqual(b.volume_timer.timerId(), first)
+        self.assertTrue(self.pump(lambda: not b.gameVolume, timeout=2.5))
+        self.assertTrue(b.frozen_)
+        self.assertEqual(b.frames.count, swaps)
+        volume(3, 95)
+        self.assertEqual(b.gameVolume, {"text": "Volume 95%", "level": 0.95})
+        self.sup_msg({"event": "state", "state": "paused", "game": "a1"})
+        self.assertEqual(b.gameVolume, {})
+        self.assertFalse(b.volume_timer.isActive())
+        self.assertIsNone(la.toast)
+        self.assertEqual(la.toast_queue, [])
+
     def test_nav_pills_keep_their_gap_when_focus_reverses_mid_slide(self):
         la = self.ready()
         self.tap("up")

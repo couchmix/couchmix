@@ -530,7 +530,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     safe_text = staticmethod(safe)
 
     def __init__(self, sup, inp, bt, log, timer, clock=time.monotonic, system=None, place_path=None,
-                 boot_path=None, wall_clock=time.time, reporter=None):
+                 boot_path=None, wall_clock=time.time, reporter=None, on_game_volume=None):
         self.sup, self.inp, self.bt = sup, inp, bt
         self.log = log
         self.timer = timer
@@ -668,7 +668,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.sys = {}  # its latest state: display, sound, power, battery
         self.seen_displays = None  # {(name, display)} from the last system event, to notice hotplugs
         self.sound_key_seq = None  # last seen hardware volume-key sequence number
-        self.volume_toast = None  # last hardware volume toast text, replaced in place on repeats
+        self.volume_toast = {}  # text and level from the last hardware press, even while queued
+        self.on_game_volume = on_game_volume
         self.sys_info = None  # its answer to "info": versions and facts
         # Settings: the focused section; whether its rows have the focus
         # (pane), and which (what it does, else its place); a long list's
@@ -3369,6 +3370,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 and not self.can_close(("game", self.confirm["id"]))):
             self.confirm = None
         if state in GAME_FRONT:
+            # The toast timer stops during play. Don't replay an old level on Home.
+            self.set_volume_toast()
             self.close_parent()
             self.clear_report()
             self.switch = None  # a game started meanwhile, from somewhere else
@@ -4605,7 +4608,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.sys = {}
         self.sync_audio_scan()
         self.sound_key_seq = None
-        self.volume_toast = None
+        self.set_volume_toast()
         self.low_battery = False
         self.resume_seq = None
         self.idle_power_sent = False
@@ -4749,26 +4752,33 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.low_battery = False
 
     def on_volume_key_state(self, sound):
-        """Show a quiet, in-place updating toast when physical handheld volume keys move."""
+        """A physical volume key goes to the visible surface, never both."""
         vol = sound.get("volume")
-        if vol is None or not self.at_screens() or self.sleep != "awake":
+        if vol is None or self.sleep != "awake":
             return
-        if self.screen == "settings" and self.section() == "sound":
+        volume = ({"text": "Muted", "level": 0} if sound.get("muted")
+                  else {"text": f"Volume {vol}%", "level": vol / 100})
+        if self.state == "running":
+            if self.on_game_volume:
+                self.on_game_volume(volume)
             return
-        text = "Muted" if sound.get("muted") else f"Volume {vol}%"
-        prev = self.volume_toast
-        self.volume_toast = text
-        if prev and prev in self.toast_queue:
-            self.toast_queue = [t for t in self.toast_queue if t != prev]
-        if prev and self.toast == prev:
-            self.toast = text
+        if not self.at_screens() or (self.screen == "settings" and self.section() == "sound"):
+            return
+        self.set_volume_toast(volume)
+
+    def set_volume_toast(self, volume=None):
+        """Replace a visible level in place, or drop it and any queued level."""
+        prev = self.volume_toast.get("text")
+        self.volume_toast = volume or {}
+        text = self.volume_toast.get("text")
+        if prev:
             self.quiet.discard(prev)
-            self.quiet.add(text)
-            self.toasts_said.append(text)
-            del self.toasts_said[:-TOASTS_KEPT]
-            self.log("toast", text=text, quiet=True)
-            return
-        self.say(text, quiet=True)
+            if prev in self.toast_queue:
+                self.toast_queue.remove(prev)
+            if self.toast == prev:
+                self.toast = text
+        if text:
+            self.say(text, quiet=True)  # say skips queuing what's already visible
 
     @staticmethod
     def clean_device(value):

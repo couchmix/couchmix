@@ -106,7 +106,7 @@ class HandheldSettingsAndHeader(SystemBase):
         self.press("confirm", "confirm")
         self.assertEqual(c.picker_view()["title"], "TV mode")
 
-    def test_hardware_volume_key_toast_updates_in_place_and_skips_sound_and_game(self):
+    def test_hardware_volume_key_toast_updates_in_place_and_skips_sound(self):
         c = self.connect()
         base = {**system_state(volume=70), "device": ODIN_DEVICE}
         c.on_system(base)
@@ -131,12 +131,45 @@ class HandheldSettingsAndHeader(SystemBase):
         self.assertIsNone(c.toast)
         self.assertEqual(c.toast_queue, [])
 
-        # During a running game: no stale toast queued.
-        self.press("home")
-        c.state = "running"
-        c.on_system({**base, "sound": {**base["sound"], "volume": 90, "key_seq": 4}})
+    def test_in_game_volume_only_follows_new_physical_presses(self):
+        c = self.connect()
+        shown = []
+        c.on_game_volume = shown.append
+        base = {**system_state(), "device": ODIN_DEVICE}
+
+        def sound(seq, volume, muted=False):
+            c.on_system({**base, "sound": {"key_seq": seq, "volume": volume, "muted": muted}})
+
+        sound(0, 80)
+        sound(1, 85)
+        self.assertEqual(c.next_toast(), "Volume 85%")
+        c.say("The game is ready to play.")
+        c.on_sup({"event": "state", "state": "launching", "game": "a1"})
         self.assertIsNone(c.toast)
-        self.assertEqual(c.toast_queue, [])
+        sound(2, 90)
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        sound(2, 90)
+        self.assertEqual(shown, [])
+        sound(3, 95)
+        sound(4, 100)
+        sound(5, 100)  # holding at the limit still extends the display
+        sound(5, 50)  # output change without a press
+        sound(6, 45)
+        sound(7, 45, muted=True)
+        c.on_system_down()
+        sound(9, 35)  # first snapshot after reconnect
+        self.assertEqual([v["text"] for v in shown],
+                         ["Volume 95%", "Volume 100%", "Volume 100%", "Volume 45%", "Muted"])
+        self.assertEqual([v["level"] for v in shown], [0.95, 1, 1, 0.45, 0])
+        self.assertEqual((c.state, c.look()), ("running", "clear"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.assertIsNone(c.toast)
+        self.assertEqual(c.toast_queue, ["The game is ready to play."])
+        sound(10, 30)
+        self.assertEqual(c.toast_queue[-1], "Volume 30%")
+        self.assertEqual(len(shown), 5)
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        self.assertEqual(c.toast_queue, ["The game is ready to play."])
 
     def test_controllers_stick_lights_hidden_without_hardware_and_controls_when_present(self):
         c = self.settings()

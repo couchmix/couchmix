@@ -192,6 +192,13 @@ Item {
         shown: root.screens && !itch.visible && !report.visible && !connected.visible && root.screen !== "hwbench"
     }
 
+    // The game covers this entire window. Map a separate, input-transparent
+    // layer only for the duration of an in-game volume adjustment.
+    Loader {
+        active: Qt.platform.pluginName === "wayland" && backend.gameVolume.level !== undefined
+        source: "GameVolume.qml"
+    }
+
     ParentPanel {
         id: parentPanel
         anchors.fill: parent

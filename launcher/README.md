@@ -10,7 +10,7 @@ image in this repository. See the [repository overview](../README.md).
 | `couchmix_launcher/console.py` | The logic, without Qt: every screen's state, what each press does, what goes to the supervisor, couchmix-input and couchmix-bt. |
 | `couchmix_launcher/navigation.py` | `LauncherMenus`: Home shelves (`BrowseShelves.qml`), header tab navigation, catalog search and direct GitHub lookup. |
 | `couchmix_launcher/backend.py` | Feeds `LauncherMenus` socket messages, presses and keys, and hands QML whatever changed. |
-| `couchmix_launcher/render.py` | Draws nothing while a game is in front (the gate), and the `painted`, `first_frame` and `frames` records used by the soak, the hardware checks and the launcher tests. |
+| `couchmix_launcher/render.py` | Keeps the main window frozen while a game is in front (the gate), and logs the `painted`, `first_frame` and `frames` records used by the soak, the hardware checks and the launcher tests. |
 | `couchmix_launcher/app.py`, `sockets.py`, `power.py`, `log.py` | The native Wayland fullscreen window (`couchmix-launcher`), reconnecting JSON-line Unix sockets, physical power-button watcher (`pwr_button` / `rk805 pwrkey`), and non-blocking rotating JSONL log. |
 | `couchmix_launcher/osk.py`, `library_ui.py`, `profiles.py`, `qr.py` | The on-screen keyboards (a repository search, a profile's name, a Wi-Fi password), every sentence/badge the library UI says, profile avatars (`GRID_COLUMNS = 4`), and pure-Python ISO/IEC 18004 QR encoding. |
 | `couchmix_launcher/netsetup.py` | Settings > Network, joining and forgetting Wi-Fi, and the first-time setup, with automatic/manual Wi-Fi country selection, mixed into the Console. |
@@ -66,6 +66,8 @@ controls and purchase recovery, see [the player guide](../sites/developer.couchm
 Run the launcher suites from the repository root. Discovery includes the
 controller logic, catalog search and GitHub release details, QML, and socket tests.
 The UI tests use Qt's offscreen platform and skip if PySide6 is unavailable.
+The in-game volume test also runs a private headless labwc session when
+labwc, grim and the LayerShellQt QML module are installed.
 
 ```sh
 PYTHONPATH=launcher:console python3 -m unittest discover -s launcher/tests
@@ -227,6 +229,13 @@ has Pair a controller, Change player order (with a pad connected) and the
 pads, by player number. A on a connected paired pad offers Test, Disconnect
 and Forget; on one that isn't connected it asks to forget it; on one by cable
 it opens Test.
+
+On a handheld, pressing a volume button shows a bar labeled **Volume**
+in the launcher and above a running game. The bar updates in place while
+the button is held. During play it disappears 1.5 seconds after the last
+press. The game keeps focus and continues running.
+`GameVolume.qml` uses a separate Wayland layer, so the launcher window
+stays frozen. This needs an image with `qml6-module-org-kde-layershell`.
 
 On the Odin 2 Portal, open **Settings > Sound > Pair headphones or speaker**
 and choose a nearby device. Back stops the search. Press A on a saved device

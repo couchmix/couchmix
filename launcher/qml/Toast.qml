@@ -15,6 +15,7 @@ Rectangle {
     readonly property string text: backend.toast
     property real offset: 40 * u
     property bool quiet: false  // the shown toast's, kept while it leaves
+    readonly property bool hasVolume: indicator.volume.level !== undefined
 
     visible: shown && opacity > 0
     required property real leftLimit
@@ -22,15 +23,16 @@ Rectangle {
     x: Math.max(leftLimit, Math.min((parent.width - width) / 2, rightLimit - width))
     // Keep the toast clear of the clock and above the title even on two lines.
     y: atBottom ? parent.height - height - 44 * u + offset : 80 * u - height / 2 - offset
-    width: Math.min(1040 * u, label.width + 64 * u)
-    height: Math.max(64 * u, label.height + 26 * u)
+    width: hasVolume ? indicator.implicitWidth : Math.min(1040 * u, label.width + 64 * u)
+    height: hasVolume ? indicator.implicitHeight : Math.max(64 * u, label.height + 26 * u)
     radius: Math.min(height / 2, 32 * u)
-    color: quiet ? Theme.raised2 : Theme.text
+    color: hasVolume ? "transparent" : quiet ? Theme.raised2 : Theme.text
     opacity: 0
 
     onTextChanged: {
         if (text !== "") {
-            label.text = text
+            indicator.volume = backend.toastVolume
+            label.text = hasVolume ? "" : text
             quiet = backend.toastQuiet
             pinBottom = backend.toastBottom
             out.stop()
@@ -76,6 +78,13 @@ Rectangle {
             backend.anim("toast", false)
     }
 
+    VolumeIndicator {
+        id: indicator
+        u: toast.u
+        volume: ({})  // keep the last level through the fade-out
+        visible: toast.hasVolume
+    }
+
     FontMetrics {
         id: labelFm
         font: label.font
@@ -84,6 +93,7 @@ Rectangle {
     Text {
         id: label
         objectName: "toastText"
+        visible: !toast.hasVolume
         anchors.centerIn: parent
         width: Theme.balanced(text, Math.min(976 * toast.u, toast.rightLimit - toast.leftLimit - 64 * toast.u), labelFm)
         horizontalAlignment: Text.AlignHCenter

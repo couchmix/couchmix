@@ -6,6 +6,8 @@ python3-pyside6.qtgui
 python3-pyside6.qtnetwork
 python3-pyside6.qtqml
 python3-pyside6.qtquick
+# Per-window Wayland layer for the handheld volume indicator during play.
+qml6-module-org-kde-layershell
 qml6-module-qtqml
 qml6-module-qtqml-models
 qml6-module-qtqml-workerscript

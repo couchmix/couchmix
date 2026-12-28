@@ -63,7 +63,7 @@ def qml_imports():
                 continue
             path = os.path.join(root, name)
             with open(path) as f:
-                for mod in re.findall(r"^\s*import\s+([A-Z][\w.]*)", f.read(), re.M):
+                for mod in re.findall(r"^\s*import\s+([A-Za-z][\w.]*)", f.read(), re.M):
                     found.setdefault(mod, os.path.relpath(path, REPO))
     return found
 
