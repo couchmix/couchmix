@@ -209,7 +209,7 @@ Use controller numbers 1–4 and a profile name or ID. The console resolves
 names without sending the roster to a development laptop. The special
 name `guest` selects a temporary player. Each controller number and
 non-Guest profile can appear only once. Without `--players`, the first
-connected controller uses the active profile and the others play as Guests
+connected controller uses the active profile (or Guest) and the others play as Guests
 up to the game’s limit.
 
 `--reset-shared-save` needs full console access. It clears only this

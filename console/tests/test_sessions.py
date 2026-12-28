@@ -61,6 +61,22 @@ class Sessions(SessionBase):
         self.assertFalse(self.c.events("state", mark, state="paused"))
         self.stop()
 
+    def test_everyone_is_a_guest_while_guest_is_active(self):
+        leo = self.ok("add_profile", name="Leo")["id"]
+        self.ok("set_profile", id=None)
+        for players in ({}, dict(players=[dict(slot=0, key="pad-A", profile=None)], spare_keys=[])):
+            with self.subTest(**players):
+                snap = self.start(**players)
+                self.assertEqual({p["id"] for p in snap["players"]}, {None})
+                self.assertIsNone(snap["primary_profile"])
+                self.assertNotIn("/save", self.binds)
+                self.assertIn("/saves/" + leo, self.binds)  # someone may still join as themselves
+                self.assertIsNone(self.ok("status")["profile"])
+                self.stop()
+        for pid in ("default", leo):
+            self.ok("set_profile", id=pid)
+            self.assertEqual(self.game(self.game_id)["play_count"], 0)
+
     def test_validate_before_launch(self):
         for players, code in [
             ([dict(slot=0, key="swapped", profile=None)], "pads_changed"),

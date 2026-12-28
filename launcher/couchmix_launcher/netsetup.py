@@ -1136,12 +1136,15 @@ class NetSetup:
         else:
             # On the first profile, renamed. Before the supervisor's list is
             # in there's none yet: the form waits for it (setup_profiles).
-            p = self.current()
-            self.pform = prof.Form(self.profile, p["name"] if p else "",
-                                   avatar=p["avatar"] if p else None)
+            p = self.setup_profile() or {}
+            self.pform = prof.Form(p.get("id"), p.get("name") or "", avatar=p.get("avatar"))
             self.pform.setup = True
             self.set_screen("profile")
-            self.log("profile_form_open", id=self.profile, deletable=False, setup=True)
+            self.log("profile_form_open", id=self.pform.pid, deletable=False, setup=True)
+
+    def setup_profile(self):
+        """The profile to name: the one playing, or the first if that's a Guest."""
+        return self.profiles[0] if self.profile == prof.GUEST else self.current()
 
     def finish_setup(self):
         self.log("setup_done", tv_skipped=self.setup["tv_skipped"], wifi_skipped=self.setup["wifi_skipped"],
@@ -1169,10 +1172,9 @@ class NetSetup:
     def setup_profiles(self):
         """The supervisor's profiles came in: Who's playing, opened before
         them, renames the first profile now."""
-        f = self.pform
-        if self.setup and f and f.setup and not f.pid and self.profile:
-            p = self.current() or {}
-            f.pid = self.profile
+        f, p = self.pform, self.setup_profile()
+        if self.setup and f and f.setup and not f.pid and p:
+            f.pid = p["id"]
             if not f.picked_avatar:
                 f.avatar = p["avatar"]
             if not f.kb.text:
@@ -1342,6 +1344,8 @@ class NetSetup:
     # Final step: who's playing (the profile form, profile_* in console.py).
     def setup_profile_saved(self):
         if self.setup and self.setup["step"] == "profile":
+            if self.profile == prof.GUEST:
+                self.send_profile(self.setup_profile()["id"])
             self.setup_go("bench")
 
     # Optional TV check (right after pairing when the TV isn't cleanly at 1080p60).

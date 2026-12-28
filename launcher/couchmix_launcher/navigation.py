@@ -429,11 +429,11 @@ class LauncherMenus(Console):
 
     def press_home(self, action):
         if self.screen not in ("shelves", "search"):
-            if self.screen == "home" and not self.bar and action == "down" and len(self.collections()) > 1:
+            if self.screen == "home" and action == "down" and len(self.collections()) > 1:
                 self.shelf = 1
                 self.item_index = self.shelf_positions.get(1, 0)
                 return self.set_screen("shelves")
-            if self.screen == "home" and not self.bar and action == "up":
+            if self.screen == "home" and action == "up":
                 self.log("focus_moved", screen="home", **{"from": self.row_index(), "to": "home"})
                 return self.focus_tab("home")
             return super().press_home(action)

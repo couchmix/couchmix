@@ -362,10 +362,11 @@ class Family(unittest.TestCase):
     def test_play_once_cannot_follow_an_avatar_or_survive_reboot(self):
         jo = self.ok("add_profile", name="Jo")["id"]
         self.enable()
-        token = self.authorize("play_once")
-        self.ok("set_profile", id=jo)
-        self.ok("set_profile", id="default")
-        self.denied("parental_play_once", token=token, **self.game)
+        for other in (jo, None):  # None: Guest
+            token = self.authorize("play_once")
+            self.ok("set_profile", id=other)
+            self.ok("set_profile", id="default")
+            self.denied("parental_play_once", token=token, **self.game)
 
         token = self.authorize("play_once")
         self.start("parental_play_once", token=token, **self.game)

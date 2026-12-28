@@ -1052,6 +1052,34 @@ Path("/shared/results").touch()
                     self.assertEqual((player_saves["leo"] / "webdata/prefs").exists(), bool(primary))
 
     @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
+    def test_a_guests_saves_last_until_the_game_ends(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            game = Path(tmp, "game")
+            game.mkdir()
+            script = game / "play"
+            script.write_text("""#!/usr/bin/python3
+import os, pwd
+from pathlib import Path
+home = Path.home()
+assert str(home) == os.environ["COUCHMIX_SAVE_DIR"] == pwd.getpwuid(os.getuid()).pw_dir == "/save"
+assert not any(home.iterdir()), "left by the last Guest"
+(home / "progress").write_text("level 2")
+size = os.statvfs(home)
+assert size.f_blocks * size.f_frsize == 64 << 20
+""")
+            script.chmod(0o755)
+            (game / "couchmix.json").write_text(json.dumps({"games": {"solo": {"exec": ["play"]}}}))
+            for _ in range(2):
+                j = jail.Jail(game, None, manifest.load_tree(game), environ={"XDG_RUNTIME_DIR": tmp}, dri=[])
+                try:
+                    argv, fds = j.build()
+                    ran = subprocess.run(argv, pass_fds=fds, text=True, capture_output=True, timeout=10)
+                    self.assertEqual(ran.returncode, 0, ran.stderr)
+                finally:
+                    j.close()
+                    j.release()
+
+    @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
     def test_hardware_snapshot_mounted_read_only_in_sandbox(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

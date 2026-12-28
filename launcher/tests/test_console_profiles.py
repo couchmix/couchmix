@@ -2,8 +2,8 @@
 """Unit tests for profiles in console.py. The avatar, the
 profile menu, Add and Edit profile with the keyboard and avatar picker,
 Delete, Who's playing at boot and after the screen was off, a switch with a
-game suspended, and home's place per profile. With one profile nothing
-asks anything. Standard library only:
+game suspended, home's place per profile, and Guest. Standard library
+only:
 
   python3 -m unittest tests.test_console_profiles      (from launcher/)
 """
@@ -19,9 +19,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-from couchmix_launcher import osk  # noqa: E402
+from couchmix_launcher import osk, profiles as prof  # noqa: E402
 from couchmix_launcher.navigation import LauncherMenus  # noqa: E402
-from test_console import TO_AVATAR, Base, Sock  # noqa: E402
+from test_console import TO_AVATAR, Base, Sock, game  # noqa: E402
 from test_console_living import screen  # noqa: E402
 
 ONE = [{"id": "default", "name": "Player 1", "avatar": 0}]
@@ -98,7 +98,7 @@ class OneProfile(ProfileBase):
         self.press("confirm")
         v = c.pmenu_view()
         self.assertEqual([(r["kind"], r["label"], r["check"]) for r in v["rows"]],
-                         [("profile", "Player 1", True), ("add", "Add profile", False)])
+                         [("profile", "Player 1", True), ("guest", "Guest", False), ("add", "Add profile", False)])
         self.assertEqual(v["focus"], 0)
         self.press("confirm", "confirm")  # Select the player already active
         self.assertEqual((c.pmenu, c.screen, self.sup.last("set_profile")), (None, "home", None))
@@ -115,7 +115,7 @@ class WhosPlaying(ProfileBase):
         v = c.whos_view()
         self.assertEqual((v["title"], v["focus"]), ("Who's playing?", 1))
         self.assertEqual([(p["name"], p["art"]) for p in v["profiles"]],
-                         [("Player 1", "Fox"), ("Sam", "Robot")])
+                         [("Player 1", "Fox"), ("Sam", "Robot"), ("Guest", "")])
         self.press("back", "up", "down", "start")
         self.assertEqual(c.screen, "whos", "someone has to say")
         self.press("confirm")  # one A carries on
@@ -252,12 +252,16 @@ class Menu(ProfileBase):
         self.assertEqual(c.toasts_said[-1], "Close The game first.")
 
     def test_no_add_at_eight(self):
+        """Guest isn't one of them."""
         ps = [{"id": f"p{i}", "name": f"P{i}", "avatar": i} for i in range(8)]
         c = self.join(ps, active="p0")
         c.whos = None
         c.set_screen("home")
         self.press(*TO_AVATAR, "confirm")
-        self.assertEqual([r["kind"] for r in c.pmenu_view()["rows"]], ["profile"] * 8)
+        for n, add in ((8, []), (7, ["add"])):
+            c.on_sup(profiles_msg(ps[:n], active="p0", reply=False))
+            self.assertEqual([r["kind"] for r in c.pmenu_view()["rows"]], ["profile"] * n + ["guest"] + add)
+            self.assertEqual(len(c.pmenu_items()), len(c.pmenu_view()["rows"]))
 
     def test_second_row_actions_follow_the_player(self):
         people = [{"id": f"p{i}", "name": f"Player {i}", "avatar": i} for i in range(7)]
@@ -265,7 +269,7 @@ class Menu(ProfileBase):
         self.press("confirm", *TO_AVATAR, "confirm", "right", "right", "right", "down")
         self.assertEqual(c.pmenu_view()["focus"], 6)
         c.on_sup(profiles_msg(people[:-1], active="p0", reply=False))
-        self.assertEqual(c.pmenu_items()[c.pmenu_view()["focus"]], ("add", None))
+        self.assertEqual(c.pmenu_items()[c.pmenu_view()["focus"]], ("profile", prof.GUEST))
         self.press("up")
         self.assertEqual(c.pmenu_view()["focus"], 2)
         self.press("confirm")
@@ -276,6 +280,215 @@ class Menu(ProfileBase):
         self.press(*TO_AVATAR, "confirm")
         c.on_sup({"event": "state", "state": "launching", "game": "dev:x"})
         self.assertIsNone(c.pmenu)
+
+
+class Guest(ProfileBase):
+    """Guest is a choice wherever a player is chosen, and keeps nothing.
+    The supervisor calls it None."""
+
+    def suspend(self, **session):
+        self.c.on_sup({"reply_to": "status", "ok": True, "state": "running", "game": "a1"})
+        self.c.on_sup({"event": "state", "state": "paused", "game": "a1", **session})
+
+    def lock(self, game="restricted", **session):
+        locked = {"enabled": True, "unlocked": False, "resume_locked": True, "retry_after": 0}
+        self.c.on_sup({"event": "parental", "parental": locked})
+        self.c.on_sup({"event": "state", "state": "paused", "game": game, "parental": locked, **session})
+
+    def test_chosen_in_the_menu_and_left_again(self):
+        c = self.join()
+        self.press(*TO_AVATAR, "confirm", "right", "right", "confirm")
+        self.assertEqual(self.sup.last("set_profile"), {"cmd": "set_profile", "id": None})
+        self.switch_to(ONE, None)
+        self.assertEqual((c.screen, c.profile, c.profile_sent), ("home", prof.GUEST, None))
+        self.assertEqual(c.header_view(), {"art": "", "guest": True, "pads": 1})
+        self.assertEqual(c.toasts_said, ["Playing as Guest. Your progress won't be saved."])
+        self.press(*TO_AVATAR, "confirm")
+        v = c.pmenu_view()
+        self.assertEqual((v["player"], v["guest"], v["deletable"], v["focus"]), ("Guest", True, False, 1))
+        self.assertEqual([r["label"] for r in v["rows"] if r["check"]], ["Guest"])
+        self.press("up")  # past Edit profile: there's nothing to edit
+        self.assertEqual((c.browsing_tabs, c.bar), (True, "avatar"))
+        self.press("confirm", "right", "left", "confirm")
+        self.assertEqual(self.sup.last("set_profile"), {"cmd": "set_profile", "id": "default"})
+        self.switch_to(ONE, "default")
+        self.assertEqual((c.screen, c.header_view()), ("home", {"art": "Fox", "pads": 1}))
+        self.assertEqual(len(c.toasts_said), 1)
+
+    def test_its_message_goes_once_a_profile_plays(self):
+        c = self.join()
+        for ahead in (None, "Pad connected."):
+            with self.subTest(ahead=ahead):
+                if ahead:
+                    c.say(ahead)
+                self.switch_to(ONE, None)
+                self.assertIn("as Guest", " ".join([c.next_toast(), *c.toast_queue]))
+                self.switch_to(ONE, "default")
+                self.assertEqual((c.toast, c.toast_queue), (ahead, []))
+
+    def test_after_the_screen_was_off_a_lone_owner_is_asked(self):
+        """They'd play on without their saves."""
+        c = self.join()
+        self.switch_to(ONE, None)
+        c.on_system(screen())
+        for actions, chosen in ((["confirm"], None), (["left", "confirm"], "default")):
+            self.idle(901)
+            self.pad("confirm")
+            self.assertEqual((c.screen, [p["name"] for p in c.whos_view()["profiles"]], c.whos_view()["focus"]),
+                             ("whos", ["Player 1", "Guest"], 1))
+            self.press(*actions)
+            self.assertEqual((self.sup.last("set_profile") or {}).get("id"), chosen)
+        self.switch_to(ONE, "default")
+        self.assertEqual((c.screen, c.whos), ("home", None))
+
+    def test_the_picker_closes_when_the_guest_leaves_elsewhere(self):
+        c = self.join()
+        self.switch_to(ONE, None)
+        c.open_whos("wake")
+        c.on_sup(profiles_msg(TWO, None, reply=False))
+        self.assertEqual((c.screen, c.whos_view()["focus"]), ("whos", 1))
+        c.on_sup(profiles_msg(ONE, "default", reply=False))
+        self.assertEqual((c.screen, c.whos), ("home", None))
+
+    def test_home_starts_over_and_each_profile_keeps_its_place(self):
+        path = os.path.join(self.tmp, "launcher-state.json")
+        self.c = c = self.console(place=path)
+        self.join(TWO)
+        self.press("confirm", "right", "right")
+        self.switch_to(TWO, None)
+        self.assertEqual(c.row_index(), 0)
+        self.press("right")
+        self.advance(1)
+        self.c = c = self.console(place=path)  # the launcher restarts under the same Guest
+        self.join(TWO, active=None)
+        self.assertEqual((c.screen, c.profile, c.row_index(), c.toasts_said), ("home", prof.GUEST, 1, []))
+        self.switch_to(TWO, "default")
+        self.assertEqual(c.row_items()[c.row_index()][0], ("game", "b2"))
+        self.assertEqual(c.places, {}, "the next Guest starts over too")
+
+    def test_closing_a_game_says_what_a_guest_loses(self):
+        guest, sam = {"slot": 0, "profile": None}, {"slot": 1, "profile": "p1"}
+        session = {"gate_new_pads": True, "mounted_profiles": ["default", "p1"]}
+        none, some, every = (("is saved and closed", " Each player keeps their own save.", "yes"),
+                             ("is saved and closed", " Guest progress isn't saved.", "yes"),
+                             ("is closed", " Guest progress isn't saved.", "no"))
+        for active, players, (closed, after, focus) in (
+                (None, [], every), (None, [guest], every), ("default", [guest], every),
+                (None, [guest, sam], some), ("default", [sam], none)):
+            with self.subTest(active=active, players=players):
+                self.c = self.console()
+                c = self.join(TWO, active=active)
+                c.to_home()
+                self.suspend(**(dict(session, session_players=players) if players else {}))
+                self.press("x")
+                d = c.dialog_view()
+                self.assertEqual((d["body"], d["focus"]),
+                                 (f"Alpha {closed}." + (after if "Guest" in after else ""), focus))
+                self.press("back")
+                c.choose_profile(prof.GUEST if active else "default", "menu")
+                d = c.dialog_view()
+                self.assertEqual((d["body"], d["focus"]), (f"Alpha {closed} first.{after}", focus))
+                self.press("back")
+                c.open_review("once", token="grant", game=game("github:me/x/x", "X", tag="v1", asset_id=7))
+                self.assertIn(f"The paused game {closed} first." + (after if "Guest" in after else ""),
+                              c.parent_view()["note"])
+                self.lock()  # who's playing is hidden now, not what they lose
+                c.choose_profile(prof.GUEST if active else "default", "menu")
+                d = c.dialog_view()
+                self.assertEqual((d["body"], d["focus"]), (f"The paused game {closed} first.{after}", focus))
+                self.press("back")
+                c.power_ask = "reboot"
+                self.assertIn(f"The game {closed} first.", c.dialog_view()["body"])
+                self.press("back")
+                c.on_system({"event": "system", "power": {"action": "reboot", "state": "quitting", "detail": None}})
+                self.assertEqual(c.power_view()["detail"], "Closing the game first." if closed == "is closed"
+                                 else "Saving and closing the game first.")
+
+    def test_a_game_locked_while_guests_play_it(self):
+        """The lock hides them, but not what they lose."""
+        c = self.join(TWO)
+        c.to_home()
+        c.on_sup({"event": "state", "state": "running", "game": "a1", "gate_new_pads": True,
+                  "mounted_profiles": ["default"], "session_players": [{"slot": 0, "profile": None}]})
+        for closed, after in (("closed", " Guest progress isn't saved."),
+                              ("saved and closed", " Its save stays with Player 1.")):
+            self.lock()
+            c.choose_profile("p1", "menu")
+            self.assertEqual(c.dialog_view()["body"], f"The paused game is {closed} first.{after}")
+            self.press("back")
+            c.on_sup({"event": "state", "state": "idle"})  # and then another game
+
+    def test_a_launcher_that_restarts_over_a_locked_game(self):
+        """The lock doesn't hide an approved game, so we're told who plays it."""
+        for active, player, words in (("default", None, "closed first. Guest progress isn't saved."),
+                                      (None, "p1", "saved and closed first.")):
+            with self.subTest(active=active):
+                self.c = self.console()
+                c = self.join(TWO, active)
+                self.lock("a1", gate_new_pads=True, mounted_profiles=["p1"],
+                          session_players=[{"slot": 0, "profile": player}])
+                self.assertEqual((c.closes_words("Alpha"), c.session_state), ("Alpha is " + words, {}))
+
+    def test_another_game_after_a_reconnect(self):
+        c = self.join(TWO)
+        c.to_home()
+        self.suspend(gate_new_pads=True, mounted_profiles=[], session_players=[{"slot": 0, "profile": None}])
+        self.assertEqual(c.closes_words("Alpha"), "Alpha is closed first. Guest progress isn't saved.")
+        c.on_sup_down()
+        c.on_sup_up()
+        c.on_sup({"reply_to": "status", "ok": True, "state": "paused", "game": "b2"})
+        self.assertEqual(c.closes_words("Beta"), "Beta is saved and closed first.")
+
+    def test_cancel_goes_back_to_the_suspended_game(self):
+        for action, screen, tab, resumed in (("confirm", "home", None, True), ("up", "home", "home", False),
+                                             ("down", "shelves", None, False)):
+            with self.subTest(action=action):
+                self.sup.sent.clear()
+                self.c = self.console()
+                c = self.join()
+                c.to_home()
+                self.suspend()
+                self.press(*TO_AVATAR, "confirm", "right", "right", "confirm")
+                self.assertEqual(c.dialog_view()["title"], "Close Alpha and switch to Guest?")
+                self.press("back")
+                self.assertEqual(c.home_view()["browse"]["hint"]["label"], "Resume Alpha")
+                self.press(action)
+                self.assertEqual((c.screen, c.header_view().get("tabFocus"), bool(self.sup.last("resume"))),
+                                 (screen, tab, resumed))
+
+    def test_starting_another_game_closes_the_guests(self):
+        c = self.join(active=None)
+        self.press("confirm")
+        self.suspend()
+        c.on_sup({"reply_to": "library", "ok": True,
+                  "games": [game("a1", "Alpha", last_played=2), game("e5", "Echo", last_played=1)]})
+        self.press("right", "confirm")
+        d = c.dialog_view()
+        self.assertEqual((d["title"], d["body"]), ("Close Alpha and start Echo?",
+                                                   "Alpha is closed first. Guest progress isn't saved."))
+
+    def test_game_info_says_nothing_is_kept(self):
+        c = self.join()
+        for rec, fact in ((game("dev:x", "X", source="dev"), "Not kept for Guest"),
+                          (game("a1", "Alpha", state="not_installed"), None)):
+            for pid in (None, "default"):
+                with self.subTest(game=rec["id"], profile=pid):
+                    self.switch_to(ONE, pid)
+                    c.on_sup({"reply_to": "library", "ok": True, "games": [rec]})
+                    c.open_game(rec["id"])
+                    facts = {f["label"]: f["value"] for f in c.page_view()["facts"]}
+                    self.assertEqual(facts.get("Save data"), None if pid else fact)
+                    c.to_home()
+
+    def test_the_setup_still_names_the_first_profile(self):
+        c = self.join(active=None)
+        self.press("confirm")
+        c.setup = {"step": "profile", "tv_skipped": None, "wifi_skipped": None}
+        c.setup_show()
+        self.assertEqual((c.pform.pid, c.pform.kb.text, c.pform.avatar), ("default", "Player 1", 0))
+        self.press("start")
+        c.on_sup({"reply_to": "edit_profile", "ok": True, "id": "default"})
+        self.assertEqual(self.sup.last("set_profile"), {"cmd": "set_profile", "id": "default"})
 
 
 class Form(ProfileBase):
@@ -450,6 +663,8 @@ class Delete(ProfileBase):
         c.on_sup({"reply_to": "delete_profile", "ok": True, "active": "default", "saves_removed": True})
         self.assertEqual((c.screen, c.profile, c.pform), ("home", "default", None), "one left: home")
         self.assertEqual(c.toasts_said[-1], "Deleted Sam.")
+        self.press("confirm")
+        self.assertEqual((c.pmenu, c.launch_cmd["game"]), (None, "a1"), "and its buttons are Home's")
 
     def test_with_two_left_who_is_playing_now(self):
         three = TWO + [{"id": "p2", "name": "Kim", "avatar": 9}]

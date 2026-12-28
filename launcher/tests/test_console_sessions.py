@@ -1,5 +1,6 @@
 """Multiple controllers on the picker and the frozen game's join panel."""
 from couchmix_launcher.console import NUMBERING_S
+from couchmix_launcher.profiles import GUEST
 from test_console import NOW, Base, game
 
 GAME = game("dev:trial", "Time Trial", players=2, multi_profile=True, internet=True)
@@ -165,9 +166,63 @@ class Players(Base):
 
     def test_a_game_started_right_after_switching_profile_is_the_new_ones(self):
         c = self.ready()
-        c.send_profile("jo")
+        for chosen, profile in (("jo", "jo"), (GUEST, None)):
+            c.send_profile(chosen)
+            self.tap("p0", "confirm")
+            self.assertEqual(c.launch_cmd["players"], [dict(slot=0, key="p0", profile=profile)])
+            c.launch_failed()
+
+    def test_single_controller_plays_as_guest_when_guest_is_active(self):
+        c = self.ready(affinity={"p0": "jo"})
+        c.on_profiles(dict(active=None, profiles=PEOPLE))
         self.tap("p0", "confirm")
-        self.assertEqual(c.launch_cmd["players"], [dict(slot=0, key="p0", profile="jo")])
+        self.assertIsNone(c.session_grid)
+        c.send_launch()
+        self.assertEqual(self.sup.last("launch"), dict(
+            cmd="launch", game=GAME["id"], players=[dict(slot=0, profile=None, key="p0")], spare_keys=[]))
+        c.on_sup(dict(reply_to="launch", ok=False, error="bad_request"))
+        c.open_review("once", token="grant", game=dict(GAME, id="github:me/trial/trial", tag="v1", asset_id=7))
+        self.assertIn("Play offline as Guest", c.parent_view()["note"])
+
+    def test_picker_offers_guest_first_when_guest_is_active(self):
+        """To the controller that pressed Play, and to any that nobody has used."""
+        c = self.ready(affinity={"p0": "jo", "p1": "sam"})
+        c.on_profiles(dict(active=None, profiles=PEOPLE))
+        self.pads("p0", "p1", "p2")
+        self.tap("p1", "confirm")
+        self.assertEqual(c.session_grid.cursors, {"p0": "jo", "p1": None, "p2": None})
+        self.press("back")
+        self.pads()
+        self.press("confirm")  # a keyboard
+        self.assertEqual(c.session_grid.cursors, {None: None})
+
+    def test_a_controller_that_joins_a_guests_game_starts_on_guest(self):
+        c = self.ready()
+        c.on_profiles(dict(active=None, profiles=PEOPLE))
+        c.on_sup(dict(event="state", state="paused", game=GAME["id"], gate_new_pads=True, max_players=2,
+                      mounted_profiles=["sam", "jo"], session_players=[dict(slot=0, key="p0", profile=None)],
+                      pause_reason="player_join", pending_pads=[dict(key="new")]))
+        self.assertEqual(c.session_grid.cursors, {"new": None})
+
+    def test_the_controller_that_asked_keeps_its_place_while_a_game_closes(self):
+        """Another controller's press meanwhile changes nothing."""
+        two = [dict(key="p0", slot=0), dict(key="p1", slot=1)]
+        for people, active in ((PEOPLE[:1], "sam"), (PEOPLE, None)):
+            with self.subTest(active=active):
+                c = self.ready(people, affinity={"p0": "jo", "p1": "sam"})
+                c.on_profiles(dict(active=active, profiles=people))
+                c.on_sup(dict(reply_to="library", ok=True, games=[dict(GAME), dict(OTHER)]))
+                c.on_sup(dict(event="state", state="paused", game=GAME["id"]))
+                c.on_input(dict(event="pads", state="paused", pads=two))
+                self.tap("p1", "right", "confirm", "left", "confirm")
+                self.tap("p0", "down")
+                c.on_sup(dict(event="state", state="idle"))
+                c.on_input(dict(event="pads", state="idle", pads=two))
+                if active:
+                    self.assertEqual(c.launch_cmd, dict(cmd="launch", game=OTHER["id"], lead_key="p1"))
+                    c.launch_failed()
+                else:
+                    self.assertEqual(c.session_grid.cursors, {"p0": "jo", "p1": None})
 
     def test_game_info_launch_with_one_controller_outside_slot_zero(self):
         c = self.ready()

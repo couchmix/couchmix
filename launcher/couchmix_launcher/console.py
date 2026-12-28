@@ -48,7 +48,7 @@ pane (pmenu) to edit the active player or change
 profiles. Adding a player opens the name and avatar form (profile). Choosing another profile with a game suspended
 asks to close it first. With two or more profiles, Who's playing (whos)
 comes up at boot and when the screen wakes from off. With one profile it
-never does, and nothing else asks anything.
+does only when the screen wakes with a Guest playing (ask_who).
 
 Wi-Fi and the first-time setup are netsetup.py's, mixed in:
 Settings > Network, the password keyboard (wifipass), the join screen
@@ -140,6 +140,7 @@ PROFILE_ERRORS = {"bad_name": "That name can't be used. Try another.",
                   "too_many": f"There can be {prof.MAX} profiles at most.",
                   "no_such_profile": "That profile isn't there anymore.",
                   "last_profile": "The last profile can't be deleted."}
+GUEST_TOAST = "Playing as Guest. Your progress won't be saved."
 APPEARANCE = {"auto": "Automatic", "light": "Soft white", "dark": "Midnight"}
 # Appearance is stored under the original "background" key. The pattern
 # is independent, so Automatic can switch palettes without replacing it.
@@ -989,8 +990,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def dialog_focus(self):
         """The focused button, "yes" (the action, at the left) or "no"
         (Cancel, at the right): on the action when a dialog opens, unless
-        the action can't be taken back (DESTRUCTIVE, and Restart and Shut
-        down)."""
+        the action can't be taken back (DESTRUCTIVE, Restart and Shut
+        down, and closing a Guest's game)."""
         key = self.dialog_key()
         if key is None:
             self.dlg = None
@@ -1000,7 +1001,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             old[1] is key[1] if isinstance(key[1], dict) else old[1] == key[1])
         if not same:
             self.dlg = key
-            risky = key[0] in ("power", "devpair") or (key[0] == "confirm" and key[1].get("cmd") in DESTRUCTIVE)
+            cmd = key[1].get("cmd") if key[0] == "confirm" else None
+            risky = (key[0] in ("power", "devpair") or cmd in DESTRUCTIVE
+                     or cmd in ("close", "switch", "profile_switch") and all(self.guests_playing()))
             if key[0] == "itch":
                 risky = key[1]["state"] not in ("checkout", "recovery")
             self.dlg_focus = "no" if risky else "yes"
@@ -1435,8 +1438,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.browsing_tabs = False
 
     def press_home(self, action):
-        if self.bar:
-            return self.press_bar(action)
         items = self.row_items()
         if not items:
             return
@@ -2157,13 +2158,22 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 if self.screen == "wifipass" and peek_before is not None and kb.peek is None:
                     self.wifi_peek_seq += 1
 
+    def people(self):
+        """Everyone who can play here: the profiles, {id, name, avatar}, then Guest."""
+        return [*self.profiles, prof.GUEST_PLAYER] if self.profiles else []
+
     def current(self):
-        """The active profile, {id, name, avatar}, or None."""
-        return next((p for p in self.profiles if p["id"] == self.profile), None)
+        """Who's playing, or None until the supervisor says."""
+        return next((p for p in self.people() if p["id"] == self.profile), None)
 
     def profile_name(self, pid):
-        p = next((p for p in self.profiles if p["id"] == pid), None)
+        p = next((p for p in self.people() if p["id"] == pid), None)
         return p["name"] if p else "That profile"
+
+    def ask_who(self):
+        """Whether there's anything to ask. One profile answers for itself,
+        unless a Guest was playing: its owner would go on without saves."""
+        return len(self.profiles) >= 2 or self.profile == prof.GUEST
 
     def on_profiles(self, msg):
         """The supervisor's list, in reply to "profiles" or as its event
@@ -2183,7 +2193,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.has_profiles = True
         ids = [p["id"] for p in ps]
         active = string(msg.get("active"))
-        self.profile = active if active in ids else (ids[0] if ids else None)
+        if ids and "active" in msg and msg["active"] is None:
+            self.profile = prof.GUEST
+        else:
+            self.profile = active if active in ids else (ids[0] if ids else None)
         if isinstance(msg.get("pad_profiles"), dict):
             self.pad_profiles = {key: pid for key, pid in msg["pad_profiles"].items() if pid in ids}
         if self.session_grid and self.session_grid.mode == "launch" and old != self.profile:
@@ -2209,7 +2222,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.profile_changed(old)
         if self.pform and self.pform.pid and self.pform.pid not in ids:
             self.close_pform("gone")
-        if self.whos and len(ps) < 2:
+        if self.whos and not self.ask_who():
             self.close_whos("one_left")
         self.setup_profiles()
         self.check_boot()
@@ -2242,6 +2255,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.row_key, self.row_idx = p["focus"], p["index"]
         if self.place_pending is None:
             self.keep_place()
+        self.toast_queue = [t for t in self.toast_queue if t != GUEST_TOAST]
+        if self.toast == GUEST_TOAST:
+            self.toast = None
+        if new == prof.GUEST:
+            self.say(GUEST_TOAST)
 
     def check_boot(self):
         """Who's playing, once a boot, when the profiles first come in with
@@ -2266,15 +2284,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     write_boot_mark(self.boot_path, f"{self.profile or ''}\n")
                 except OSError as e:
                     self.log("boot_mark_error", error=str(e))
-        if (len(self.profiles) >= 2 and self.at_screens() and not self.powering
-                and not self.setup_wanted and not self.session_grid):
+        if self.at_screens() and not self.powering and not self.setup_wanted and not self.session_grid:
             self.open_whos("boot")
 
     def send_profile(self, pid):
         """set_profile: the supervisor switches, and its profiles event
         brings home (profile_changed)."""
         self.log("profile_set_sent", id=pid, **{"from": self.profile})
-        if self.sup.send(cmd="set_profile", id=pid):
+        if self.sup.send(cmd="set_profile", id=prof.supervisor_id(pid)):
             self.profile_sent = pid
         else:
             self.say(NOT_ANSWERING)
@@ -2350,25 +2367,25 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     # The profile menu, under the avatar.
     def pmenu_items(self):
         """Player tiles followed by the add tile while there is room."""
-        items = [("profile", p["id"]) for p in self.profiles]
-        if len(items) < prof.MAX and not self.restricted:
+        items = [("profile", p["id"]) for p in self.people()]
+        if len(self.profiles) < prof.MAX and not self.restricted:
             items.append(("add", None))
         return items
 
     def open_pmenu(self):
         if not self.has_profiles or not self.current():
             return
-        ids = [p["id"] for p in self.profiles]
-        self.pmenu = {"idx": ids.index(self.profile), "section": 1, "inside": False}
-        self.log("profile_menu_open", profiles=len(ids), active=self.profile)
+        self.pmenu = {"idx": self.pmenu_items().index(("profile", self.profile)), "section": 1, "inside": False}
+        self.log("profile_menu_open", profiles=len(self.profiles), active=self.profile)
 
     def press_pmenu(self, action):
         menu = self.pmenu
         if not menu["inside"]:
-            if action == "back" or (action == "up" and menu["section"] == 0):
+            first = 1 if self.profile == prof.GUEST else 0  # Guest has nothing to edit
+            if action == "back" or (action == "up" and menu["section"] == first):
                 self.focus_tab("avatar")
             elif action in ("up", "down"):
-                menu["section"] = min(1, max(0, menu["section"] + (1 if action == "down" else -1)))
+                menu["section"] = min(1, max(first, menu["section"] + (1 if action == "down" else -1)))
             elif action in ("confirm", "right"):
                 menu["inside"] = True
                 if menu["section"] == 0:
@@ -2552,11 +2569,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     # Who's playing.
     def open_whos(self, why):
-        """Every profile's avatar, the one playing focused, so one A carries
+        """Every player's avatar, the one playing focused, so one A carries
         on. Over the pairing screen it waits for that to close."""
-        if len(self.profiles) < 2 or self.powering or self.setup or self.look() == "overlay":
+        if not self.ask_who() or self.powering or self.setup or self.look() == "overlay":
             return
-        ids = [p["id"] for p in self.profiles]
+        ids = [p["id"] for p in self.people()]
         self.whos = {"idx": ids.index(self.profile) if self.profile in ids else 0, "why": why}
         if self.screen == "pairing" and self.at_screens():
             self.pair_return = "whos"
@@ -2564,7 +2581,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return
         self.close_screens()
         self.set_screen("whos")
-        self.log("whos_open", why=why, profiles=len(ids), focus=self.profile)
+        self.log("whos_open", why=why, profiles=len(self.profiles), focus=self.profile)
 
     def close_whos(self, why):
         self.log("whos_close", why=why)
@@ -2577,7 +2594,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         Nothing else: someone has to say who's playing."""
         if not self.whos:
             return self.set_screen("home")
-        n = len(self.profiles)
+        people = self.people()
+        n = len(people)
         i = self.whos["idx"] = max(0, min(self.whos["idx"], n - 1))
         if action in ("left", "right"):
             j = max(0, min(n - 1, i + (1 if action == "right" else -1)))
@@ -2585,7 +2603,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.whos["idx"] = j
                 self.log("focus_moved", screen="whos", **{"from": i, "to": j})
         elif action == "confirm" and n:
-            self.choose_profile(self.profiles[i]["id"], "whos")
+            self.choose_profile(people[i]["id"], "whos")
 
     # ── pairing ──
     def open_pairing(self, why, *, lost_pad=None):
@@ -2667,8 +2685,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.set_screen("settings")  # on Controllers, where it was
         elif back == "whos" and self.whos and why != "home":
             self.set_screen("whos")
-            i = max(0, min(self.whos["idx"], len(self.profiles) - 1))
-            focus = self.profiles[i]["id"] if self.profiles else None
+            people = self.people()
+            i = max(0, min(self.whos["idx"], len(people) - 1))
+            focus = people[i]["id"] if people else None
             self.log("whos_open", why=self.whos["why"], profiles=len(self.profiles), focus=focus)
         else:
             self.set_screen("home")
@@ -3991,16 +4010,17 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             step["battery"] = bat
         if not p:
             return {"initial": PROFILE_INITIAL, **step}
-        a = prof.avatar(p)
-        return {"art": a["art"], **step}
+        badge = prof.avatar(p)
+        del badge["name"]
+        return {**badge, **step}
 
     def pmenu_view(self):
         """Profile grid contents and controller focus."""
         if not self.pmenu or self.screen != "home" or not self.at_screens():
             return {}
-        rows = [{"kind": "profile", "label": p["name"], "check": p["id"] == self.profile,
-                 "art": prof.avatar(p)["art"]} for p in self.profiles]
-        if len(rows) < prof.MAX and not self.restricted:
+        rows = [{"kind": "guest" if p["id"] == prof.GUEST else "profile", "label": p["name"],
+                 "check": p["id"] == self.profile, "art": prof.avatar(p)["art"]} for p in self.people()]
+        if len(self.profiles) < prof.MAX and not self.restricted:
             rows.append({"kind": "add", "label": "Add profile", "check": False})
         form = self.pmenu.get("form")
         kb = form.kb if form else None
@@ -4013,16 +4033,17 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 "before": kb.before() if kb else "", "after": kb.after() if kb else "",
                 "note": (form.error or ("Saving…" if form.pending is not None else "")) if form else "",
                 "shiftMode": kb.shift_mode if kb else osk.SHIFT_OFF,
-                "deletable": self.profile_deletable(),
+                "deletable": self.profile_deletable(), "guest": self.profile == prof.GUEST,
                 "rows": rows, "focus": self.pmenu["idx"], "section": self.pmenu["section"],
                 "inside": self.pmenu["inside"], "player": self.profile_name(self.profile)}
 
     def whos_view(self):
-        """Who's playing: every profile's avatar, the focused one."""
+        """Who's playing: every player's avatar, the focused one."""
         if self.screen != "whos" or not self.whos:
             return {}
-        return {"title": WHOS_TITLE, "focus": max(0, min(self.whos["idx"], len(self.profiles) - 1)),
-                "profiles": [prof.avatar(p) for p in self.profiles]}
+        people = self.people()
+        return {"title": WHOS_TITLE, "focus": max(0, min(self.whos["idx"], len(people) - 1)),
+                "profiles": [prof.avatar(p) for p in people]}
 
     def pform_view(self):
         """Add profile, or the setup's Who's playing: the name (as kb_view
@@ -4110,7 +4131,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                  ("Size", lib.size_text(rec, dl)), ("Players", lib.players_text(rec)),
                  ("Requirements", lib.hardware_requirements_fact(rec)),
                  ("Played", lib.playtime_text(rec)), ("Last played", lib.last_played_text(rec)),
-                 ("Save data", lib.save_fact(rec))]
+                 ("Save data", "Not kept for Guest" if self.profile == prof.GUEST and rec.get("state") == "installed"
+                  else lib.save_fact(rec))]
         listing = ""
         if self.page.startswith("itch:"):
             project = rec.get("project")
@@ -4250,6 +4272,16 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             d["focus"] = self.dialog_focus()
         return d
 
+    def guests_playing(self):
+        """For each player in the suspended game, whether they're a Guest."""
+        return self.session_guests or [self.profile == prof.GUEST]
+
+    def closes_words(self, paused, how="closed first", note=""):
+        """What becomes of the suspended game. Guests lose their progress."""
+        guests = self.guests_playing()
+        return (f"{paused} is {'' if all(guests) else 'saved and '}{how}."
+                + (" Guest progress isn't saved." if any(guests) else note))
+
     def dialog_words(self):
         if self.prompt:
             who = safe(self.prompt.get("name") or self.prompt.get("address") or "A controller", 60)
@@ -4268,19 +4300,19 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             c = self.confirm
             paused = "The paused game" if c["name"] == "the paused game" else c["name"]
             return {"kind": "confirm", "title": safe(f"Close {c['name']}?", 300),
-                    "body": safe(f"{paused} is saved and closed.", 400),
+                    "body": safe(self.closes_words(paused, "closed"), 400),
                     "yes": "Close game", "no": "Cancel"}
         if self.confirm and self.at_screens() and self.confirm["cmd"] in ("switch", "profile_switch"):
             c = self.confirm
             paused = "The paused game" if c["paused"] == "the paused game" else c["paused"]
             if c["cmd"] == "profile_switch":
                 who = safe((self.current() or {}).get("name") or "this profile", 40)
+                saved = " Each player keeps their own save." if self.session_guests else f" Its save stays with {who}."
                 return {"kind": "confirm", "title": safe(f"Close {c['paused']} and switch to {c['name']}?", 300),
-                        "body": safe(f"{paused} is saved and closed first. Each player keeps their own save." if self.session_state
-                                     else f"{paused} is saved and closed first. Its save stays with {who}.", 400),
+                        "body": safe(self.closes_words(paused, note=saved), 400),
                         "yes": "Close and switch", "no": "Cancel"}
             return {"kind": "confirm", "title": safe(f"Close {c['paused']} and start {c['name']}?", 300),
-                    "body": safe(f"{paused} is saved and closed first. One game runs at a time.", 400),
+                    "body": safe(self.closes_words(paused, note=" One game runs at a time."), 400),
                     "yes": "Close and start", "no": "Cancel"}
         if self.confirm and self.at_screens() and self.confirm["cmd"] == "delete_profile":
             name = self.confirm["name"]
@@ -4544,7 +4576,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if old == "off" or self.dark_sent:
             self.screen_on(None)
         self.dark_sent = False
-        if old == "off" and self.at_screens() and self.look() in SCREENS and len(self.profiles) >= 2:
+        if old == "off" and self.at_screens() and self.look() in SCREENS:
             # Back from off, it may be someone else on the sofa.
             self.open_whos("wake")
         if old == "off" and self.pads_seen and not self.connected() and self.no_pad_armed:
@@ -5097,7 +5129,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         """The power confirm, or Keep this display mode."""
         if self.power_ask:
             verb = POWER_WORDS[self.power_ask][0]
-            game = "The game is saved and closed first. " if self.state == "paused" else ""
+            game = self.closes_words("The game") + " " if self.state == "paused" else ""
             busy = [g for g, d in self.downloads.items() if d.get("state") in lib.ACTIVE]
             if len(busy) == 1:  # cut off, it's "interrupted" after the restart
                 game += f"{self.name_of(busy[0])} stops downloading. "
@@ -5135,9 +5167,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 view["detail"] = "Keep your console on for the final checks."
             return view
         if self.powering:
-            quitting = (self.sys.get("power") or {}).get("state") == "quitting"
-            return {"going": True, "title": POWER_WORDS[self.powering][1],
-                    "detail": "Saving and closing the game first." if quitting and self.powering != "suspend" else ""}
+            quitting = (self.sys.get("power") or {}).get("state") == "quitting" and self.powering != "suspend"
+            closing = "Closing the game first." if all(self.guests_playing()) else "Saving and closing the game first."
+            return {"going": True, "title": POWER_WORDS[self.powering][1], "detail": closing if quitting else ""}
         # A pairing prompt (a pad's, or a computer's) takes the keys over
         # the menu (press), so it's on screen instead; the menu comes back
         # once it's answered.

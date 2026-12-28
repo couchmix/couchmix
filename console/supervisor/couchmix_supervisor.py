@@ -538,7 +538,7 @@ class Game:
         self.profile = profile      # launcher context for parental controls and resume
         self.session = None         # only an opted-in game can have multiple save owners
         self.save_path = save_path
-        self.cache_path = cache_path  # the primary profile's XDG cache root, or None for all-Guest
+        self.cache_path = cache_path  # the primary profile's XDG cache root, or None with only Guests
         self.shared_cache_path = shared_cache_path  # the game's shared Mesa cache root
         self.mesa_cache_dir = None  # /var/cache/mesa host path actually mounted by the jail
         self.shader_cache_dir = None  # /var/cache/shaders host path actually mounted by the jail
@@ -1307,11 +1307,11 @@ class Supervisor:
                     default = assignments(players, promoted_slots, {profile}, profile, 1)
                     if default[0]["slot"] != 0 or default[0]["profile"] != profile:
                         return {"ok": False, "error": "bad_request"}
-                save_dir = str(store.save_dir(game))
-                if session:
-                    cache_dir = str(store.cache_dir(game, session.primary)) if session.primary else None
-                else:
-                    cache_dir = str(store.cache_dir(game))
+                # With no profile, only Guests are playing. The jail gives
+                # them a save and a cache that end with the game.
+                owner = session.primary if session else profile
+                save_dir = str(store.save_dir(game, owner)) if owner else None
+                cache_dir = str(store.cache_dir(game, owner)) if owner else None
                 shared_cache = str(store.shared_cache_dir(game))
                 for path in (save_dir, cache_dir, shared_cache):
                     if path:
@@ -1794,9 +1794,10 @@ class Supervisor:
         g.waiter = threading.Thread(target=self.wait_game, args=(g,), daemon=True)
         g.waiter.start()
         threading.Thread(target=self.connect_and_find_game, args=(g,), daemon=True).start()
-        if g.saves is not None:
+        if g.saves is not None or g.cache_dirs:
             g.save_thread = threading.Thread(target=self.watch_saves, args=(g,), daemon=True)
             g.save_thread.start()
+        if g.saves is not None:
             g.sync_thread = threading.Thread(target=self.sync_loop, args=(g,), daemon=True)
             g.sync_thread.start()
         # Off the loop: deleting files on the card can take a while.
@@ -1888,7 +1889,8 @@ class Supervisor:
                 self.write_pidfile()
 
     def watch_saves(self, game):
-        """Watch save growth independently of disk sync and flush the last changes on exit."""
+        """Watch save and cache growth independently of disk sync and flush
+        the last changes on exit. A Guest's game may have only caches."""
         try:
             self._watch_saves(game)
         finally:
@@ -1946,11 +1948,12 @@ class Supervisor:
                 game.save_scan.clear()
             gone = game.exited.is_set() or game.proc.poll() is not None
             started = time.monotonic()
+            saved, over = False, None
             try:
-                saved, over = game.saves.poll(final=gone or flush)
+                if game.saves is not None:
+                    saved, over = game.saves.poll(final=gone or flush)
             except OSError as e:
                 self.events.write("save_scan_failed", cart=game.cart, game=game.game_id, error=str(e))
-                saved, over = False, None
             with self.lock:
                 if saved:
                     self.events.write("saved", cart=game.cart, game=game.game_id, bytes=game.saves.total)
@@ -3910,6 +3913,7 @@ class Supervisor:
                 "slots": self.slots,
                 "later_slots": self.later_slots,
                 "profile": self.library.store.active,
+                "guest": self.library.store.active is None,
                 "uptime_s": round(time.monotonic() - g.started, 2) if g and g.proc else None,
                 "scope_cleanup_error": g.scope_cleanup_error if g else None,
             }

@@ -26,7 +26,8 @@ review it before trying someone else's project.
 
 Local Dev games are visible during a session. If you and another developer
 use the same slug, you update the same game. Saves and play history follow
-the active profile by default. For [multi-profile games](/docs/build/multi-profile/#test-on-a-console),
+the active profile by default, and a [Guest](/docs/reference/storage/#guests)
+keeps neither. For [multi-profile games](/docs/build/multi-profile/#test-on-a-console),
 `couchmix dev --players 1:Chris,2:Leo` selects the players for each restart.
 Only the watch that started a playtest can restart it.
 If another game is running, quit it on the TV first.
@@ -56,7 +57,7 @@ Press these keys in the terminal running `couchmix dev`.
 | `q` | Stop watching. The game can keep running on the console. |
 
 Screenshots and save resets require full console access.
-Both `s` and `couchmix run --reset-save` move the current save aside.
+Both `s` and `couchmix run --reset-save` delete the current save.
 The game starts fresh on that profile. Other profiles keep their saves.
 Use `couchmix dev --reset-shared-save` to clear shared records once at
 the start of a watch session. Later edits keep the new records.

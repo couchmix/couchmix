@@ -261,11 +261,11 @@ class Development:
         game = self.sup.game
         dev = game if game and game.game_id.startswith("dev:") else None
         if op == "status":
+            status = {"ok": True, "guest": self.sup.library.store.active is None,
+                      "multi_profile_sessions": True, "dev_hardware_overrides": True}
             if not dev:
-                return {"ok": True, "state": "idle", "game": None,
-                        "multi_profile_sessions": True, "dev_hardware_overrides": True}
-            return {"ok": True, "state": self.sup.state, "game": dev.game_id,
-                    "multi_profile_sessions": True, "dev_hardware_overrides": True,
+                return {**status, "state": "idle", "game": None}
+            return {**status, "state": self.sup.state, "game": dev.game_id,
                     "preparing": dev.proc is None, "uptime_s": round(time.monotonic() - dev.started, 2)}
         if op == "logs":
             return {"ok": True, "log": self.last_log}

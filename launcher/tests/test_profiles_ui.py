@@ -5,8 +5,8 @@ the avatar chooser, Delete's question, Who's playing, and the question before
 a switch with a game suspended, in light and dark. Against the fake
 library supervisor's design seed and its profiles.
 
-With one profile nothing asks who's playing. Needs PySide6: in
-the launcher test image (console/sim/Dockerfile.launcher), from the repo root,
+Needs PySide6: in the launcher test image (console/sim/Dockerfile.launcher),
+from the repo root,
 
   docker run --rm -v "$PWD":/repo:ro -w /repo/launcher couchmix-sim-launcher python3 -m unittest -v tests.test_profiles_ui
 
@@ -336,7 +336,7 @@ class Profiles(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: self.item("profileMenu").isVisible() and not self.view.rootObject().property("shelfHome")))
         self.assertTrue(self.item("pageBackground").isVisible())
         self.assertEqual([r["label"] for r in self.backend.views["pmenu"]["rows"]],
-                         ["Player 1", "Add profile"])
+                         ["Player 1", "Guest", "Add profile"])
 
         def menu_fill(it, fill):
             t = self.backend.views["theme"]
@@ -349,7 +349,7 @@ class Profiles(Driver, unittest.TestCase):
             return fill
         self.both("profile-menu", lambda m: (self.on_screen("profileMenu"),
                                              self.readable("profileMenu", menu_fill)))
-        self.tap("right", 2)
+        self.tap("right", 3)
         self.tap("a")  # Add profile
         self.assertEqual(la.screen, "profile")
         self.assertEqual(self.backend.views["pform"]["title"], "Add profile")
@@ -439,12 +439,39 @@ class Profiles(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: len(self.fake.profiles) == 1 and la.screen == "home"))
         self.assertEqual((la.profile, self.item("headerAvatar").property("art")), ("default", original_art))
 
+    def test_playing_as_guest(self):
+        la = self.ready(ONE)
+        self.tap("up")
+        self.tap("right", 4)
+        self.tap("a")
+        self.tap("right", 2)
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.profile == prof.GUEST and la.screen == "home"))
+        self.assertIsNone(self.fake.active)
+        badge = self.item("headerAvatar")
+
+        def outlined():
+            return "guestAvatar" in [it.objectName() for it, _ in self.drawn(badge)]
+        self.both("home-guest", lambda _: self.assertEqual((outlined(), badge.property("art")), (True, "")))
+        self.tap("up")
+        self.tap("right", 4)
+        self.tap("a")
+        words = [it.property("text") for it, _ in self.drawn(self.item("profileMenu")) if it.inherits("QQuickText")]
+        self.assertEqual(words, ["Change profile", "Player 1", "Guest", "Add profile"])
+        self.both("profile-menu-guest", lambda _: self.on_screen("profileMenu"))
+        self.tap("right")
+        self.tap("left")
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.profile == "default" and la.screen == "home"))
+        self.draw()
+        self.assertFalse(outlined())
+
     # ── Who's playing ──
     def test_whos_playing_at_boot(self):
         la = self.ready(ONE + [SAM, KIM], active=SAM["id"])
         self.assertEqual(la.screen, "whos")
         v = self.backend.views["whos"]
-        self.assertEqual(([p["name"] for p in v["profiles"]], v["focus"]), (["Player 1", "Sam", "Kim"], 1))
+        self.assertEqual(([p["name"] for p in v["profiles"]], v["focus"]), (["Player 1", "Sam", "Kim", "Guest"], 1))
         self.assertFalse(self.item("avatar").isVisible(), "no avatar in the top bar: nobody's playing yet")
         self.both("whos-playing", lambda m: (self.on_screen("whosRow"),
                                              self.readable("whosRow", lambda it, fill: fill)))
@@ -473,7 +500,7 @@ class Profiles(Driver, unittest.TestCase):
 
         self.look("light")
         before = sizes(1)
-        self.assertEqual(len(before), 2)
+        self.assertEqual(len(before), 3)
         self.assertGreater(before[1], before[0])
         self.tap("left")
         self.look("dark")
@@ -493,10 +520,10 @@ class Profiles(Driver, unittest.TestCase):
         self.tap("a")
         menu = self.item("profileMenu")
         self.assertTrue(menu.isVisible())
-        self.assertEqual(len(la.pmenu_view()["rows"]), 8)
+        self.assertEqual(len(la.pmenu_view()["rows"]), 9)
         labels = [it for it, _ in self.drawn(menu) if it.objectName() == "profileLabel"]
         tops = sorted({round(self.box(label)[1]) for label in labels})
-        self.assertEqual(len(tops), 2)
+        self.assertEqual(len(tops), 3)
         self.assertEqual(sum(round(self.box(label)[1]) == tops[0] for label in labels), prof.GRID_COLUMNS)
         tiles = [self.box(label.parentItem().parentItem()) for label in labels]
         left, top, right, bottom = self.box(self.item("profileGrid"))

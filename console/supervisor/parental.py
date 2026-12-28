@@ -8,9 +8,10 @@ import hashlib
 import hmac
 import json
 import math
-from pathlib import Path
 import secrets
 import time
+
+from library.store import boot_id
 
 WINDOW = 30 * 60
 LIMIT = 6
@@ -29,13 +30,6 @@ def digest(pin, salt):
 def boot_seconds():
     # Includes suspend time, but never changes when Wi-Fi sets the clock.
     return time.clock_gettime(time.CLOCK_BOOTTIME)
-
-
-def boot_id():
-    try:
-        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    except OSError:
-        return None
 
 
 def identity(game):

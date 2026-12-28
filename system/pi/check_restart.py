@@ -50,7 +50,7 @@ def save_path(st):
     game = st.get("game")
     if game not in ("dev:probe", "dev:soak-run-probe"):
         return None
-    return os.path.join(HOME, "couchmix", "saves", st.get("profile") or "default",
+    return os.path.join(HOME, "couchmix", "saves", st["profile"],
                         "dev", game.removeprefix("dev:"), "probe.sav")
 
 
@@ -127,6 +127,8 @@ def boot_id():
 
 def press():
     st = call("couchmix.sock", {"cmd": "status"})
+    if not st.get("profile"):
+        sys.exit("Choose a profile on the TV first. A Guest's save isn't kept.")
     path = save_path(st)
     if not path or st.get("state") not in ("running", "paused"):
         sys.exit("Start the Local Dev diagnostic probe before running this restart check.")

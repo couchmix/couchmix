@@ -421,12 +421,13 @@ Item {
                             width: 56 * bar.u
                             scale: parent.width / width
                             art: backend.header.art || ""
+                            guest: backend.header.guest === true
                         }
                         Text {
                             objectName: "avatarInitial"
                             textFormat: Text.PlainText
                             anchors.centerIn: parent
-                            visible: !backend.header.art
+                            visible: !backend.header.art && !backend.header.guest
                             text: backend.header.initial || ""
                             color: Theme.text
                             font.family: Theme.sans

@@ -237,6 +237,42 @@ class DirectoryGames(unittest.TestCase):
         self.store.profile_command("delete_profile", {"id": second}, None)
         self.assertEqual(self.store.pad_profiles(), {"left": first})
 
+    def test_only_the_guest_is_called_guest(self):
+        def name(text, pid=None):
+            cmd = "edit_profile" if pid else "add_profile"
+            return self.store.profile_command(cmd, {"id": pid, "name": text, "avatar": 3}, None)
+        self.assertEqual(name(" guest ")["error"], "bad_name")
+        pid = name("Sam")["id"]
+        self.assertEqual(name("GUEST", pid)["error"], "bad_name")
+        with self.store.db:  # from before the name was the built-in Guest's
+            self.store.db.execute("UPDATE profiles SET name='Guest' WHERE id=?", (pid,))
+        self.assertEqual(name("Guest", pid), {"id": pid}, "it can still change its avatar")
+
+    def test_guest_ends_with_a_choice_or_a_reboot(self):
+        """A reboot brings back the last profile, so nobody plays on unsaved without knowing."""
+        def choose(pid):
+            return self.store.profile_command("set_profile", {"id": pid}, None)
+
+        def after(boot):
+            with patch("library.store.boot_id", return_value=boot), closing(Store(self.home)) as store:
+                return store.active
+        self.assertEqual(len(self.store.boot), 36, "the kernel's")
+        with patch("library.store.boot_id", return_value="this boot"):
+            self.store.close()
+            self.store = Store(self.home)
+        first = self.store.active
+        sam = self.store.profile_command("add_profile", {"name": "Sam"}, None)["id"]
+        choose(sam)
+        self.assertEqual(choose(None), {"active": None, "changed": True})
+        self.assertEqual(choose(None), {"active": None, "changed": False})
+        self.assertEqual((after("this boot"), after("the next")), (None, sam))
+        self.assertIsNone(self.store.save_dir(GID))
+        self.assertEqual(self.store.save_dir(GID, sam), self.home / "saves" / sam / "github" / REPO / GID.split("/")[-1])
+        self.assertEqual(self.store.profile_command("delete_profile", {"id": sam}, None)["active"], None)
+        self.assertEqual((after("this boot"), after("the next")), (None, first))
+        self.assertEqual(choose(first), {"active": first, "changed": True})
+        self.assertEqual(after("this boot"), first)
+
     def test_reconcile_discards_only_legacy_profile_mesa_caches(self):
         sam = self.store.profile_command("add_profile", {"name": "Sam"}, None)["id"]
         gids = ("dev:game", GID, "itch:1234")

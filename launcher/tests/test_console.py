@@ -832,7 +832,7 @@ class GameShortcuts(Base):
         d = c.dialog_view()
         self.assertEqual((d["kind"], d["title"], d["yes"], d["no"], d["focus"]),
                          ("confirm", "Uninstall Alpha?", "Uninstall", "Cancel", "no"))
-        self.assertEqual(d["body"], "You can install it again to continue from your save.")
+        self.assertEqual(d["body"], "Saved games are kept. You can install it again later.")
         self.press("confirm")
         self.assertEqual(c.dialog_view(), {}, "A on Cancel")
         self.press("confirm", "back")

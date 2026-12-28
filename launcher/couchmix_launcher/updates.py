@@ -115,7 +115,7 @@ class Updates:
         title = f"{'Roll back' if rollback else 'Update'} to v{target.get('version')}?"
         body = "Your console will reboot."
         if self.game:
-            body = f"{self.name_of(self.game)} will close and save before the console reboots."
+            body = self.closes_words(self.name_of(self.game), "closed before the console reboots")
         return {"kind": "confirm", "title": title, "body": body,
                 "yes": "Roll back & Reboot" if rollback else "Close game & Update" if self.game else "Update & Reboot",
                 "no": "Cancel"}

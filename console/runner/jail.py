@@ -58,7 +58,7 @@ AVATAR_PLACES = (
 )
 # Mesa's shaders (and Chromium's GPU shader caches for web games) are shared by
 # all profiles playing this game. XDG caches belong to the primary player's
-# profile (ephemeral for all-Guest launches). Neither is a save. On exit, the
+# profile (ephemeral when only Guests play). Neither is a save. On exit, the
 # supervisor evicts each mounted cache directory independently if it exceeds
 # CACHE_DIR_CAP bytes or CACHE_FILES_CAP entries. Mesa gets a 112 MiB soft cap
 # and Chromium gets a 24 MiB per-backend soft cap so their own eviction runs
@@ -317,7 +317,7 @@ class Jail:
                 raise RuntimeError("The web runtime is missing.")
             self.web_runtime = os.path.abspath(web_runtime)
         # Standalone probes pass only cache_dir and keep caches under it.
-        # Launches without a profile (all-Guest, shader prep) can pass only
+        # Launches without a profile (only Guests, shader prep) can pass only
         # shared_cache_dir to mount shared shader caches while keeping XDG in /tmp.
         mesa_root = shared_cache_dir or cache_dir
         self.mesa_cache_dir = os.path.join(os.path.abspath(mesa_root), "mesa") if mesa_root else None
@@ -405,7 +405,7 @@ class Jail:
             if k.startswith(self.pass_prefixes) or k in PASS_KEYS:
                 e[k] = v
         e.update({
-            "HOME": "/save" if self.save_dir or self.man.multi_profile or self.prepare else "/tmp",
+            "HOME": "/save",
             "PATH": "/usr/bin:/bin", "USER": self.user, "LOGNAME": self.user,
             "TMPDIR": "/tmp", "XDG_RUNTIME_DIR": f"/run/user/{uid}",
             # Without persistent caches Mesa and XDG both use /tmp.
@@ -552,10 +552,8 @@ class Jail:
             a += ["--bind", self.data_dir, "/data"]
         if self.save_dir:
             a += ["--bind", self.save_dir, "/save"]
-        elif self.prepare or self.man.multi_profile:
+        else:  # Guests and shader preparation: writable, and gone on exit
             a += ["--size", str(GUEST_SAVE_BYTES), "--tmpfs", "/save"]
-        else:
-            a += ["--dir", "/save"]
         if self.man.multi_profile and not self.prepare:
             a += ["--bind", self.shared_save_dir, "/shared"]
             for pid, path in self.player_saves.items():
@@ -674,8 +672,7 @@ class Jail:
                 self.wayland.close()
                 self.wayland = None
                 raise
-        home_dir = "/save" if self.save_dir or self.man.multi_profile or self.prepare else "/tmp"
-        passwd = (f"{self.user}:x:{self.uid}:{self.gid}:Couchmix game:{home_dir}:/usr/sbin/nologin\n"
+        passwd = (f"{self.user}:x:{self.uid}:{self.gid}:Couchmix game:/save:/usr/sbin/nologin\n"
                   "nobody:x:65534:65534:nobody:/nonexistent:/usr/sbin/nologin\n").encode()
         group = f"{self.user}:x:{self.gid}:\nnogroup:x:65534:\n".encode()
         sec = seccomp_filter_fd()

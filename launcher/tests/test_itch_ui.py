@@ -350,6 +350,17 @@ class ItchController(Base):
         self.assertIn("itch_disconnect", self.sup.cmds())
         self.assertFalse(self.sup.last("download"))
 
+    def test_a_guest_has_no_account(self):
+        c = self.c
+        c.on_profiles(dict(active=None, profiles=c.profiles))
+        c.open_settings("accounts")
+        self.assertNotIn("itch_account", self.sup.cmds())
+        group = c.settings_view()["groups"][0]
+        self.assertEqual((group["label"], [(r["kind"], r["label"]) for r in group["rows"]]),
+                         ("itch.io · Guest", [("info", "Switch to a profile to connect an itch.io account.")]))
+        c.on_profiles(dict(active="p1", profiles=c.profiles))  # chosen while Accounts is open
+        self.assertIn("itch_account", self.sup.cmds())
+
     def test_wake_refresh_and_disabled_installs(self):
         self.buy()
         self.emit("pairing", comparison=CODE, url=PAIR, expires_at=self.clock() + 300)

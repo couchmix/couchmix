@@ -21,7 +21,8 @@ when packing or syncing a game.
 | itch.io | `itch:<numeric-game-id>` | `itch/<numeric-game-id>` |
 
 GitHub and itch.io installs use a `release-<hex>` directory under the game path.
-Saves use the same game path under `saves/<profile>/`. Downloads under
+Saves use the same game path under `saves/<profile>/`. When only Guests are
+playing, `/save` is a temporary 64 MiB folder instead. Downloads under
 `data/` are shared across profiles for that game. Games in the same
 repository share a release-list request when polling for updates.
 Their installed versions, channels and data are independent.
@@ -33,8 +34,8 @@ across profiles. Native games also mount a shared engine shader cache at
 over Chromium's GPU shader cache subdirectories under `/save/webdata/*` so
 WebGL2 shaders persist across profiles without entering player saves. The
 active profile (or the primary player's profile in a multi-profile session)
-keeps its own XDG cache at `caches/<profile>/<game path>/xdg`; all-Guest
-sessions use `/tmp/.cache`. Each mounted cache directory has an independent
+keeps its own XDG cache at `caches/<profile>/<game path>/xdg`; Guests on
+their own use `/tmp/.cache`. Each mounted cache directory has an independent
 limit of 128 MiB and 5,000 files and directories (Mesa uses a 112 MiB soft cap
 and the web runtime sets a 24 MiB per-backend GPU cache cap so internal eviction
 runs before the hard limit), so an oversized XDG cache never clears a healthy

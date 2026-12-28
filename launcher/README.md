@@ -189,7 +189,7 @@ Confirmation dialogs have two buttons, the action at the left and Cancel at the
 right ("Close and start" | "Cancel"): left and right move the focus, A
 presses the focused one, B cancels. The focus starts on the action, except
 where it can't be taken back (Delete, Clear save data, Forget, Restart,
-Shut down), which start on Cancel.
+Shut down, closing a Guest's game), which start on Cancel.
 
 In Settings, choose a section on the left. Press A or Right to move into
 its controls. Press B to return to the sections. Left and Right adjust a
@@ -468,32 +468,41 @@ Sam's saves?" on Cancel. The last profile has no Delete, and neither has
 one whose game is suspended. Home's place is kept
 per profile in `launcher-state.json`.
 
+**Guest** comes after the profiles in the Profile tab and in Who's playing.
+Games start fresh for a Guest, and their saves, playtime and place on Home
+aren't kept. The library and settings are the same as everyone's, but
+connecting itch.io and installing or updating its games need a profile.
+Guest stays the active player until someone picks a profile or the console
+restarts, which brings back the last profile.
+
 With two or more profiles, Who's playing comes up at boot (a file in the
 runtime directory, `couchmix-whos-playing`, says it has this boot, so a
 launcher that restarts doesn't ask again) and when the screen wakes from
 off, the profile playing focused: one A carries on. B does nothing there
-(Home goes home, as the one playing). With one profile it never comes,
-and nothing else asks.
+(Home goes home, as the one playing). With one profile it comes only when
+the screen wakes with a Guest playing, so the owner doesn't carry on
+without their saves.
 
 ### Playing together
 
 With one controller connected, **Play** and **Play once** start the game
-with the profile shown in the top bar. To play as someone else, switch
-profiles before starting the game.
+as the player shown in the top bar. To play as someone else or as Guest,
+switch in the Profile tab before starting the game.
 
 With two or more controllers connected, games that support multiple
 profiles open **Who’s playing?** if the console has at least two profiles.
 Each controller has a colored cursor and starts on its last profile if
-available. Choose a profile with the D-pad and press **A**. Press **Start**
-when everyone is ready. Press **B** to undo your choice or, if you haven’t
-picked yet, to cancel. Leave spare controllers unselected. The profile in
-the top bar stays the same.
+available. If Guest is in the top bar, the controller that pressed **Play**
+and any without a last profile start on Guest. Choose a profile with the
+D-pad and press **A**. Press **Start** when everyone is ready. Press **B** to
+undo your choice or, if you haven’t picked yet, to cancel. Leave spare
+controllers unselected. The player in the top bar stays the same.
 
 Each profile can join once. Anyone can choose **Guest**, even if another
 player is a Guest too. Guests get no personal save or play history. Games can
 see the names of the profiles you choose, including when playing online.
 **Play once** always runs offline. On a one-profile console the first
-controller uses that profile and the others join as Guests.
+controller plays as whoever is in the top bar and the others join as Guests.
 
 A new controller can join while a spot is available. The game pauses and
 a panel appears over its last frame. Choose a profile or Guest, or press

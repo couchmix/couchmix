@@ -19,6 +19,7 @@ Fader {
                     required property int index
                     required property string modelData
                     readonly property bool here: index === (pm.info.section || 0)
+                    visible: index === 1 || pm.info.guest !== true
                     x: -focusOriginX
                     focusOriginX: 20 * panel.u
                     width: parent.width + focusOriginX
@@ -226,6 +227,7 @@ Fader {
                                 anchors.fill: parent
                                 visible: !tile.adding
                                 art: tile.modelData.art || ""
+                                guest: tile.modelData.kind === "guest"
                             }
                             Rectangle {
                                 anchors.centerIn: parent

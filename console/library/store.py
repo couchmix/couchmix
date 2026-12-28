@@ -38,6 +38,13 @@ class MissingGame(ValueError):
     """The public game ID is valid and has no installed record."""
 
 
+def boot_id():
+    try:
+        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    except OSError:
+        return None
+
+
 def fsync_dir(path):
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
@@ -58,6 +65,7 @@ class Store:
         self.itch_root = self.root / "itch"
         self.locks = self.meta / "dev-locks"
         self.downloads = GameData(self.root / "data")
+        self.boot = boot_id() or ""
         self.local = threading.local()
         self.stage_cleanup = threading.RLock()
         self.transfer = threading.Lock()  # serialize game installs
@@ -201,7 +209,12 @@ class Store:
 
     @property
     def active(self):
-        return self.db.execute("SELECT profile FROM current").fetchone()[0]
+        """The profile playing, or None for Guest. Guest lasts until someone
+        picks a profile or the console restarts. The current table keeps the
+        last real profile, so nobody comes back to a console that isn't saving."""
+        return self.db.execute(
+            """SELECT CASE WHEN EXISTS(SELECT 1 FROM library_settings WHERE key='guest' AND value=?)
+               THEN NULL ELSE profile END FROM current""", (self.boot,)).fetchone()[0]
 
     def profiles(self):
         rows = [dict(row) for row in self.db.execute("SELECT * FROM profiles ORDER BY created, id")]
@@ -244,13 +257,16 @@ class Store:
             return self.set_pad_profiles(msg.get("pad_profiles"))
         pid = msg.get("id")
         row = next((r for r in rows if r["id"] == pid), None)
-        if cmd != "add_profile" and not row:
+        guest = cmd == "set_profile" and "id" in msg and pid is None
+        if cmd != "add_profile" and not row and not guest:
             return {"ok": False, "error": "no_such_profile"}
         if cmd in ("add_profile", "edit_profile"):
             name = msg.get("name", (row or {}).get("name"))
             if not isinstance(name, str) or not (1 <= len(name.strip()) <= 16) or not name.strip().isprintable():
                 return {"ok": False, "error": "bad_name"}
             name = name.strip()
+            if name.casefold() == "guest" and name != (row or {}).get("name"):
+                return {"ok": False, "error": "bad_name"}
             if any(r["name"].casefold() == name.casefold() and r != row for r in rows):
                 return {"ok": False, "error": "name_taken"}
             avatar = msg.get("avatar", (row or {}).get("avatar", len(rows) % len(AVATAR_SLUGS)))
@@ -271,7 +287,11 @@ class Store:
                 return {"ok": False, "error": "game"}
             changed = pid != self.active
             with self.db:
-                self.db.execute("UPDATE current SET profile=?", (pid,))
+                if guest:
+                    self.db.execute("INSERT OR REPLACE INTO library_settings VALUES ('guest', ?)", (self.boot,))
+                else:
+                    self.db.execute("DELETE FROM library_settings WHERE key='guest'")
+                    self.db.execute("UPDATE current SET profile=?", (pid,))
             return {"active": pid, "changed": changed}
         if cmd == "delete_profile":
             if pid in locked_profiles or (running and pid == self.active):
@@ -281,8 +301,7 @@ class Store:
             path = self.saves / pid
             with self.db:
                 self.db.execute("DELETE FROM profiles WHERE id=?", (pid,))
-                if pid == self.active:
-                    self.db.execute("UPDATE current SET profile=?", (self.profiles()[0]["id"],))
+                self.db.execute("UPDATE current SET profile=? WHERE profile=?", (self.profiles()[0]["id"], pid))
                 prefs = self.pad_profiles()
                 if pid in prefs.values():
                     prefs = {key: value for key, value in prefs.items() if value != pid}
@@ -637,8 +656,8 @@ class Store:
         if detail:
             usage = self.downloads.usage(self.data_dir(gid), priority=True)
             save = self.save_dir(gid)
-            saved = tree_size(save)
-            has_save = bool(saved or any(files for _, _, files in os.walk(save)))
+            saved = tree_size(save) if save else 0
+            has_save = bool(saved or save and any(files for _, _, files in os.walk(save)))
             shared = self.shared_save_dir(gid)
             shared_size = tree_size(shared)
             game.update(
@@ -646,7 +665,7 @@ class Store:
                 performance_mode=self.performance_mode(gid),
                 data_bytes=usage.bytes if usage else None,
                 has_data=usage.has_data if usage else None,
-                save_path=str(save),
+                save_path=str(save) if save else None,
                 has_save=has_save,
                 has_shared_save=bool(shared_size or any(files for _, _, files in os.walk(shared))),
                 shared_save_bytes=shared_size,
@@ -987,7 +1006,10 @@ class Store:
         )
 
     def save_dir(self, gid, profile=None):
+        """The active profile's saves for this game, or another's. None for Guest."""
         pid = self.active if profile is None else profile
+        if pid is None:
+            return None
         if not SLUG.fullmatch(pid):
             raise ValueError("Invalid profile ID.")
         return self.saves.joinpath(pid, *parts(gid))
@@ -1132,7 +1154,7 @@ class Store:
     def clear_save(self, gid):
         gid = self.game(gid)["id"]
         path = self.save_dir(gid)
-        cleared = any(files for _, _, files in os.walk(path)) and self.downloads.retire(path)
+        cleared = bool(path) and any(files for _, _, files in os.walk(path)) and self.downloads.retire(path)
         if cleared:
             fsync_dir(path.parent)
             with self.db:

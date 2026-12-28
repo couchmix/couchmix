@@ -6,6 +6,10 @@ from . import osk
 
 GRID_COLUMNS = 4
 MAX = 8  # profiles at most (the supervisor's PROFILE_MAX)
+# The player with no profile, whose games keep nothing. The supervisor calls it
+# None, which here means that it hasn't said who's playing. No profile ID has an @.
+GUEST = "@guest"
+GUEST_PLAYER = {"id": GUEST, "name": "Guest"}
 
 
 # Persisted indices. Append new artwork at the end.
@@ -30,7 +34,13 @@ def random_avatar(profiles):
 
 def avatar(p):
     """The player badge shared by the header, profile menu and switcher."""
+    if p.get("id") == GUEST:
+        return {"name": p["name"], "art": "", "guest": True}
     return {"name": p.get("name") or "", "art": AVATARS[avatar_index(p)]}
+
+
+def supervisor_id(pid):
+    return None if pid == GUEST else pid
 
 
 class Form:

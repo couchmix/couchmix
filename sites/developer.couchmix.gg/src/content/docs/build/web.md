@@ -107,8 +107,9 @@ when it is absent.
 ## Save progress and load assets
 
 Use `localStorage` or IndexedDB to save during play. In a multi-profile
-game, those APIs use the primary player's save. When everyone starts
-as a Guest, they use temporary storage that disappears on exit. Use
+game, those APIs use the primary player's save. When only
+[Guests](/docs/reference/storage/#guests) are playing, they use temporary
+storage that disappears on exit. Use
 `couchmix.storage.forSlot(slot)` for each player's progress. Local Dev
 and the version installed from GitHub also have separate saves.
 

@@ -184,9 +184,12 @@ class Fake:
     # ── records ──
     def mine(self, g):
         """The active profile's last_played, playtime_s and save for g:
-        the record's own for the first profile, else its "_by" entry."""
+        the record's own for the first profile, else its "_by" entry.
+        Nothing is kept for Guest (None)."""
         if self.active == "default":
             return g
+        if self.active is None:
+            return {}
         return g.setdefault("_by", {}).setdefault(self.active, {})
 
     def summary(self, g):
@@ -214,7 +217,8 @@ class Fake:
         out.setdefault("internet", False)
         out.setdefault("data_bytes", 0)
         out.setdefault("has_data", out["data_bytes"] > 0)
-        out["save_path"] = f"/home/couch/couchmix/saves/{self.active}/{g['id']}"  # a directory, the game's /save
+        # A directory, the game's /save. Guest has none.
+        out["save_path"] = self.active and f"/home/couch/couchmix/saves/{self.active}/{g['id']}"
         if g["id"] in self.progress and (g["state"] == "downloading" or self.progress[g["id"]].get("updating")):
             out["download"] = self.progress[g["id"]]
         return out
@@ -766,7 +770,8 @@ class Fake:
             return {"ok": True, **self.profiles_said()}
         pid = msg.get("id")
         p = next((x for x in self.profiles if x["id"] == pid), None)
-        if cmd != "add_profile" and not p:
+        guest = cmd == "set_profile" and "id" in msg and pid is None
+        if cmd != "add_profile" and not p and not guest:
             return {"ok": False, "error": "no_such_profile", "detail": "no such profile"}
         name = msg.get("name")
         if cmd in ("add_profile", "edit_profile"):

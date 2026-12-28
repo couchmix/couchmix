@@ -1849,6 +1849,48 @@ class GameStorage(Base):
         self.assertFalse(database.exists())
         self.assertFalse(Path(second["/var/cache/xdg"]).exists())
 
+    def test_a_guest_keeps_nothing_and_touches_nobodys_saves(self):
+        gid = self.install()
+        set_fake_mode(self.root, "cache")
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.4)["reason"], "quit")
+        owner = self.starts()[-1]["binds"]
+        before = self.game(gid)
+        self.assertEqual(self.c.call("set_profile")["error"], "no_such_profile", "Guest has to be asked for")
+        mark = self.c.mark()
+        self.assertEqual(self.c.call("set_profile", id=None)["active"], None)
+        self.assertIsNone(self.c.wait_event("profiles", mark)["active"])
+        self.assertIs(self.c.call("status")["guest"], True)
+
+        rec = self.game(gid)
+        self.assertEqual((rec["has_save"], rec["save_path"], rec["last_played"], rec["play_count"]),
+                         (False, None, None, 0))
+        self.assertFalse(self.c.call("clear_save", id=gid)["had_save"])
+        mark = self.c.mark()
+        self.assertTrue(self.c.call("launch", game=gid)["ok"])
+        self.assertIsNotNone(self.c.wait_event("state", mark, 10, state="running"))
+        self.assertEqual(self.c.call("set_profile", id="default")["error"], "game")
+        guest = self.starts()[-1]
+        self.assertFalse({"/save", "/var/cache/xdg"} & guest["binds"].keys())
+        self.assertEqual((guest["env"]["HOME"], guest["env"]["XDG_CACHE_HOME"]), ("/save", "/tmp/.cache"))
+        self.assertEqual(guest["binds"]["/var/cache/mesa"], owner["/var/cache/mesa"])
+        # The game's shared caches still have their limit.
+        with open(Path(owner["/var/cache/mesa"], "over.bin"), "wb") as f:
+            f.truncate(129 << 20)
+        self.assertTrue(self.c.call("quit")["ok"])
+        self.assertEqual(self.ended(mark)["reason"], "quit")
+        self.assertFalse(Path(owner["/var/cache/mesa"]).exists())
+        self.assertFalse(self.c.events("saved", mark))
+        self.assertEqual(self.game(gid)["play_count"], 0)
+
+        self.sup.kill(signal.SIGTERM)
+        self.c = self.sup.start()
+        self.assertIsNone(self.c.call("profiles")["active"], "still the same Guest")
+        self.assertTrue(self.c.call("set_profile", id="default")["ok"])
+        after = self.game(gid)
+        self.assertTrue(after["has_save"])
+        self.assertEqual([after[k] for k in ("last_played", "playtime_s", "play_count")],
+                         [before[k] for k in ("last_played", "playtime_s", "play_count")])
+
     def test_oversized_shader_cache_is_evicted_after_quit(self):
         gid = self.install()
         # Oversized Mesa evicts Mesa without wiping a healthy XDG cache.
@@ -1964,6 +2006,14 @@ class GameStorage(Base):
         second = self.starts()[-1]["binds"]
         self.assertEqual(second["/save/webdata/GPUCache"], first["/save/webdata/GPUCache"])
         self.assertEqual((web_gpu / "index").read_bytes(), b"shader-cache")
+
+        # So does a Guest, whose own web data goes with the game.
+        self.assertTrue(self.c.call("set_profile", id=None)["ok"])
+        self.assertEqual(self.launch_and_quit(gid, run_for=0.3)["reason"], "quit")
+        guest = self.starts()[-1]["binds"]
+        self.assertNotIn("/save", guest)
+        self.assertEqual(guest["/save/webdata/GPUCache"], first["/save/webdata/GPUCache"])
+        self.assertTrue(self.c.call("set_profile", id=sam)["ok"])
 
         # Oversized web shader cache evicts web/ without touching mesa/ or xdg/.
         mesa_file = Path(first["/var/cache/mesa"], "mesa_shader_cache_db/part0/mesa_cache.db")

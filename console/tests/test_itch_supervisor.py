@@ -440,6 +440,19 @@ class Journey(unittest.TestCase):
         self.assertEqual(self.service.credentials.get(bob), link)
         self.assertEqual((self.store.save_dir(GID) / "slot").read_text(), "Bob")
 
+    def test_a_guest_is_sent_to_a_profile(self):
+        self.connect()
+        self.ok("set_profile", id=None)
+        self.assertFalse(self.ok("itch_account")["connected"])
+        self.fake.calls.clear()
+        game = self.detail()
+        self.assertEqual((game["itch_actions"], game["itch_note"]),
+                         ([], "Switch to a profile to install this game from itch.io."))
+        for action in ("buy", "install", "connect"):
+            reply = self.c.call("itch_start", operation="a" * 32, action=action, **self.page)
+            self.assertEqual((reply["ok"], reply["error"]), (False, "guest"), reply)
+        self.assertFalse(self.fake.calls)
+
     def test_unrestricted_adult_only_and_relock_before_publication(self):
         self.ok("parental_setup", pin=PIN)
         self.ok("parental_unlock", pin=PIN)

@@ -5,9 +5,11 @@ Use a disposable home and the normal kit client. The simulated game runner
 supports lifecycle checks. A real Bubblewrap run also checks network isolation.
 """
 import base64
+import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -146,12 +148,15 @@ class RealSandbox(DevelopmentFixture):
 
 
 class Development(DevelopmentFixture):
-    def test_profile_playtest_resolves_names_on_console(self):
-        agent = self.laptop()
+    def multi_profile(self):
         manifest = self.project.root / "couchmix.json"
         data = json.loads(manifest.read_text())
         data["games"]["racer"].update(players=2, multi_profile=True)
         manifest.write_text(json.dumps(data))
+
+    def test_profile_playtest_resolves_names_on_console(self):
+        agent = self.laptop()
+        self.multi_profile()
         KIT.sync_game(agent, self.project, pinned=False)
         KIT.play(agent, self.project, players=KIT.player_spec("1:jo,2:guest"))
         self.assertEqual(fake_starts(self.data)[-1]["binds"]["/save"], self.sup.save_path(GAME, self.jo))
@@ -160,6 +165,17 @@ class Development(DevelopmentFixture):
             KIT.play(agent, self.project, reset_shared=True)
         self.quit()
 
+    def test_a_console_set_to_guest_says_the_save_goes(self):
+        self.multi_profile()
+        for pid, players, said in ((None, None, True), (None, "1:jo", False), (self.jo, None, False)):
+            with self.subTest(profile=pid, players=players):
+                self.assertTrue(self.c.call("set_profile", id=pid)["ok"])
+                agent = self.laptop()  # a new profile ends every session
+                KIT.sync_game(agent, self.project, pinned=False)
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    KIT.play(agent, self.project, players=players and KIT.player_spec(players))
+                self.assertEqual("The console is set to Guest" in out.getvalue(), said, out.getvalue())
+                self.quit()
 
     def test_expiring_session_allows_game_to_save_during_quit(self):
         set_fake_mode(self.data, "save_on_quit")

@@ -150,7 +150,7 @@ class Family(Base):
         c.to_home()
         self.press("up", "right", "right", "right")
         self.assertEqual(c.bar, "avatar")
-        self.assertEqual([k for k, _ in c.pmenu_items()], ["profile", "profile"])
+        self.assertEqual([k for k, _ in c.pmenu_items()], ["profile"] * 3)
         self.assertFalse(c.profile_deletable())
         self.assertNotIn("Discover", str(c.home_view()))
         c.open_game(SAFE["id"])
@@ -571,7 +571,7 @@ class Family(Base):
     def test_profile_grid_only_shows_reachable_actions(self):
         c = self.locked()
         c.open_pmenu()
-        self.assertEqual([r["kind"] for r in c.pmenu_view()["rows"]], ["profile", "profile"])
+        self.assertEqual([r["kind"] for r in c.pmenu_view()["rows"]], ["profile", "profile", "guest"])
         self.assertEqual(len(c.pmenu_items()), len(c.pmenu_view()["rows"]))
 
     def test_cached_info_closes_on_expiry_denial_or_relock_during_launch(self):

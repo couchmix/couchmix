@@ -54,7 +54,7 @@ def asking_price(row):
 @dataclass(eq=False)
 class Operation:
     conn: object
-    profile: str
+    profile: str | None  # None for Guest
     revision: str | None
     request: int | None
     gid: str | None
@@ -332,6 +332,8 @@ class ItchService:
             return dict(ok=True, operation=name)
         if not self.pilot or msg.get("action") == "buy" and not itch_config.BUY_INSTALL:
             return dict(ok=False, operation=name, error="itch_disabled", detail="itch.io installs are not enabled.")
+        if self.store.active is None:
+            return dict(ok=False, operation=name, error="guest", detail="Switch to a profile to use itch.io.")
         if op:
             if (same and self._valid(op) and msg.get("action") == op.action and msg.get("id") == op.gid
                     and msg.get("request_id") == op.request and msg.get("catalog_identity") == op.expected):
@@ -496,6 +498,10 @@ class ItchService:
                     project=row["project"], creator=row["project"].split("/")[0], itch_actions=[])
         if not self.pilot:
             game["itch_note"] = "itch.io installs are not enabled on this console."
+            return game
+        if op.profile is None:  # Each itch.io account belongs to a profile. Guest has none.
+            game["itch_note"] = ("Switch to a profile to check itch.io for updates." if installed
+                                 else "Switch to a profile to install this game from itch.io.")
             return game
         actions = game["itch_actions"]
         link = self._account(op)

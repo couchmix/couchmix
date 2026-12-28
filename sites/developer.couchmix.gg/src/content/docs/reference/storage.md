@@ -34,10 +34,10 @@ function saveLevel(nextLevel) {
 | Path | Contents and lifetime |
 | --- | --- |
 | `/app` | Read-only game files. This is the working directory. Updates replace these files. |
-| `/save` | Progress and settings for the active profile, or the primary player in a multi-profile session. Also `$HOME` and `$COUCHMIX_SAVE_DIR`. |
+| `/save` | Progress and settings for the active profile, or the primary player in a multi-profile session. [Temporary for Guests](#guests). Also `$HOME` and `$COUCHMIX_SAVE_DIR`. |
 | `/data` | Downloads for this game, shared across profiles. Also `$COUCHMIX_DATA_DIR`. |
 | `/tmp` | Up to 256 MiB of temporary files for one launch. |
-| `$XDG_CACHE_HOME` | Files the game can recreate, separate for each player profile (temporary for all-Guest sessions). |
+| `$XDG_CACHE_HOME` | Files the game can recreate, separate for each player profile. Temporary for Guests. |
 | `$MESA_SHADER_CACHE_DIR` | Mesa’s shader cache for this game, shared across profiles. Leave this directory to the graphics driver. |
 | `$COUCHMIX_SHADER_CACHE_DIR` | Shared engine shader cache (`/var/cache/shaders`) for native games, writable during both [`prepare_shaders`](/docs/reference/manifest/#shader-preparation) and play (for `VkPipelineCache`, SPIR-V, or program binaries). |
 
@@ -52,6 +52,14 @@ Players can clear saves and downloads independently on the game page.
 Check that downloaded files still exist before loading a save that refers to
 them.
 
+## Guests
+
+Anyone can play as **Guest** instead of using a profile, in any game. When
+only Guests are playing, `/save` starts empty, holds up to 64 MiB and
+disappears on exit. That includes a web game's browser storage. Save as
+usual, and handle a failed write. Downloads in `/data` and shared caches
+are kept.
+
 ## Multi-profile saves
 
 With [`multi_profile`](/docs/build/multi-profile/) enabled, each player
@@ -65,9 +73,9 @@ can use the same settings whether they play solo or join someone else.
 
 The lowest controller slot with a profile at launch owns `/save` and
 browser storage for the entire run. Joining later never changes that
-choice. An all-Guest launch gets a temporary 64 MiB `/save`, including
-browser storage, which disappears on exit. Guests have no personal
-`save_dir` or storage area. Shared records still persist.
+choice. If everyone starts as a [Guest](#guests), both are temporary.
+Guests have no personal `save_dir` or storage area. Shared records still
+persist.
 
 To support late joins, native games can reach the save folders of every
 profile present at launch **for this game**. Read and write only the
@@ -102,9 +110,9 @@ The game ID and the profile that owns the save determine which files appear in
 - A release installed from a GitHub repository called `orbit/games` uses
   `github:orbit/games/star-hop`. Its saves are separate from Local Dev.
 
-With full console access, run `couchmix run --reset-save` to test a first
-launch. This moves the
-active profile’s Local Dev save aside. Other profiles, the GitHub install
+To test a first launch, switch the console to **Guest**. With full console
+access you can also run `couchmix run --reset-save`. This deletes the
+active profile’s Local Dev save. Other profiles, the GitHub install
 and shared downloads keep their data.
 Use `couchmix run --reset-shared-save` to clear only the Local Dev
 game’s shared records.

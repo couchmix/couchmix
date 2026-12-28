@@ -75,7 +75,8 @@ class SessionPlayers:
                 used.add(pid)
         for key in slots:
             if key not in self.cursors:
-                pid = next((p for p in [active, *self.tiles] if p in self.tiles and p not in used), None)
+                # Any number can be Guests: a Guest's spares start there, not on the owner.
+                pid = next(p for p in [active, *self.tiles] if p is None or p in self.tiles and p not in used)
                 self.cursors[key] = pid
                 used.add(pid)
 
@@ -136,7 +137,7 @@ class SessionPlayers:
         self.cursors[key] = self.tiles[min(i, len(self.tiles) - 1)]
 
     def view(self, confirm, back, start):
-        cards = [prof.avatar(p) for p in self.profiles] + [{"name": "Guest", "art": ""}]
+        cards = [prof.avatar(p) for p in [*self.profiles, prof.GUEST_PLAYER]]
         for card in cards:
             card["badges"] = []
         for p in self.joined:
@@ -172,6 +173,7 @@ class SessionScreens:
     def init_sessions(self):
         self.session_grid = None
         self.session_state = {}
+        self.session_guests = []  # for each player, whether they're a Guest; kept when a lock hides them
         self.pad_profiles = {}
 
     def launch_player_mode(self, rec):
@@ -185,13 +187,14 @@ class SessionScreens:
 
     def choose_players(self, cmd, rec, *, lead_key=None):
         mode = self.launch_player_mode(rec)
+        key = lead_key if lead_key is not None else self.press_key
         if mode == "solo":
             # A second pad that wakes during launch still gets a join prompt.
             pad = self.pads[0]
-            player = dict(slot=pad["slot"], key=pad["key"], profile=self.profile_sent or self.profile)
+            player = dict(slot=pad["slot"], key=pad["key"],
+                          profile=prof.supervisor_id(self.profile_sent or self.profile))
             return self.play(dict(cmd, players=[player], spare_keys=[]))
         if mode == "default":
-            key = lead_key if lead_key is not None else self.press_key
             if key and "players" not in cmd:
                 pad = self.pad_by_key(key)
                 if pad and pad.get("slot") != 0:
@@ -200,6 +203,9 @@ class SessionScreens:
         online = rec.get("child_internet") if self.restricted else rec.get("internet", rec.get("default_internet"))
         self.session_grid = SessionPlayers("launch", rec.get("players"), online and not cmd.get("token"),
                                            self.screen, cmd)
+        if self.profile == prof.GUEST:
+            # Offer Guest again, not the profile this controller last chose.
+            self.session_grid.cursors[key] = None
         self.set_screen("session_players")
         self.refresh_players()
 
@@ -214,7 +220,7 @@ class SessionScreens:
             return
         if grid.mode == "launch":
             slots = {p["key"]: p["slot"] for p in self.numbered() if p["slot"] < 4}
-            grid.update(self.profiles, slots or {None: 0}, self.pad_profiles, self.profile)
+            grid.update(self.profiles, slots or {None: 0}, self.pad_profiles, prof.supervisor_id(self.profile))
             return
 
         state = self.session_state
@@ -233,7 +239,8 @@ class SessionScreens:
         slots = dict(zip(keys, free)) if profiles and len(joined) < grid.capacity else {}
         if grid.sending not in slots:
             grid.sending, grid.fading = None, False
-        grid.update(profiles, slots, self.pad_profiles, self.profile, joined, max(0, len(pending) - 1))
+        grid.update(profiles, slots, self.pad_profiles, prof.supervisor_id(self.profile), joined,
+                    max(0, len(pending) - 1))
 
     def open_players(self, mode="home"):
         state = self.session_state
@@ -247,7 +254,8 @@ class SessionScreens:
     def session_changed(self, msg):
         # State events are complete snapshots, including on a paused-to-paused
         # change (another pad waiting, a cancelled join, or Resume from Home).
-        state = {} if self.resume_locked else session_state(msg)
+        session = session_state(msg)
+        state = {} if self.resume_locked else session
         if self.state in ("running", "paused"):
             for player in state.get("session_players", ()):
                 if player.get("key") and player.get("profile"):
@@ -258,6 +266,8 @@ class SessionScreens:
                 and not waiting and not state.get("overlay")):
             self.resume_pending = False
         self.session_state = state if self.state == "paused" else {}
+        if self.game != "restricted":  # hidden by the lock, players and all
+            self.session_guests = [p["profile"] is None for p in session.get("session_players", ())]
         grid = self.session_grid
         if grid and grid.mode == "launch" and self.state != "idle":
             # The supervisor owns the Play once authorization from here.

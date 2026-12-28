@@ -79,7 +79,7 @@ CONFIRM = {
                           "Clear shared data"),
     "clear_save": ("Clear the save data for {name}?",
                    "The game will start over the next time you play it.", "Clear save data"),
-    "remove": ("Uninstall {name}?", "You can install it again to continue from your save.", "Uninstall"),
+    "remove": ("Uninstall {name}?", "Saved games are kept. You can install it again later.", "Uninstall"),
 }
 
 

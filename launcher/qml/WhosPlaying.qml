@@ -1,7 +1,7 @@
-// Who's playing? With two or more profiles, at boot and
-// when the screen wakes from off. The title as the pairing screen's (64 px,
-// centred), then every profile's avatar in a row across the middle, its
-// name under it. The one playing last has the focus: the artwork
+// Who's playing? At boot and when the screen wakes from off, unless there's
+// nothing to ask (ask_who). The title as the pairing screen's (64 px,
+// centred), then every profile's avatar and Guest in a row across the middle,
+// each with its name under it. The one playing last has the focus: the artwork
 // grows and gains an outline like a focused tile, so one A carries on.
 import QtQuick
 
@@ -14,7 +14,7 @@ Fader {
     readonly property int sel: info.focus || 0
     readonly property real rowGap: 64 * u
     readonly property real gap: 40 * u
-    // Up to five at full size; eight fit the 1680 px between the margins.
+    // Up to six at full size; all nine fit the 1680 px between the margins.
     readonly property real cell: Math.min(232 * u, (1680 * u - (people.length - 1) * gap) / Math.max(1, people.length))
     readonly property real side: Math.min(176 * u, cell - 40 * u)
 
@@ -60,6 +60,7 @@ Fader {
                     Avatar {
                         anchors.fill: parent
                         art: person.modelData.art || ""
+                        guest: person.modelData.guest === true
                         focused: person.focused
                     }
                 }

@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, os.path.dirname(__file__))
 from driver import Driver, qt
@@ -283,8 +283,12 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.la.open_settings("updates")
         self.tap("a", 2)
         dialog = self.backend.views["dialog"]
-        self.assertIn("close and save", dialog["body"])
+        self.assertIn("is saved and closed before the console reboots.", dialog["body"])
         self.assertEqual(dialog["yes"], "Close game & Update")
+        with patch.object(self.la, "profile", "@guest"):
+            self.backend.refresh()
+            self.assertIn("is closed before the console reboots. Guest progress isn't saved.",
+                          self.backend.views["dialog"]["body"])
         self.tap("left")
         self.tap("a")
         self.send.assert_any_call(cmd="update_apply", version=self.candidate["version"])

@@ -143,20 +143,7 @@ Item {
                         Avatar {
                             anchors.fill: parent
                             art: card.person.art || ""
-                        }
-                        Rectangle {
-                            anchors.fill: parent
-                            radius: width / 2
-                            color: Theme.raised2
-                            visible: !card.person.art
-                            Icon {
-                                width: parent.width * 0.6
-                                height: width
-                                anchors.centerIn: parent
-                                color: Theme.text
-                                path: Theme.icons.pad
-                                stroke: 1.7
-                            }
+                            guest: card.person.guest === true
                         }
 
                         Repeater {

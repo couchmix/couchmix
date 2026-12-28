@@ -678,8 +678,7 @@ class Parental:
                     player = self.profile_name(self.profile)
                     intro = ("Choose players for one offline session. " if self.launch_player_mode(g) == "picker"
                              else f"Play offline as {player} for one session. ")
-                    note = intro + (
-                        "The paused game will close first." if self.state == "paused" else OFFLINE)
+                    note = intro + (self.closes_words("The paused game") if self.state == "paused" else OFFLINE)
                     hints.append(f"{a}  {'Play once' if confirming else 'Review'}")
                 if mode == "shared":
                     if confirming:

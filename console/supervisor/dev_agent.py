@@ -89,7 +89,7 @@ class Link:
             args["dev_hardware"] = msg["dev_hardware"]
         try:
             result = self.call(cmd, **args)
-            fields = ("state", "game", "preparing", "uptime_s",
+            fields = ("state", "game", "guest", "preparing", "uptime_s",
                       "multi_profile_sessions", "dev_hardware_overrides") if cmd == "status" else ()
             reply = {"ok": True, **{k: result[k] for k in fields if k in result}}
         except ValueError as exc:

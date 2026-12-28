@@ -16,7 +16,8 @@ update games they can access.
 
 ## Connect a profile
 
-Use the Couchmix profile you want to link. Go to **Settings → Accounts → itch.io**
+Use the Couchmix profile you want to link. **Guest** can't connect an account
+or install itch.io games. Go to **Settings → Accounts → itch.io**
 or choose the connect action on the game's page.
 
 1. Scan the **Connect** QR code on the TV with your phone. You can use

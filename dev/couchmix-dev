@@ -1204,6 +1204,8 @@ def play(agent, project, reset=False, *, players=None, reset_shared=False, hardw
         if time.monotonic() >= window_deadline:
             raise Fail(f"{project.title} didn't open a game window in time")
     say(f"Playing {clean_text(project.title, 256)} on {agent.target}")
+    if status.get("guest") and not players:
+        say("The console is set to Guest, so the save won't be kept. Choose a profile on the TV to keep it.")
     if hardware_overrides:
         say(f"Overrides: {format_hardware_overrides(hardware_overrides)}"
             " (GPU frame times still reflect physical hardware).")
@@ -3682,7 +3684,7 @@ def main(argv=None):
     run_mode = s.add_mutually_exclusive_group()
     run_mode.add_argument("--watch", action="store_true", help="then rebuild and restart on every change")
     run_mode.add_argument("--wait", action="store_true", help="wait for the game to exit and print a post-playtest summary")
-    s.add_argument("--reset-save", action="store_true", help="start without the save (it's moved aside)")
+    s.add_argument("--reset-save", action="store_true", help="delete the save first")
     s.add_argument("-v", "--verbose", action="store_true", help="show the build's output when it works too")
     s.set_defaults(fn=cmd_run)
 

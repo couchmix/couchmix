@@ -7,6 +7,7 @@ from urllib.parse import unquote
 
 from . import qr
 from . import library_ui as lib
+from . import profiles as prof
 
 PROJECT = re.compile(r"([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)/([a-z0-9_-]{1,128})")
 PAIRING = re.compile(r"https://itch\.io/user/oauth/device\?code=([A-Za-z0-9._~%-]+)")
@@ -25,6 +26,7 @@ ERRORS = {
     "catalog_expired": "Reconnect to the internet to refresh this listing before checkout.",
     "catalog_refresh": "The catalog was refreshed. Try again.",
     "itch_disabled": "itch.io installs are unavailable on this console.",
+    "guest": "Switch to a profile to use itch.io.",
     "itch_unavailable": "Couldn't connect to itch.io right now. Try again later.",
     "wrong_account": "Use the account that owns the game. You can switch in Settings.",
     "pending": "Waiting for itch.io to confirm access. Check again without paying twice.",
@@ -91,6 +93,8 @@ class ItchScreens:
         R, G = self.setting_row, self.setting_group
         profile = (self.current() or {}).get("name", "This profile")
         profile = "itch.io · " + profile
+        if self.profile == prof.GUEST:
+            return [G(profile, [R("info", "Switch to a profile to connect an itch.io account.")])]
         state = self.itch_account
         if not state:
             return [G(profile, [R("action", "Check account", "", ("itch_account",))])]
@@ -111,7 +115,8 @@ class ItchScreens:
         return [G(profile, rows)]
 
     def ask_itch_account(self, *, disconnect=False):
-        if self.restricted or self.lock_pending or not self.itch_enabled or self.itch_disconnecting:
+        if (self.restricted or self.lock_pending or not self.itch_enabled or self.itch_disconnecting
+                or self.profile == prof.GUEST):
             return
         self.itch_sequence += 1
         command = "itch_disconnect" if disconnect else "itch_account"
