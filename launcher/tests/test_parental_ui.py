@@ -56,7 +56,8 @@ class FamilyConsole(Base, unittest.TestCase):
     def test_play_once_player_picker_preserves_the_offline_release_grant(self):
         c = self.ready(multi_profile=True)
         sam = self.client.call("add_profile", name="Sam")["id"]
-        self.client.call("set_pads", pads={"0": "test-pad"})
+        self.client.call("set_pads", pads={"0": "test-pad", "1": "spare"})
+        self.input(dict(event="pads", pads=[self.PAD, dict(slot=1, key="spare")]))
         self.client.call("parental_setup", pin="0123")
         self.assertTrue(self.pump(lambda: c.restricted and len(c.profiles) == 2 and not c.games))
 
@@ -75,6 +76,7 @@ class FamilyConsole(Base, unittest.TestCase):
         choose()
         self.tap("right")
         self.tap("a")
+        self.tap("start")
         self.assertTrue(self.pump(lambda: c.state == "running"), self.backend.errors_logged)
         state = self.client.call("status")
         self.assertFalse(state["internet"])

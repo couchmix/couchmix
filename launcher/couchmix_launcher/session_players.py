@@ -174,8 +174,23 @@ class SessionScreens:
         self.session_state = {}
         self.pad_profiles = {}
 
-    def choose_players(self, cmd, rec, *, lead_key=None):
+    def launch_player_mode(self, rec):
         if not rec.get("multi_profile") or len(self.profiles) < 2:
+            return "default"
+        if len(self.pads) != 1:
+            return "picker"  # Includes keyboard-only play.
+        # Leave assignment to the supervisor if the pad has no player number yet.
+        slot = self.pads[0].get("slot")
+        return "solo" if type(slot) is int and 0 <= slot < 4 else "default"
+
+    def choose_players(self, cmd, rec, *, lead_key=None):
+        mode = self.launch_player_mode(rec)
+        if mode == "solo":
+            # A second pad that wakes during launch still gets a join prompt.
+            pad = self.pads[0]
+            player = dict(slot=pad["slot"], key=pad["key"], profile=self.profile)
+            return self.play(dict(cmd, players=[player], spare_keys=[]))
+        if mode == "default":
             key = lead_key if lead_key is not None else self.press_key
             if key and "players" not in cmd:
                 pad = self.pad_by_key(key)

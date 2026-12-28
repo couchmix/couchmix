@@ -7,15 +7,14 @@ Implementation brief for Ultra · v3
 Let multiple family members play a local multiplayer game together—each on
 their own Couchmix profile—in both **native** and **web** games:
 
-- **Switch-style avatar-grid picker:** Launching an opted-in multiplayer game
-  on a console with two or more profiles opens a full-screen **Who’s playing?**
-  avatar grid where **every** connected controller (up to 4) gets its own
-  P1–P4 cursor and up to `min(4, game.players)` pads can lock in. Any pad can
-  pick any profile (or **Guest**) without tying Player 1 to the console’s
-  active profile or changing the active profile. Each pad starts on the
-  profile it used last: with **one pad connected**, a single **A** press on
-  your avatar launches immediately; with **two or more pads**, each player
-  presses **A** to lock in, then **Start**. A "Press a button on another
+- With **one controller connected**, the launcher starts the game with the
+  active profile. With multiple controllers and profiles, launching an
+  opted-in multiplayer game opens a full-screen **Who’s playing?** avatar
+  grid where **every** connected controller (up to 4) gets its own P1–P4
+  cursor and up to `min(4, game.players)` pads can lock in. Any pad can
+  pick any profile (or **Guest**) without changing the active profile.
+  Each pad starts on the profile it used last. Each player presses **A**
+  to lock in, then one presses **Start**. A "Press a button on another
   controller to join" slot lets a sleeping controller wake right on the
   screen.
 - **Mid-game join overlay:** If a new controller connects while an opted-in
@@ -292,8 +291,8 @@ When launching a game with `man.multi_profile == True`, [jail.py](../console/run
   - **Joining & locking:** Up to `max_players = min(4, game.players)` pads may lock in. Each player moves their cursor to an avatar (or **Guest**) and presses **A** to lock in; a locked profile avatar cannot be picked by another pad (shows the owning `P1`–`P4` badge), while **Guest** accepts any number of pads. Once `max_players` pads are locked in, additional cursors cannot lock in (showing a brief *"Full (2/2 players)"* hint until someone unlocks with **B**). Pressing **B** on a locked pad unlocks its choice; pressing **B** when unlocked cancels (pre-launch) or dismisses (mid-game).
   - **Defaults & pad affinity:** Persist soft per-controller preferences `pad_profiles` (`{pad_key: profile_id}`) in `library_settings` on confirmed launch/join. On open, each pad’s cursor starts on its last-used profile (if still present and free; otherwise an unused profile or **Guest**).
   - **Pre-launch screen (full-screen page):**
-    - Opens automatically on **Play** (and `Play once`) whenever `rec.get("multi_profile")` is true and `len(self.profiles) >= 2`—**even when only 1 controller is connected**.
-    - **One-press solo launch:** When only **1 controller** is connected, pressing **A** on the highlighted avatar (or **Guest**) **launches immediately**—one extra press total, no separate **Start** confirmation needed. If a second player wakes a controller while the screen is open, its cursor appears live and the screen switches seamlessly to the multi-pad lock-in flow; if they wake a controller *after* launch, the mid-game overlay catches them.
+    - On a console with multiple profiles, **Play** and **Play once** open the picker for opted-in games when multiple controllers are connected or when playing with only a keyboard.
+    - With **one controller connected**, skip the picker and use the active profile regardless of the controller’s last choice. A second controller that wakes during launch gets the mid-game join overlay.
     - **Multi-pad launch (2+ connected controllers):** Shows a bottom strip with connected pads (`P1`, `P2`, …) and a **"Press a button on another controller to join"** hint while `len(pads) < 4`. **Start** activates once at least one pad has locked in and auto-focuses once either all connected pads or `max_players` pads have locked in (and can be triggered via **Start** or **A** on the Start button). Launching sends `{slot, key, profile}` for the locked-in pads only; unlocked spare pads stay out of `game_slots` (available later in **Home → Players** if spots remain). If the supervisor replies `pads_changed`, stay on the grid with updated pads and a brief toast.
     - Cancelling with **B** returns cleanly (revoking any `parental_play_once` token via `parental_end`).
   - **Mid-game join overlay (dimmed panel over paused game):**
@@ -477,7 +476,7 @@ Verified on an isolated headless `labwc -C /etc/xdg/labwc` session with a real j
   - Pause a multi-profile game: verify `delete_profile` fails with `error: "game"` for every mounted profile; test *Clear save data* (active only), *Clear shared data* (`/shared` only; denied while running or restricted), and *Uninstall* (keeps per-profile and `_shared` saves while retiring `/data`).
 - **RoomGlass picker & overlay (headless Qt + real supervisor + GPU `gles2` spot-check):**
   - Single-profile console or non-`multi_profile` game skips `SessionPlayers` and launches immediately (with all connected pads up to `min(4, man.players)`).
-  - `multi_profile` game on a 2+ profile console with **1 pad connected** opens full-screen `SessionPlayers` (showing the "press a button to join" hint): pressing **A** on the highlighted avatar launches immediately in a single press; waking Pad 2 before pressing **A** adds a second colored cursor live and switches to the multi-pad lock-in + Start flow.
+  - Launch a `multi_profile` game with **1 pad connected** on a console with multiple profiles. Verify that pressing **A** starts the game with the active profile even if the controller last used a different one. Wake a second pad during launch and verify it gets the join prompt.
   - On a **2-player game with 3 pads connected**, verify all 3 pads receive cursors, any 2 can lock in (even pads 1 and 3 while pad 2 sits untouched), the 3rd cursor is blocked with a full indicator until someone unlocks with **B**, and launching sends only the 2 locked-in pads.
   - With 2+ pads on the avatar grid: pads move independently, locking an avatar prevents another pad from taking it, Guest accepts multiple pads, P1 can pick a profile other than `store.active`, and repeat launch pre-positions each pad on its last-used profile.
   - Mid-game `pause_reason: "player_join"` switches directly to `look = "overlay"` without flashing Home, shows already-joined players locked and the head queued pad’s cursor, drains multiple queued pads sequentially, and fades back into the game on the last pick or **B**.

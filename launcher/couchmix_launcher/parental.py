@@ -676,7 +676,7 @@ class Parental:
                     hints.append(f"{a}  Allow for everyone")
                 if mode == "once":
                     player = self.profile_name(self.profile)
-                    intro = ("Choose players for one offline session. " if g.get("multi_profile") and len(self.profiles) >= 2
+                    intro = ("Choose players for one offline session. " if self.launch_player_mode(g) == "picker"
                              else f"Play offline as {player} for one session. ")
                     note = intro + (
                         "The paused game will close first." if self.state == "paused" else OFFLINE)

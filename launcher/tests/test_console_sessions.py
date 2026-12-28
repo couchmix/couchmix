@@ -28,29 +28,39 @@ class Players(Base):
                 self.assertIsNone(c.session_grid)
                 c.launch_failed()
 
-    def test_solo_keyboard_and_controller(self):
-        c = self.ready(affinity={"p0": "jo"})
-        self.press("confirm")
-        self.assertEqual(c.screen, "session_players")
-        self.assertIn("profile names", c.session_view()["disclosure"])
-        self.assertIn("another controller", c.session_view()["hint"])
+    def test_single_controller_uses_active_profile_over_remembered_profile(self):
+        c = self.ready(people=PEOPLE[::-1], affinity={"p0": "jo"})
         self.tap("p0", "confirm")
-        self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile="jo", key="p0")])
-        self.assertEqual(c.launch_cmd["spare_keys"], [])
+        self.assertIsNone(c.session_grid)
+        self.pads("p0", "late")
+        c.send_launch()
+        self.assertEqual(self.sup.last("launch"), dict(
+            cmd="launch", game=GAME["id"], players=[dict(slot=0, profile="sam", key="p0")], spare_keys=[]))
         self.assertEqual(c.profile, "sam")
         self.assertNotIn("players", self.kinds("play")[-1])
-        c.send_launch()
+
+    def test_game_info_launch_with_one_controller_outside_slot_zero(self):
+        c = self.ready()
+        c.on_input(dict(event="pads", pads=[dict(key="p2", slot=2)]))
+        self.tap("p2", "start", "confirm")
+        self.assertIsNone(c.session_grid)
+        self.assertEqual(c.launch_cmd["players"], [dict(slot=2, profile="sam", key="p2")])
+
+    def test_keyboard_without_controllers_can_choose_guest(self):
+        c = self.ready()
         self.pads()
-        c.on_sup(dict(reply_to="launch", ok=False, error="pads_changed"))
+        self.press("confirm")
         self.assertEqual(c.screen, "session_players")
-        self.assertIn("Controllers changed", c.toasts_said[-1])
         self.press("right", "right", "confirm")
         self.assertEqual(c.launch_cmd["players"], [dict(slot=0, profile=None)])
         self.assertEqual(c.launch_cmd["spare_keys"], [])
 
     def test_hotplug_and_spare_pad_do_not_block_lock_in(self):
         c = self.ready()
+        self.pads("p0", "p1")
         self.press("confirm")
+        self.assertIn("profile names", c.session_view()["disclosure"])
+        self.assertIn("another controller", c.session_view()["hint"])
         self.pads("p0", "p1", "p2")
         self.assertEqual(c.session_view()["slots"], [0, 1, 2])
         self.tap("p0", "right", "confirm")
@@ -85,6 +95,7 @@ class Players(Base):
 
     def test_project_internet_discloses_target_setting_and_library_uses_override(self):
         c = self.ready(rec=dict(GAME, internet=False, default_internet=True))
+        self.pads("p0", "p1")
         self.press("confirm")
         self.assertFalse(c.session_view()["disclosure"])
         self.press("back")
@@ -168,20 +179,35 @@ class Players(Base):
         self.assertEqual(c.launch_cmd["players"], [dict(key="b", slot=0, profile=None),
                                                    dict(key="a", slot=1, profile=None)])
 
-    def test_play_once_retries_on_pad_swap_and_revokes_on_cancel(self):
+    def test_play_once_with_one_controller_names_and_uses_active_profile(self):
         c = self.ready()
         rec = dict(GAME, id="github:me/trial/trial", tag="v1", asset_id=7, default_internet=True)
         c.open_review("once", token="grant", game=rec)
+        self.assertIn("Play offline as Sam", c.parent_view()["note"])
         self.press("confirm", "confirm")
-        self.assertEqual(c.screen, "session_players")
-        self.assertFalse(c.session_view()["disclosure"])
-        self.press("confirm")
+        self.assertIsNone(c.session_grid)
         c.send_launch()
         cmd = self.sup.last("parental_play_once")
         self.assertEqual(cmd, dict(cmd="parental_play_once", token="grant", id=rec["id"], tag="v1",
                                    asset_id=7, players=[dict(slot=0, key="p0", profile="sam")], spare_keys=[]))
         self.assertNotIn("grant", repr(self.logged))
         c.on_sup(dict(reply_to="parental_play_once", ok=False, error="pads_changed"))
+        self.assertEqual(self.sup.last("parental_end"), dict(cmd="parental_end"))
+
+    def test_play_once_retries_on_pad_swap_and_revokes_on_cancel(self):
+        c = self.ready()
+        self.pads("p0", "p1")
+        rec = dict(GAME, id="github:me/trial/trial", tag="v1", asset_id=7, default_internet=True)
+        c.open_review("once", token="grant", game=rec)
+        self.assertIn("Choose players", c.parent_view()["note"])
+        self.press("confirm", "confirm")
+        self.assertEqual(c.screen, "session_players")
+        self.assertFalse(c.session_view()["disclosure"])
+        self.press("confirm", "start")
+        c.send_launch()
+        self.assertEqual(self.sup.last("parental_play_once")["spare_keys"], ["p1"])
+        c.on_sup(dict(reply_to="parental_play_once", ok=False, error="pads_changed"))
+        self.assertIn("Controllers changed", c.toasts_said[-1])
         self.press("back")
         self.assertEqual(c.screen, "home")
         self.assertEqual(self.sup.last("parental_end"), dict(cmd="parental_end", token="grant"))

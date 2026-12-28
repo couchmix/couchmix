@@ -3590,6 +3590,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                     return
                 self.set_screen(self.session_grid.back)
             if rt == "parental_play_once":
+                if msg.get("error") == "pads_changed":
+                    # The supervisor kept the grant for a picker retry, but
+                    # a solo launch has no picker to retry or cancel from.
+                    self.sup.send(cmd="parental_end")
                 self.say("Couldn’t start that release. Ask a parent to review it again.")
             elif msg.get("reason"):
                 # A refusal with a reason was broadcast as "rejected" first,

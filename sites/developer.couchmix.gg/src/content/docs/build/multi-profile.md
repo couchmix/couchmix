@@ -28,12 +28,13 @@ controllers. For a web game, replace `exec` with `"entry": "index.html"`.
 }
 ```
 
-On a console with several profiles, **Play** opens **Who’s playing?**
-Each controller can choose any free profile or **Guest**. With one
-controller, **A** launches the game. With several, press **A** on each
-participating controller, then **Start**. The active console profile
-stays the same. On a one-profile console the first controller gets
-that profile and other players join as Guests.
+With one controller connected, **Play** starts the game with the active
+console profile. With several controllers and several profiles, **Play**
+opens **Who’s playing?** Press **A** on each participating controller to
+choose an available profile or **Guest**, then press **Start**. These
+choices leave the active console profile unchanged. On a one-profile
+console the first controller gets that profile and other players join
+as Guests.
 
 When a new controller connects and there's room, Couchmix holds it
 until the player chooses a profile or Guest. The game may pause during

@@ -477,14 +477,17 @@ and nothing else asks.
 
 ### Playing together
 
-When a game supports multiple profiles and the console has at least two,
-**Play** and **Play once** open a separate **Who’s playing?** screen. Each
-controller has a colored cursor. Choose a profile with the D-pad and press
-**A**. With one controller, that starts the game immediately. With more,
-press **Start** when everyone is ready. Press **B** to undo your choice or,
-if you haven’t picked yet, to cancel. Leave spare controllers unselected.
-The console remembers each controller’s last profile as a suggestion.
-The profile in the top bar stays the same.
+With one controller connected, **Play** and **Play once** start the game
+with the profile shown in the top bar. To play as someone else, switch
+profiles before starting the game.
+
+With two or more controllers connected, games that support multiple
+profiles open **Who’s playing?** if the console has at least two profiles.
+Each controller has a colored cursor and starts on its last profile if
+available. Choose a profile with the D-pad and press **A**. Press **Start**
+when everyone is ready. Press **B** to undo your choice or, if you haven’t
+picked yet, to cancel. Leave spare controllers unselected. The profile in
+the top bar stays the same.
 
 Each profile can join once. Anyone can choose **Guest**, even if another
 player is a Guest too. Guests get no personal save or play history. Games can
