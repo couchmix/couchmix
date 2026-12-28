@@ -193,7 +193,7 @@ class HardwareBenchScreen:
         if (self.screen == "home" and self.setup is None and not self.setup_wanted
                 and not self.hwbench_dismissed and self.hardware_bench_needed()
                 and self.state_known and self.state == "idle" and not self.powering
-                and self.whos is None and self.look() == "content"):
+                and not self.switch and self.whos is None and self.look() == "content"):
             self.open_hwbench("recheck")
 
     def open_hwbench(self, source):

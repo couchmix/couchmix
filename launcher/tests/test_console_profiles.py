@@ -236,6 +236,7 @@ class Menu(ProfileBase):
         c.on_sup({"event": "state", "state": "paused", "game": "a1"})
         self.press(*TO_AVATAR, "confirm", "right", "right", "confirm")
         self.assertEqual(c.dialog_view()["title"], "Close Alpha and switch to Sam?")
+        c.on_input({"event": "pads", "state": "paused", "pads": [{"key": "p0", "slot": 0}]})
         self.press("confirm")
         self.assertEqual(c.switch, ("profile", "p1"))
         c.on_sup({"reply_to": "quit", "ok": False, "error": "no game"})

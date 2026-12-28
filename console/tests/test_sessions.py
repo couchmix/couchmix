@@ -1,7 +1,9 @@
 """Live session contract at the supervisor socket and inside a real jail."""
 import json
+import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import time
 import unittest
@@ -73,6 +75,27 @@ class Sessions(SessionBase):
                 self.assertEqual(self.ok("status")["state"], "idle")
         self.assertEqual(self.starts(), [])
 
+    def test_new_controller_numbers_count_for_a_launch_sent_after_them(self):
+        """A busy supervisor finds both waiting, and the launcher's
+        connection was ready first."""
+        pads = self.sup.client()
+        pads.call("status", makes_pads=True)
+        mark = self.c.mark()
+        os.kill(self.sup.proc.pid, signal.SIGSTOP)
+        try:
+            for client, msg in ((self.c, dict(cmd="library")), (pads, dict(cmd="set_pads", pads={"0": "pad-C"})),
+                                (self.c, dict(cmd="launch", id=self.game_id,
+                                              players=[dict(slot=0, key="pad-C", profile="default")]))):
+                client.sock.sendall(json.dumps(msg).encode() + b"\n")
+        finally:
+            os.kill(self.sup.proc.pid, signal.SIGCONT)
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.assertEqual(self.ok("status")["session_players"], [dict(slot=0, key="pad-C", profile="default")])
+        self.ok("quit")
+        self.ended(mark)
+
     def test_only_spares_visible_at_confirmation_skip_the_join_prompt(self):
         self.ok("add_profile", name="Leo")
         # The picker showed A and C. B woke before the launch request arrived.
@@ -81,6 +104,15 @@ class Sessions(SessionBase):
         self.assertEqual(self.ok("status")["waiting_keys"], ["pad-C"])
         self.ok("pad_join_pending", key="pad-C")
         self.assertEqual(self.ok("status")["state"], "running")
+        self.ok("pad_join_pending", key="pad-B")
+        self.assertEqual(self.ok("status")["pending_pad"]["key"], "pad-B")
+        self.stop()
+
+    def test_a_pad_that_wakes_as_the_only_one_starts_a_game_gets_the_join_prompt(self):
+        self.ok("add_profile", name="Leo")
+        self.ok("set_pads", pads={"0": "pad-A", "1": "pad-B"})
+        self.start(players=[dict(slot=0, key="pad-A", profile="default")], spare_keys=[])
+        self.assertEqual(self.ok("status")["waiting_keys"], [])
         self.ok("pad_join_pending", key="pad-B")
         self.assertEqual(self.ok("status")["pending_pad"]["key"], "pad-B")
         self.stop()

@@ -4064,7 +4064,10 @@ class Supervisor:
                             want = selectors.EVENT_READ | (selectors.EVENT_WRITE if c.out else 0)
                             if key.events != want:
                                 sel.modify(c.sock, want, c)
-                for key, events in sel.select(timeout=1.0):
+                # couchmix-input first. It sends its new numbers here before the
+                # launcher, whose launch goes by them.
+                for key, events in sorted(sel.select(timeout=1.0),
+                                          key=lambda ready: not getattr(ready[0].data, "makes_pads", False)):
                     if key.data == "listen":
                         if self.stopping:
                             break

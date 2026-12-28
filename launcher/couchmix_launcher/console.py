@@ -112,6 +112,9 @@ SILENT_GONE_S = 4.5
 # must not wake the screen or enter a disconnect/reconnect loop. Kept short so
 # a player waking a pad right after the screen dims off still wakes on one press.
 DISCONNECT_BOUNCE_S = 3.0
+# Switching games waits this long for couchmix-input to number the
+# controllers again. It takes milliseconds, plus letting go of the game's pads.
+NUMBERING_S = 2.0
 # Suppress routine "disconnected" toasts for pads we intentionally disconnected.
 QUIET_DISCONNECT_S = 10.0
 PAIR_RSSI_MIN = -85  # the pairing screen's cutoff: a pad across the street, not across the room
@@ -572,6 +575,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.pads_seen = False  # the first list after a (re)connect isn't news
         self.window_focused = None
         self.pads_at = None  # time of couchmix-input's latest pad list
+        self.pads_state = "idle"  # and the state it numbers them for
         self.last_pad = None  # the key of the pad pressed last
         self.press_key = None  # the pad whose press is being handled, None for the keyboard
         # No controller connected: when the pairing screen is due (None
@@ -1132,7 +1136,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             return False
         if ev == "pads":
             self.pads_at = number(msg.get("t"))
+            self.pads_state = msg.get("state", "idle")
             self.pads_changed(msg.get("pads"))
+            if self.switch and self.state == self.pads_state == "idle":
+                self.switched()
         elif ev == "pad_idle":
             key = string(msg.get("key"))
             if not key or self.sleep == "off" or key.lower() in self.no_auto_disconnect:
@@ -1576,7 +1583,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def start_switch(self):
         """Yes to closing the suspended game for another: Quit (it saves),
-        and play the other once the state is idle."""
+        and play the other once it's gone (game_gone)."""
         c, self.confirm = self.confirm, None
         self.log("switch_press", quit=self.game, play=list(c["play"]))
         self.switch = c["play"]
@@ -1585,8 +1592,18 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.switch = self.switch_key = None
             self.say(NOT_ANSWERING)
 
+    def game_gone(self):
+        """The suspended game is gone. The next one waits for couchmix-input's
+        list for idle: until then we have the last game's numbers, and the
+        supervisor would refuse them."""
+        if self.switch[0] == "profile" or self.pads_state == "idle":
+            self.switched()
+        else:
+            switch = self.switch
+            self.timer(NUMBERING_S, lambda: self.switch is switch and self.switched())
+
     def switched(self):
-        """The suspended game is gone: play the one chosen, as its A would."""
+        """Play the game chosen, as its A would, or switch to the profile."""
         kind, key = self.switch
         lead_key = self.switch_key
         self.switch = self.switch_key = None
@@ -3442,7 +3459,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.log("state", state=state)
         self.power_wait(old)
         if state == "idle" and self.switch:
-            self.switched()
+            self.game_gone()
         self.sync_pairing()
         if self.pads_seen:
             self.note_no_pad()  # a silent pad counts in the library, not mid-game
@@ -3568,7 +3585,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 if self.lost_pad is not None:
                     self.say("Couldn’t resume the game. Try again.")
         elif rt == "quit" and not msg.get("ok") and self.switch and self.state == "idle":
-            self.switched()  # it had already gone
+            self.game_gone()  # already
         elif rt == "quit" and not msg.get("ok") and (self.closing or self.state == "idle"):
             # Close game with nothing to close: it had already gone, and
             # its idle is here or on the way. Not news.

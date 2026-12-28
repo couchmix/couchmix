@@ -1,7 +1,9 @@
 """Multiple controllers on the picker and the frozen game's join panel."""
-from test_console import Base, game
+from couchmix_launcher.console import NUMBERING_S
+from test_console import NOW, Base, game
 
 GAME = game("dev:trial", "Time Trial", players=2, multi_profile=True, internet=True)
+OTHER = game("dev:kart", "Kart", players=2, multi_profile=True, last_played=NOW)
 PEOPLE = [dict(id="sam", name="Sam", avatar=0), dict(id="jo", name="Jo", avatar=1)]
 
 
@@ -38,6 +40,134 @@ class Players(Base):
             cmd="launch", game=GAME["id"], players=[dict(slot=0, profile="sam", key="p0")], spare_keys=[]))
         self.assertEqual(c.profile, "sam")
         self.assertNotIn("players", self.kinds("play")[-1])
+
+    def numbers(self, state, slot):
+        """couchmix-input's list: the one controller's number, and the state it's for."""
+        self.c.on_input(dict(event="pads", state=state, pads=[dict(key="p0", slot=slot)]))
+
+    def suspended(self, slot):
+        c = self.ready()
+        c.on_sup(dict(reply_to="library", ok=True, games=[dict(GAME), dict(OTHER)]))
+        c.on_sup(dict(event="state", state="paused", game=GAME["id"]))
+        self.numbers("paused", slot)
+        return c
+
+    def close_and_start(self, slot):
+        c = self.suspended(slot)
+        self.tap("p0", "right", "confirm", "confirm")
+        self.assertEqual(c.switch, ("game", OTHER["id"]))
+        return c
+
+    def test_next_game_waits_for_the_controllers_new_number(self):
+        """The game that ended had the controller as player 2, or hadn't
+        numbered one that came while it was suspended. The supervisor would
+        refuse the first, and give the second's place to the one it replaced."""
+        idle = dict(event="state", state="idle")
+        for slot in (1, None):
+            for idle_first in (True, False):
+                with self.subTest(slot=slot, idle_first=idle_first):
+                    c = self.close_and_start(slot)
+                    self.numbers("paused", slot)  # a battery reading, say, while the game closes
+                    self.assertIsNone(c.launch_cmd)
+                    if idle_first:
+                        c.on_sup(idle)
+                        self.numbers("paused", slot)  # sent just before
+                    else:
+                        self.numbers("idle", 0)
+                    self.tap("p0", "confirm")
+                    self.assertIsNone(c.launch_cmd)
+                    if idle_first:
+                        self.numbers("idle", 0)
+                    else:
+                        c.on_sup(idle)
+                    self.assertEqual((c.launch_cmd["game"], c.launch_cmd["players"]),
+                                     (OTHER["id"], [dict(slot=0, key="p0", profile="sam")]))
+                    c.launch_failed()
+                    self.advance(NUMBERING_S)
+                    self.assertIsNone(c.launch_cmd, "once")
+
+    def test_next_game_starts_when_the_other_ended_before_the_answer(self):
+        """It ended by itself while the dialog asked whether to close it."""
+        for listed_first in (True, False):
+            with self.subTest(listed_first=listed_first):
+                c = self.suspended(1)
+                self.tap("p0", "right", "confirm")
+                c.on_sup(dict(event="state", state="idle"))
+                if listed_first:
+                    self.numbers("idle", 0)
+                self.tap("p0", "confirm")
+                c.on_sup(dict(reply_to="quit", ok=False, error="no game"))
+                if not listed_first:
+                    self.assertIsNone(c.launch_cmd)
+                    self.numbers("idle", 0)
+                self.assertEqual((c.launch_cmd["game"], c.launch_cmd["players"]),
+                                 (OTHER["id"], [dict(slot=0, key="p0", profile="sam")]))
+                c.launch_failed()
+
+    def test_next_game_starts_without_new_numbers_after_a_while(self):
+        c = self.close_and_start(None)
+        c.on_sup(dict(event="state", state="idle"))
+        self.assertIsNone(c.launch_cmd)
+        self.advance(NUMBERING_S)
+        self.assertEqual(c.launch_cmd, dict(cmd="launch", game=OTHER["id"], lead_key="p0"))
+        c.launch_failed()
+        self.numbers("idle", 0)
+        self.assertIsNone(c.launch_cmd, "once")
+
+    def test_an_earlier_switch_does_not_end_the_wait_of_the_next(self):
+        c = self.close_and_start(1)
+        c.on_sup(dict(event="state", state="idle"))
+        self.numbers("idle", 1)
+        for state in ("launching", "running", "paused"):
+            c.on_sup(dict(event="state", state=state, game=OTHER["id"]))
+        self.numbers("paused", 0)
+        c.choose(("game", GAME["id"]))
+        self.tap("p0", "confirm")
+        self.advance(NUMBERING_S - 0.01)
+        c.on_sup(dict(event="state", state="idle"))
+        self.advance(0.01)
+        self.assertIsNone(c.launch_cmd, "the first switch's time is up")
+        self.advance(NUMBERING_S - 0.01)
+        self.assertEqual(c.launch_cmd["game"], GAME["id"])
+
+    def test_a_game_started_from_elsewhere_ends_the_wait(self):
+        c = self.close_and_start(1)
+        c.on_sup(dict(event="state", state="idle"))
+        c.on_sup(dict(event="state", state="launching", game=GAME["id"]))
+        self.advance(NUMBERING_S)
+        self.assertEqual((c.switch, c.launch_cmd), (None, None))
+
+    def test_nothing_opens_over_the_wait_for_new_numbers(self):
+        offer = dict(state="prompt", title="Couchmix restarted after a service error.")
+        for due in (dict(hardware=dict(bench_needed=True)), dict(setup_wanted=True),
+                    dict(boot_offer=offer, boot_checked=True, report_policy_known=True)):
+            with self.subTest(due=due):
+                self.setUp()
+                c = self.close_and_start(1)
+                for name, value in due.items():
+                    setattr(c, name, value)
+                c.on_sup(dict(event="state", state="idle"))
+                self.assertEqual((c.screen, c.setup, c.current_report()), ("home", None, None))
+                self.numbers("idle", 0)
+                self.assertEqual((c.screen, c.launch_cmd["game"]), ("home", OTHER["id"]))
+                c.launch_failed()
+                self.assertEqual(c.current_report(), due.get("boot_offer"))
+
+    def test_play_once_over_a_suspended_game_waits_for_the_new_number(self):
+        c = self.suspended(1)
+        c.open_review("once", token="grant", game=dict(OTHER, id="github:me/kart/kart", tag="v1", asset_id=7))
+        self.press("confirm", "confirm")
+        c.on_sup(dict(event="state", state="idle"))
+        self.assertIsNone(c.launch_cmd)
+        self.numbers("idle", 0)
+        self.assertEqual((c.launch_cmd["token"], c.launch_cmd["players"]),
+                         ("grant", [dict(slot=0, key="p0", profile="sam")]))
+
+    def test_a_game_started_right_after_switching_profile_is_the_new_ones(self):
+        c = self.ready()
+        c.send_profile("jo")
+        self.tap("p0", "confirm")
+        self.assertEqual(c.launch_cmd["players"], [dict(slot=0, key="p0", profile="jo")])
 
     def test_game_info_launch_with_one_controller_outside_slot_zero(self):
         c = self.ready()

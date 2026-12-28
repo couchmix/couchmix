@@ -188,7 +188,7 @@ class SessionScreens:
         if mode == "solo":
             # A second pad that wakes during launch still gets a join prompt.
             pad = self.pads[0]
-            player = dict(slot=pad["slot"], key=pad["key"], profile=self.profile)
+            player = dict(slot=pad["slot"], key=pad["key"], profile=self.profile_sent or self.profile)
             return self.play(dict(cmd, players=[player], spare_keys=[]))
         if mode == "default":
             key = lead_key if lead_key is not None else self.press_key

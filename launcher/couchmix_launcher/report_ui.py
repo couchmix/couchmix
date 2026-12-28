@@ -115,7 +115,7 @@ class Reports:
 
     def current_report(self):
         """Wait for Home, including setup and Who's playing, before the boot prompt."""
-        if (not self.at_screens() or self.pin or self.review or self.power_menu or self.powering
+        if (not self.at_screens() or self.switch or self.pin or self.review or self.power_menu or self.powering
                 or self.update_blocking() or self.setup or self.screen in ("whos", "install", "pairing")):
             return None
         if self.report:

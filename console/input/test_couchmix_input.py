@@ -698,7 +698,8 @@ class ServiceTest(unittest.TestCase):
 
     def test_pads_and_slots_reach_the_ui_and_the_supervisor(self):
         self.start()
-        self.assertEqual(self.ui.events("pads")[0]["pads"], [])
+        first = self.ui.events("pads")[0]
+        self.assertEqual((first["state"], first["pads"]), ("idle", []))
         self.add_pad(10, "pad-a")
         self.add_pad(11, "pad-b")
         self.until(lambda: len(self.ui.events("pads")[-1]["pads"]) == 2)
@@ -838,6 +839,11 @@ class ServiceTest(unittest.TestCase):
         self.add_pad(12, "pad-c")
         self.until(lambda: self.svc.slot_of("pad-c") == 2)
         self.assertIsNone(self.svc.slots.of("pad-c"), "the library's numbering waits for the game to end")
+        # Everyone hears whose numbers these are, a launcher that restarts now included.
+        later = UI(self.args.listen)
+        self.addCleanup(later.sock.close)
+        self.until(lambda: later.read() or later.events("pads"))
+        self.assertEqual([ui.events("pads")[-1]["state"] for ui in (self.ui, later)], ["running"] * 2)
         pads = {p["key"]: p["slot"] for p in self.ui.events("pads")[-1]["pads"]}
         self.assertEqual(pads, {"pad-a": 0, "pad-b": 1, "pad-c": 2})
         self.ui.send(cmd="set_slots", slots={"0": "pad-b"})
@@ -849,8 +855,14 @@ class ServiceTest(unittest.TestCase):
         lost = self.sup.sent("pad_lost")[0]
         self.assertEqual((lost["key"], lost.get("slot")), ("pad-b", 1))
         self.assertEqual(self.svc.game_slots[1], {"key": "pad-b", "connected": False})
+        # The launcher starts another game on the first list that says idle,
+        # so the supervisor must have been sent the new slots by then.
+        sent, to_sup, publish = [], self.svc.to_sup, self.svc.publish
+        self.svc.to_sup = lambda **m: sent.append(m["cmd"]) or to_sup(**m)
+        self.svc.publish = lambda m, to=None: sent.append((m["event"], m["state"])) or publish(m, to)
         self.sup.set_state("idle")
         self.until(lambda: self.svc.state == "idle")
+        self.assertEqual(sent, ["set_pads", ("pads", "idle")])
         self.until(lambda: self.sup.slots.get("2", {}).get("key") == "pad-c")
         self.assertEqual(self.svc.slots.wire(), {"0": "pad-a", "2": "pad-c"})
 

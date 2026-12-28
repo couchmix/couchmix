@@ -47,12 +47,14 @@ is due (key repeat, the Start hold, the silence watchdog, a pad test's
 latest state), so it costs nothing while nobody touches a pad.
 
 Events (service -> every client), one JSON object per line:
-  {"event": "pads", "t": T, "pads": [{"key": ..., "slot": 0, "name": ...,
-      "battery": "80%" | null, "has_home": true, "silent": false,
-      "layout": "nintendo|playstation|xbox|generic"}, ...]}
+  {"event": "pads", "t": T, "state": "idle", "pads": [{"key": ...,
+      "slot": 0, "name": ..., "battery": "80%" | null, "has_home": true,
+      "silent": false, "layout": "nintendo|playstation|xbox|generic"}, ...]}
       on connect and whenever a pad, its slot, battery or silence changes;
       ordered by slot. slot is the library's numbering, or the game's while
-      one runs (null for a pad the game hasn't numbered). layout is what
+      one runs (null for a pad the game hasn't numbered). state is the
+      supervisor's that the slots are for, null without one. When a game
+      ends, the supervisor has the new slots before "idle" says so. layout is what
       its buttons say, for a UI's hints: SDL's controller type, else the
       vendor (057E Nintendo, 054C Sony, 045E Microsoft).
   {"event": "press", "t": T, "action": A, "slot": 0, "key": ..., "repeat": false,
@@ -1387,7 +1389,7 @@ class Service:
                 self.sel.modify(c.sock, selectors.EVENT_READ | selectors.EVENT_WRITE, ("client", c))
 
     def publish_pads(self):
-        self.publish({"event": "pads", "pads": self.pad_list()})
+        self.publish({"event": "pads", "state": self.state, "pads": self.pad_list()})
 
     def to_sup(self, **msg):
         if not self.sup:
@@ -2217,7 +2219,7 @@ class Service:
         c = Conn(s)
         self.clients.append(c)
         self.sel.register(s, selectors.EVENT_READ, ("client", c))
-        c.send({"event": "pads", "t": time.monotonic(), "pads": self.pad_list()})
+        c.send({"event": "pads", "t": time.monotonic(), "state": self.state, "pads": self.pad_list()})
 
     def drop_client(self, c):
         for p in list(self.pads.values()):

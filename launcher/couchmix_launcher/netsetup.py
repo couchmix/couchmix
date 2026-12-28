@@ -949,7 +949,7 @@ class NetSetup:
         if (self.screen != "install"
                 and not (self.screen == "pairing" and self.pair_return == "install")
                 and self.setup is None and self.setup_wanted and self.state_known and self.state == "idle"
-                and not self.powering and self.look() == "content"):
+                and not self.powering and not self.switch and self.look() == "content"):
             self.start_setup()
 
     def setup_pad_builtin(self):

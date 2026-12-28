@@ -251,7 +251,8 @@ cp -r console/carts/time-trial-web/. "$HOME/couchmix-diagnostics/time-trial-web"
 Change paint with Left or Right, sprint
 with 24 presses of A, and reset the lane with B. Launch again with
 `--players 1:Leo` to see P2’s paint and the family leaderboard. For the
-launcher picker, use `couchmix push` and select the game on the TV.
+launcher picker, connect two controllers, use `couchmix push` and select
+the game on the TV.
 
 For an interactive check, run `couchmix push ~/couchmix-diagnostics/probe --launch`
 from a paired laptop. To run the soak, hold the console's claim and copy the
