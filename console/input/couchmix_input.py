@@ -77,6 +77,10 @@ Events (service -> every client), one JSON object per line:
       null with no game running or paused, and while the screen is asleep
       or a pad test is on (but never with a game playing): there Home is
       only a press.
+  {"event": "game_activity", "t": T}
+      While playing, tell the launcher about deliberate input at most once
+      a second, without sending it the game's buttons or axis values. A
+      control held still counts as well, every 10 s for up to 10 minutes.
   {"event": "pad_state", "t": T, "key": ..., "layout": ...,
       "buttons": ["a", "guide", ...], "axes": {"lx": 0, "ly": 0, "rx": 0,
       "ry": 0, "lt": 0, "rt": 0}}
@@ -168,6 +172,7 @@ import ctypes
 import ctypes.util
 import fcntl
 import json
+import math
 import os
 import selectors
 import signal
@@ -202,6 +207,13 @@ STICK_ON, STICK_OFF = 20000, 12000  # left stick as a d-pad, with hysteresis
 STICK_ACTIVE = STICK_OFF  # deliberate stick deflection for idle tracking
 STICK_MOVE = 6000  # minimum delta while deflected (ignores stuck-stick drift/jitter)
 TRIGGER_ACTIVE = 8000  # deliberate trigger pull for idle tracking
+GAME_ACTIVITY_S = 1.0  # bound launcher wakeups even with several busy sticks
+# A control held still is play too: the accelerator, a stick pushed all the
+# way or turned a little. But something may be lying on the pad, so only
+# for this long after its last deliberate input.
+HELD_S = 600.0
+HELD_EVERY_S = 10.0
+STICK_HELD = 8000  # past the dead zone games use, short of STICK_ACTIVE
 PAD_IDLE_TIMEOUT_S = 900.0  # 15 minutes untouched before emitting pad_idle (0 disables)
 PAD_IDLE_REEMIT_S = 60.0  # re-emit pad_idle if still connected and untouched
 LOST_AFTER_S = 0.5  # a pad that streams and goes this quiet has dropped
@@ -1163,6 +1175,12 @@ class Pad:
             self.axis_anchor[axis] = 0
         return False
 
+    def held(self):
+        """A button, a trigger or a stick is being held."""
+        lx, ly, rx, ry, lt, rt = self.axes
+        return bool(self.down) or max(lt, rt) >= TRIGGER_ACTIVE or max(
+            math.hypot(lx, ly), math.hypot(rx, ry)) >= STICK_HELD
+
     def state(self):
         return {"event": "pad_state", "key": self.key, "layout": self.layout,
                 "buttons": [PAD_BUTTONS[b] for b in sorted(self.down)],
@@ -1311,6 +1329,8 @@ class Service:
         self.clients = []
         self.testing = {}  # client Conn -> the key of the pad it's testing (test_pad)
         self.asleep = None  # the client that said the screen is asleep, while it is
+        self.game_activity_at = -GAME_ACTIVITY_S
+        self.held_checked = 0.0
         self.quiet = None  # the client that asked for presses unnamed in the log, while it does
         self.actions = Actions()
         self.watch = PadWatch()
@@ -1476,6 +1496,7 @@ class Service:
                 p = self.pads.get(which)
                 if p and typ == S.JOYBUTTONDOWN and b == 1:
                     p.touch(now)
+                    self.game_activity(now)  # includes buttons outside SDL's controller mapping
                 if p and p.guide is not None and a == p.guide:
                     self.pad_moved(p, button=GUIDE, down=b == 1)
                     self.emit(self.actions.button(which, "home", b == 1, time.monotonic()))
@@ -1845,6 +1866,16 @@ class Service:
     def book_pumps(self, now):
         self.pump_at = sorted(set(self.pump_at + [now + d for d in HOTPLUG_PUMPS]))
 
+    def game_activity(self, now):
+        if self.state == "running" and now - self.game_activity_at >= GAME_ACTIVITY_S:
+            self.game_activity_at = now
+            self.publish({"event": "game_activity", "t": now})
+
+    def check_held(self, now):
+        self.held_checked = now
+        if any(p.held() and now - p.last_active < HELD_S for p in self.pads.values()):
+            self.game_activity(now)
+
     # ── pad tests ──
     def pad_moved(self, p, button=None, down=False, axis=None, value=0, now=None):
         """Keep what's held and the axes for a pad test (test_pad), and track
@@ -1857,13 +1888,15 @@ class Service:
                 p.down.add(button)
             else:
                 p.down.discard(button)
-            p.record_activity(t, button=button, down=down)
+            active = p.record_activity(t, button=button, down=down)
         elif axis is not None and axis < len(PAD_AXES):
             changed = p.axes[axis] != value
             p.axes[axis] = value
-            p.record_activity(t, axis=axis, value=value)
+            active = p.record_activity(t, axis=axis, value=value)
         else:
             return
+        if active:
+            self.game_activity(t)
         if changed and p.key in self.testing.values():
             p.state_due = True
             if axis is not None and PAD_AXES[axis] in ("lt", "rt"):
@@ -2508,6 +2541,8 @@ class Service:
             self.watched = now
             self.check_silence(now)
         self.check_idle(now)
+        if self.state == "running" and now - self.held_checked >= HELD_EVERY_S:
+            self.check_held(now)
         if any(p.checks and now - p.added >= p.checks[0] for p in self.pads.values()):
             self.check_reports(now)
         if self.pads and now - self.batteries_read >= BATTERY_EVERY_S:

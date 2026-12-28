@@ -66,8 +66,8 @@ controls and purchase recovery, see [the player guide](../sites/developer.couchm
 Run the launcher suites from the repository root. Discovery includes the
 controller logic, catalog search and GitHub release details, QML, and socket tests.
 The UI tests use Qt's offscreen platform and skip if PySide6 is unavailable.
-The in-game volume test also runs a private headless labwc session when
-labwc, grim and the LayerShellQt QML module are installed.
+The in-game volume and dimming test runs a private headless labwc session when
+labwc, grim, wlrctl, wlr-randr and the LayerShellQt QML module are installed.
 
 ```sh
 PYTHONPATH=launcher:console python3 -m unittest discover -s launcher/tests
@@ -221,7 +221,7 @@ Midnight. If no pattern was saved, the launcher uses Paper waves.
 Sound's volume plays a
 short tick at the new level on each step (couchmix-system). Display also
 has Screen off after (5, 15 or 30 minutes, 1 hour, or Never;
-15 by default), kept in couchmix-system's `settings.json`. When the screen
+5 by default), kept in couchmix-system's `settings.json`. When the screen
 turns off, connected Bluetooth gamepads are disconnected so they sleep
 (wired and built-in pads stay untouched); unused spare Bluetooth pads also
 disconnect after 15 minutes of inactivity. Controllers
@@ -519,17 +519,56 @@ deleted. Uninstalling the game preserves both kinds of save data.
 
 ## The screen going dark, and a slow start
 
-With nobody pressing anything over the screens (a suspended game counts;
-a game that's playing never dims), the screen dims to about 30% a third
-of the way into Screen off after (at least 2 minutes in), and at the end
-goes black and couchmix-system turns the output off through wlroots'
-output power management (`wlopm`), so the TV shows no signal and can
-sleep. The launcher freezes on the veil's last frame and draws nothing
-until it wakes (`slept` records what it cost). Any press on any pad, the
-power button, a key, or a pad connecting wakes it, and that press does
-nothing else, nor do its repeats; couchmix-input doesn't send that Home on
-to the supervisor. A BlueZ prompt, or a pad starting to pair on the
-pairing screen, wakes it too. If the output doesn't come back on (`wlopm`
+Without input the screen dims to about 30%, and later turns off. A running
+game is paused first, as Home does. By default:
+
+| | Dims after | Turns off after |
+| --- | --- | --- |
+| The launcher | 2 minutes | 5 minutes |
+| A game on a handheld's own screen | 5 minutes | 10 minutes |
+| A game on a TV | 5 minutes | 1 hour |
+
+**Settings → Display → Screen off after** sets the launcher's time. A longer
+time applies to games too, and with **Never** they aren't paused. An
+undocked handheld with suspend support sleeps 15 minutes after the last
+input, even while charging, and pauses the game by then whatever the display
+setting. **Settings → System → Auto sleep** changes that. Dimming comes a
+third of the way to the sooner of the two settings, but not before the time
+in the table. The exception is a game that sleeps after 5 minutes: it dims
+after 2.
+
+A dimmed game keeps playing. Controller buttons, deliberate stick or trigger
+movement, keyboard, pointer, touch and volume keys restore full brightness.
+Stick drift and game frames don't count. A button, trigger or stick held
+still does, for up to 10 minutes in case something is lying on the
+controller. On the launcher's own screens only the press counts, not the
+holding. `GameDim.qml` uses an input-transparent Wayland layer above the
+game, leaving the launcher frozen. The input service and the game's Wayland
+proxy each report activity at most once a second.
+
+A game is neither dimmed nor paused while an idle inhibit is held: by a soak,
+a console claim, or a playtest for as long as the laptop that started it
+stays connected (`couchmix dev`, `couchmix run --wait`). A laptop that went
+to sleep or lost its network counts as connected for about 15 minutes. The
+launcher's own screens don't dim then either, but still turn off.
+
+Auto shut down never closes a game that its player left running, even once
+it's paused this way, or because the controller or the TV went off. It does
+close one that its player paused. A docked handheld doesn't sleep by itself,
+as no controller could wake it. A TV in standby can drop its connection, which
+looks like leaving the dock, so the handheld counts as docked until its
+external power goes too.
+
+After the supervisor confirms the pause, the launcher fades to black.
+couchmix-system turns the output off through wlroots' output power management
+(`wlopm`), so the TV can sleep. The launcher freezes on the veil's last frame
+until it wakes (`slept` records what it cost). A game stays paused on wake.
+Press A on its tile or Home to resume.
+
+On the launcher, a pad press, the power button, a key or a pad connecting
+wakes the display. The waking press and its repeats do nothing else.
+couchmix-input holds back a waking Home. A BlueZ prompt or a pad starting
+to pair on the pairing screen wakes it too. If the output doesn't come back on (`wlopm`
 failing), the launcher asks again after 2, 5, 10 and then every 30
 seconds, and on any press. The logs have `screen_dim`, `screen_off`,
 `screen_wake` and `slept` (the launcher's) and `output_power`

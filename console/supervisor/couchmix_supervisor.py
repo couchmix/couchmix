@@ -2199,6 +2199,10 @@ class Supervisor:
             for raw in iter(lambda: pipe.readline(8192), b""):
                 if raw == b"M\n":
                     self.window_mapped(game)
+                elif raw == b"A\n":
+                    with self.lock:
+                        if self.game is game and self.state == "running":
+                            self.broadcast({"event": "game_activity"}, droppable=True)
                 elif raw.startswith(b"P ") and raw.endswith(b"\n"):
                     try:
                         summary = json.loads(raw[2:].decode("utf-8"))

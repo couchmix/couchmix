@@ -1846,6 +1846,67 @@ class ServiceTest(unittest.TestCase):
         self.assertTrue(p.record_activity(165.0, button=0, down=True))
         self.assertEqual((p.last_active, p.idle), (165.0, False))
 
+    def test_game_activity_reports_deliberate_input_without_forwarding_controls(self):
+        self.start(state="running")
+        self.add_pad(10, "built-in")
+        self.add_pad(11, "second")
+        pad, other = self.svc.pads.values()
+        pad.wireless = False
+        move = self.svc.pad_moved
+        start = time.monotonic()
+        move(pad, axis=0, value=900, now=start)
+        move(pad, axis=5, value=250, now=start + 1)
+        move(pad, axis=2, value=22000, now=start + 2)
+        move(pad, axis=2, value=30000, now=start + 2.1)  # same burst
+        move(pad, axis=2, value=30005, now=start + 5)    # jitter
+        move(other, button=7, down=True, now=start + 6)
+        move(pad, axis=4, value=19000, now=start + 8)
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        move(pad, axis=2, value=0, now=start + 10)
+        self.ask(cmd="status")  # drain prior events
+        self.assertEqual(self.ui.events("game_activity"),
+                         [{"event": "game_activity", "t": start + t} for t in (2, 6, 8)])
+        self.assertFalse(self.ui.presses())
+
+    def test_a_control_held_still_is_play_for_ten_minutes(self):
+        self.start(state="running")
+        self.add_pad(10, "pad")
+        pad, = self.svc.pads.values()
+        start = time.monotonic()
+
+        def checked(*at, down=(), **axes):
+            """The times counted as play, with these held since start."""
+            seen = len(self.ui.events("game_activity"))
+            pad.down = set(down)
+            pad.axes = [axes.get(a, 0) for a in ci.PAD_AXES]
+            pad.last_active = start
+            self.svc.game_activity_at = start
+            for t in at:
+                self.svc.check_held(start + t)
+            self.ask(cmd="status")
+            return [round(e["t"] - start) for e in self.ui.events("game_activity")[seen:]]
+
+        self.assertEqual(checked(10, 300, 590, 610, 3600, rt=32767, lx=5000), [10, 300, 590], "accelerating")
+        self.assertEqual(checked(10, ly=-32768), [10], "walking on")
+        self.assertEqual(checked(10, rx=6000, ry=6000), [10], "turning slowly")
+        self.assertEqual(checked(10, down=[0]), [10])
+        self.assertEqual(checked(10, lx=4000, ly=-3500, rx=900, lt=500), [], "a worn stick at rest")
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        self.assertEqual(checked(10, down=[0]), [])
+
+    def test_the_loop_checks_held_controls_while_playing(self):
+        self.start(state="running")
+        self.add_pad(10, "pad")
+        pad, = self.svc.pads.values()
+        pad.last_active = time.monotonic()
+        pad.down = {0}
+        self.assertFalse(self.ui.events("game_activity"))
+        self.svc.held_checked -= ci.HELD_EVERY_S
+        self.ask(cmd="status")
+        self.until(lambda: self.ui.events("game_activity"))
+
     def test_pad_idle_skips_wired_and_sole_running_pad_and_suppresses_spare_pad_lost(self):
         self.args.pad_idle_timeout = 10.0
         self.start()

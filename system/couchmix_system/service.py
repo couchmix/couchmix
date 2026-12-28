@@ -462,6 +462,7 @@ class Service:
         self.battery = handheld.Battery(
             enabled=self.profile["power"]["has_battery"],
             sys_root=getattr(args, "power_supply", None) or "/sys/class/power_supply",
+            clock=lambda: time.monotonic() + self.boot_offset(),  # a reading ages while asleep too
         )
         self.wake_alarm = handheld.WakeAlarm(
             enabled=self.profile["power"]["has_battery"] and self.profile["power"].get("can_suspend", False),

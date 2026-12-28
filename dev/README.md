@@ -181,7 +181,7 @@ The kit skips nested game directories when watching, syncing or packing a game's
 | Command | Result |
 | --- | --- |
 | `couchmix dev` | Play on the TV, follow logs and performance, print a post-playtest hardware summary on clean ≥10 s exits, and restart on edits. Supports `--gpu-tier`, `--cpu-tier`, and `--memory-max`. |
-| `couchmix run` | Sync and launch once. Add `--wait` to print the post-playtest hardware summary on exit, `--gpu-tier` / `--cpu-tier` / `--memory-max` to test lower hardware profiles, or `--reset-save` to start with a fresh save. |
+| `couchmix run` | Sync and launch once. Add `--wait` to keep the console from dimming or pausing the game without input and print the post-playtest hardware summary on exit, `--gpu-tier` / `--cpu-tier` / `--memory-max` to test lower hardware profiles, or `--reset-save` to start with a fresh save. |
 | `couchmix prepare-shaders` | Sync and run the game's `prepare_shaders` hook in the prepare jail, printing logs and Mesa shader cache stats. |
 | `couchmix push` | Keep the game in the library. Add `--launch` to play immediately. |
 | `couchmix rate` | Describe the selected game's [content and interactive features](../sites/developer.couchmix.gg/src/content/docs/reference/manifest.md#content-and-interactive-features) for families. |

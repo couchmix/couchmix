@@ -394,6 +394,10 @@ def sshd_text(user):
             f"# this file away and stops SSH.\n"
             "PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\n"
             f"PubkeyAuthentication yes\nAuthenticationMethods publickey\nAllowUsers {user}\n"
+            # A laptop that sleeps or leaves doesn't say so, and its playtest
+            # keeps the screen on. End its session after a quarter of an
+            # hour, not the kernel's two hours. A shorter nap is fine.
+            "ClientAliveInterval 60\nClientAliveCountMax 15\n"
             "PermitUserEnvironment no\nAuthorizedKeysFile .ssh/authorized_keys\n")
 
 

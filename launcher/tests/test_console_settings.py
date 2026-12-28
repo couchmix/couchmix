@@ -804,7 +804,9 @@ class DisplayModes(SystemBase):
         def hints():
             group = c.settings_view()["groups"][0]
             self.assertEqual(group["note"], "")
-            return {r["label"]: r["hint"] for r in group["rows"] if r["hint"]}
+            by_label = {r["label"]: r["hint"] for r in group["rows"] if r["hint"]}
+            self.assertEqual(by_label.pop("Screen off after"), "Games pause first, after 1 hour idle.")
+            return by_label
 
         hardware = dict(arch="amd64", gpu_tier=4, cpu_tier=3, memory_total_mb=7716,
                         bench_needed=False, software_gpu=False)

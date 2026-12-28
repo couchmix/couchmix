@@ -221,6 +221,16 @@ static void map_test(int client, int server)
     TRANSMIT(client, server, 5, HEADER(1, 5), 99, 0, 0);
     TRANSMIT(client, server, 5, HEADER(6, 2));
     quiet(notify_fd);
+    /* Actual input wakes the game. Keyboard focus, frames and keymaps
+     * don't. The notification carries no key data and bursts coalesce. */
+    bind_global(client, server, 10, "wl_seat", 7);
+    TRANSMIT(client, server, 10, HEADER(1, 3), 11);
+    TRANSMIT(server, client, 11, HEADER(1, 5), 1, 5, 0);
+    quiet(notify_fd);
+    TRANSMIT(server, client, 11, HEADER(3, 6), 2, 100, 30, 1);
+    expect(notify_fd, "A\n", 2);
+    TRANSMIT(server, client, 11, HEADER(3, 6), 3, 120, 30, 0);
+    quiet(notify_fd);
     TRANSMIT(client, server, 8, HEADER(0, 2));
     TRANSMIT(server, client, 1, HEADER(1, 3), 8);
     TRANSMIT(client, server, 7, HEADER(1, 3), 8); /* recycled ID */
@@ -327,19 +337,35 @@ static void policy_test(const char *proxy, int native)
     TRANSMIT(a, b, 26, HEADER(11, 3), 10);
     TRANSMIT(a, b, 24, HEADER(6, 2));
 
+    bind_global(a, b, 27, "zwp_relative_pointer_manager_v1", 1);
+    TRANSMIT(a, b, 27, HEADER(1, 4), 28, 20);
+    TRANSMIT(a, b, 11, HEADER(2, 3), 29);
+
     /* The ping already delivered to the game is outstanding at freeze time.
      * During freeze the compositor receives pongs, while stateful events are
      * delivered to the game in their original order only after thaw. */
     TRANSMIT(b, a, 4, HEADER(0, 3), 101);
     write_all(control_fd, "F", 1);
     expect(b, (uint32_t[]){4, HEADER(3, 3), 101}, 12);
+    EMIT(b, 28, HEADER(0, 8), 0, 100, 256, 0, 256, 0);
     EMIT(b, 7, HEADER(0, 3), 1234);
     EMIT(b, 4, HEADER(0, 3), 102);
     expect(b, (uint32_t[]){4, HEADER(3, 3), 102}, 12);
     EMIT(b, 1, HEADER(1, 3), 123);
     quiet(a);
+    quiet(notify_fd);
     write_all(control_fd, "T", 1);
+    expect(a, (uint32_t[]){28, HEADER(0, 8), 0, 100, 256, 0, 256, 0}, 32);
     expect(a, (uint32_t[]){7, HEADER(0, 3), 1234, 1, HEADER(1, 3), 123}, 24);
+    TRANSMIT(a, b, 11, HEADER(1, 3), 30);
+    TRANSMIT(b, a, 30, HEADER(3, 6), 1235, 110, 116, 1); /* KEY_POWER: the launcher's own */
+    quiet(notify_fd); /* nor does replay count as fresh activity */
+    if (native) {
+        TRANSMIT(b, a, 28, HEADER(0, 8), 0, 120, 256, 0, 256, 0);
+    } else {
+        TRANSMIT(b, a, 29, HEADER(0, 8), 1, 120, 5, 1, 256, 256);
+    }
+    expect(notify_fd, "A\n", 2);
     EMIT(a, 4, HEADER(3, 3), 101);
     TRANSMIT(a, b, 7, HEADER(4, 3), 1234);
     TRANSMIT(b, a, 4, HEADER(0, 3), 103);
@@ -1263,6 +1289,7 @@ static void cap_height_test(const char *proxy)
     expect(client, (uint32_t[]){13, HEADER(0, 6), 2u, 5u, 1280u * 256u, 720u * 256u}, 24);
     EMIT(server, 13, HEADER(2, 5), 10u, 960u * 256u, 540u * 256u);
     expect(client, (uint32_t[]){13, HEADER(2, 5), 10u, 640u * 256u, 360u * 256u}, 20);
+    expect(notify_fd, "A\n", 2);
 
     /* Touch down (1920, 540), motion (480, 1080), and shape (30, 30) rescale cleanly. */
     EMIT(server, 14, HEADER(0, 8), 2u, 20u, 5u, 7u, 1920u * 256u, 540u * 256u);

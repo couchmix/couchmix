@@ -74,6 +74,10 @@ couchmix run
 couchmix run --wait
 ```
 
+The console dims a game after a while without input, and later pauses it.
+That waits while `couchmix dev` or `couchmix run --wait` is connected, so a
+test can play itself. After a plain `couchmix run`, it applies as usual.
+
 Both `dev` and `run` also accept `--gpu-tier N`, `--cpu-tier N`, and
 `--memory-max SIZE` (up to the console's own game memory limit) to test
 lower-tier presets and tighter memory limits on a faster console without

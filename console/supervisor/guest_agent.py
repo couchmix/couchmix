@@ -14,6 +14,7 @@ import stat
 import sys
 import tempfile
 import threading
+import time
 
 CM = Path.home() / "couchmix"
 RESERVE_BYTES = 256 << 20
@@ -32,11 +33,59 @@ def sock_path():
     return os.environ.get("COUCHMIX_SOCKET") or os.path.join(rt, "couchmix.sock")
 
 
+def system_sock_path():
+    return os.path.join(os.path.dirname(sock_path()), "couchmix-system.sock")
+
+
+class Awake:
+    """Keeps a game this session launched from being dimmed, paused and slept
+    for want of input: a playtest can run with nobody at a controller.
+    couchmix-system ends this when the connection does, so with the session."""
+
+    def __init__(self):
+        self.game = None
+        self.playing = threading.Event()
+
+    def launching(self, game):
+        if self.game is None:
+            threading.Thread(target=self.hold, daemon=True).start()
+        self.game = str(game).lower()
+
+    def seen(self, msg):
+        """A message from the supervisor. A restricted session isn't told of idle."""
+        if msg.get("event") in ("state", "terminated"):
+            if msg.get("state") == "running" and str(msg.get("game")).lower() == self.game:
+                self.playing.set()
+            else:
+                self.playing.clear()
+
+    def hold(self):
+        while True:
+            self.playing.wait()
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                    s.settimeout(1)
+                    s.connect(system_sock_path())
+                    s.sendall(b'{"cmd":"inhibit_idle","reason":"playtest"}\n')
+                    while self.playing.is_set():
+                        try:
+                            if not s.recv(1 << 16):  # its events, which it drops us for not reading
+                                break
+                        except TimeoutError:
+                            pass
+            except OSError:
+                pass
+            time.sleep(1)  # it's restarting, or the game ended
+
+
 class Sup:
     def __init__(self):
         self.s = None
+        self.awake = Awake()
 
     def send(self, msg):
+        if msg.get("cmd") == "launch":
+            self.awake.launching(msg.get("id"))
         if self.s is None:
             s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             s.connect(sock_path())
@@ -59,12 +108,15 @@ class Sup:
             with s.makefile("rb") as f:
                 for line in f:
                     try:
-                        emit({"sup": json.loads(line)})
+                        msg = json.loads(line)
                     except ValueError:
-                        pass
+                        continue
+                    self.awake.seen(msg)
+                    emit({"sup": msg})
         except OSError:
             pass
         finally:
+            self.awake.playing.clear()
             if self.s is s:
                 self.s = None
             try:
@@ -136,7 +188,7 @@ def game_memory(pid, proc="/proc", cgroot="/sys/fs/cgroup"):
 def console_arch(path=None, timeout=2.0):
     """Read the console's target architecture during the SSH handshake."""
     if path is None:
-        path = os.path.join(os.path.dirname(sock_path()), "couchmix-system.sock")
+        path = system_sock_path()
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
             client.settimeout(timeout)
@@ -165,7 +217,7 @@ def screen_now(path=None, timeout=1.0):
     """The first output's mode and scale, as couchmix-system says them on
     connect: {"mode": "3840x2160", "scale": 2.0}, or None without it."""
     if path is None:
-        path = os.path.join(os.path.dirname(sock_path()), "couchmix-system.sock")
+        path = system_sock_path()
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
             s.settimeout(timeout)

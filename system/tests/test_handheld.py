@@ -61,6 +61,7 @@ class BatteryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             _write(os.path.join(tmp, "ac", "type"), "Mains\n")
             _write(os.path.join(tmp, "ac", "capacity"), "100\n")
+            _write(os.path.join(tmp, "ac", "online"), "0\n")
             _write(os.path.join(tmp, "absent", "type"), "Battery\n")
             _write(os.path.join(tmp, "absent", "present"), "0\n")
             _write(os.path.join(tmp, "absent", "capacity"), "5\n")
@@ -71,19 +72,64 @@ class BatteryTests(unittest.TestCase):
 
             bat = handheld.Battery(enabled=True, sys_root=tmp)
             self.assertTrue(bat.refresh())
-            self.assertEqual(bat.wire(), {"percent": 14, "status": "discharging", "charging": False, "low": True})
+            self.assertEqual(bat.wire(), {"percent": 14, "status": "discharging", "charging": False, "low": True,
+                                          "plugged_in": False})
             self.assertFalse(bat.refresh())
 
             # Plugging in clears low even at 14%.
             _write(os.path.join(tmp, "qcom-battery", "status"), "Charging\n")
+            _write(os.path.join(tmp, "ac", "online"), "1\n")
             self.assertTrue(bat.refresh())
-            self.assertEqual(bat.wire(), {"percent": 14, "status": "charging", "charging": True, "low": False})
+            self.assertEqual(bat.wire(), {"percent": 14, "status": "charging", "charging": True, "low": False,
+                                          "plugged_in": True})
 
             _write(os.path.join(tmp, "qcom-battery", "capacity"), "100\n")
             _write(os.path.join(tmp, "qcom-battery", "status"), "Full\n")
             self.assertTrue(bat.refresh())
-            self.assertEqual(bat.wire(), {"percent": 100, "status": "full", "charging": True, "low": False})
+            self.assertEqual(bat.wire(), {"percent": 100, "status": "full", "charging": True, "low": False,
+                                          "plugged_in": True})
             self.assertFalse(bat.should_shutdown)
+
+            # Topped up in its dock, then taken out of it.
+            _write(os.path.join(tmp, "qcom-battery", "status"), "Not charging\n")
+            self.assertTrue(bat.refresh())
+            self.assertEqual((bat.wire()["charging"], bat.wire()["plugged_in"]), (False, True))
+            _write(os.path.join(tmp, "ac", "online"), "0\n")
+            self.assertTrue(bat.refresh())
+            self.assertFalse(bat.wire()["plugged_in"])
+
+    def test_a_failed_reading_is_no_news_for_a_minute(self):
+        """In a dock whose TV is in standby, only its power says it's docked."""
+        with tempfile.TemporaryDirectory() as tmp:
+            capacity, online = os.path.join(tmp, "bat", "capacity"), os.path.join(tmp, "ac", "online")
+            _write(os.path.join(tmp, "bat", "type"), "Battery\n")
+            _write(os.path.join(tmp, "bat", "status"), "Not charging\n")
+            _write(os.path.join(tmp, "ac", "type"), "Mains\n")
+            now = [0.0]
+            bat = handheld.Battery(enabled=True, sys_root=tmp, clock=lambda: now[0])
+            _write(online, "1\n")
+            _write(capacity, "80\n")
+            bat.refresh()
+            before = bat.wire()
+            self.assertTrue(before["plugged_in"])
+            for path in (online, capacity):
+                with open(path) as f:
+                    said = f.read()
+                _write(path, "")
+                now[0] += 15
+                self.assertFalse(bat.refresh())
+                self.assertEqual(bat.wire(), before)
+                _write(path, said)
+                now[0] += 15
+                self.assertFalse(bat.refresh())
+
+            # Silent for longer, asleep or not, it isn't known any more.
+            _write(capacity, "")
+            now[0] += 59
+            self.assertFalse(bat.refresh())
+            now[0] += 1
+            self.assertTrue(bat.refresh())
+            self.assertIsNone(bat.wire())
 
     def test_critical_shutdown_requires_sustained_polls_and_cancels_on_charge(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -122,7 +168,8 @@ class BatteryTests(unittest.TestCase):
             bat = handheld.Battery(enabled=True, sys_root=tmp)
             bat.refresh()
             bat.refresh()
-            self.assertEqual(bat.wire(), {"percent": 82, "status": "charging", "charging": True, "low": False})
+            self.assertEqual(bat.wire(), {"percent": 82, "status": "charging", "charging": True, "low": False,
+                                          "plugged_in": False})
             self.assertFalse(bat.should_shutdown)
 
     def test_device_scoped_battery_alone_reports_no_system_battery(self):
@@ -153,7 +200,8 @@ class BatteryTests(unittest.TestCase):
 
             bat = handheld.Battery(enabled=True, sys_root=tmp)
             bat.refresh()
-            self.assertEqual(bat.wire(), {"percent": 67, "status": "discharging", "charging": False, "low": False})
+            self.assertEqual(bat.wire(), {"percent": 67, "status": "discharging", "charging": False, "low": False,
+                                          "plugged_in": False})
 
 
 class BacklightTests(unittest.TestCase):
@@ -323,6 +371,20 @@ class VolumeKeysTests(unittest.TestCase):
             sel.close()
             os.close(w_fd)
 
+    def test_a_key_stuck_down_stops_counting(self):
+        """Squeezed in a bag it would keep the console awake for good."""
+        steps, scheduled = [], []
+        vk = handheld.VolumeKeys(steps.append, lambda *a, **k: None, enabled=True,
+                                 after=lambda delay, fn: scheduled.append(fn))
+        for _ in range(2):  # and let go, it works as before
+            vk.held = {(3, handheld.KEY_VOLUMEDOWN): -1}
+            vk._arm_repeat(handheld.VOLUME_REPEAT_DELAY_S)
+            for _ in range(100):
+                if scheduled:
+                    scheduled.pop(0)()
+            self.assertEqual((steps, scheduled), ([-1] * 20, []))
+            steps.clear()
+
 
 class HandheldServiceTests(unittest.TestCase):
     @staticmethod
@@ -427,7 +489,8 @@ class HandheldServiceTests(unittest.TestCase):
                 cli = Lines(args.listen)
                 first = cli.wait(lambda m: m.get("event") == "system")
                 self.assertEqual(first["battery"],
-                                 {"percent": 84, "status": "discharging", "charging": False, "low": False})
+                                 {"percent": 84, "status": "discharging", "charging": False, "low": False,
+                                  "plugged_in": False})
                 self.assertEqual(first["display"]["brightness"], {"percent": 70, "writable": True})
                 self.assertTrue(first["device"]["input"]["builtin_pad"])
                 self.assertTrue(first["device"]["audio"]["bluetooth"])

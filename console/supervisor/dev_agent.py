@@ -30,6 +30,7 @@ class Link:
         self.socket.connect(guest.sock_path())
         self.replies = queue.SimpleQueue()
         self.out = queue.Queue(maxsize=64)
+        self.awake = guest.Awake()
         threading.Thread(target=self.write, daemon=True).start()
         threading.Thread(target=self.read, daemon=True).start()
         self.arch = self.call("attach", credential=credential)["arch"]
@@ -57,6 +58,7 @@ class Link:
             with self.socket.makefile("rb") as stream:
                 for line in stream:
                     msg = json.loads(line)
+                    self.awake.seen(msg)
                     if msg.get("reply_to") == "development":
                         self.replies.put(msg)
                     elif (msg.get("event") in ("state", "terminated", "rejected")
@@ -83,6 +85,8 @@ class Link:
         if cmd not in ("status", "launch", "quit", "home"):
             raise ValueError("Unsupported playtest operation.")
         args = {"id": msg.get("id")} if cmd == "launch" else {}
+        if cmd == "launch":
+            self.awake.launching(msg.get("id"))
         if cmd == "launch" and "dev_players" in msg:
             args["dev_players"] = msg["dev_players"]
         if cmd == "launch" and "dev_hardware" in msg:

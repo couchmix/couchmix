@@ -44,6 +44,12 @@ class LivingBase(Base):
         while self.clock() < end:
             self.advance(min(step, end - self.clock()))
 
+    def play(self, **setting):
+        """A game in front, on a TV unless couchmix-system says otherwise."""
+        c = self.connect(state="running")
+        c.on_system(screen(**setting))
+        return c
+
     def pad(self, action, repeat=False, slot=0, key="p0", **more):
         self.c.on_input({"event": "press", "action": action, "slot": slot, "key": key, "repeat": repeat, **more})
 
@@ -106,18 +112,121 @@ class Sleep(LivingBase):
         self.idle(21)
         self.assertEqual(c.sleep, "dim")
 
-    def test_never_over_a_game_and_counted_again_after_it(self):
+    def test_game_and_launcher_get_fresh_timers_on_normal_transitions(self):
         c = self.connect()
+        c.on_system(screen())
         self.idle(100)
         c.on_sup({"event": "state", "state": "launching", "game": "a1"})
+        self.idle(301)
+        self.assertEqual(c.sleep, "awake")
         c.on_sup({"event": "state", "state": "running", "game": "a1"})
-        self.idle(1800)
-        self.assertEqual((c.sleep, self.kinds("screen_dim")), ("awake", []))
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.idle(2)
+        self.assertEqual((c.sleep, c.look()), ("dim", "clear"))
         c.on_sup({"event": "state", "state": "idle"})
         self.idle(119)
         self.assertEqual(c.sleep, "awake", "from when the screens came back")
         self.idle(2)
         self.assertEqual(c.sleep, "dim")
+
+    def test_a_game_on_a_tv_dims_at_five_minutes_and_pauses_after_an_hour(self):
+        c = self.play()
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.idle(2)
+        self.assertEqual(c.sleep, "dim")
+        self.idle(3297, step=10)
+        self.assertEqual((c.sleep, c.state), ("dim", "running"))
+        self.assertNotIn("home", self.sup.cmds())
+        self.idle(3)
+        self.assertEqual(self.sup.cmds().count("home"), 1)
+
+    def test_game_activity_defers_sleep_and_undims_without_pausing(self):
+        c = self.play()
+        for _ in range(20):
+            self.idle(280)
+            self.assertFalse(c.on_input({"event": "game_activity"}))
+        self.idle(301)
+        self.assertEqual(c.sleep, "dim")
+        c.on_sup({"event": "game_activity"})
+        self.assertEqual((c.sleep, c.state), ("awake", "running"))
+        self.idle(301)
+        self.assertTrue(c.on_input({"event": "game_activity"}))
+        self.assertEqual(c.sleep, "awake")
+        self.assertNotIn("home", self.sup.cmds())
+
+    def test_pause_before_screen_off_then_wake_on_home_with_game_saved_in_ram(self):
+        c = self.play()
+        self.idle(3601)
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        c.on_system(screen())
+        c.dark_drawn()
+        self.assertEqual(self.sup.cmds().count("home"), 1)
+        self.assertEqual(c.sleep, "dim")
+        self.assertIsNone(self.inp.last("screen"))
+        self.assertIsNone(self.bt.last("disconnect_pads"))
+        self.assertIsNone(self.system.last("screen_power"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.assertEqual(c.sleep, "off")
+        self.assertEqual(self.inp.last("screen"), {"cmd": "screen", "asleep": True})
+        c.dark_drawn()
+        self.assertEqual(self.system.last("screen_power"), {"cmd": "screen_power", "on": False})
+        self.idle(10)
+        c.on_input({"event": "game_activity"})  # late from before the pause
+        self.assertEqual(c.sleep, "off")
+        self.pad("home", sent=None)
+        self.assertEqual((c.sleep, c.screen, c.paused_key()), ("awake", "home", ("game", "a1")))
+        self.assertFalse(c.resume_pending)
+        self.assertNotIn("quit", self.sup.cmds())
+        self.assertIsNone(self.system.last("power"))
+
+    def test_input_during_idle_pause_keeps_home_awake(self):
+        c = self.play()
+        self.idle(3601)
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_input({"event": "game_activity"})
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.idle(119)
+        self.assertEqual(c.sleep, "awake")
+        self.assertIsNone(self.system.last("screen_power"))
+
+    def test_refused_or_missing_pause_cannot_blank_a_running_game(self):
+        c = self.play()
+        self.idle(3601)
+        c.on_sup({"reply_to": "home", "ok": False, "error": "busy"})
+        self.assertEqual(c.sleep, "awake")
+        self.idle(3601)
+        self.assertEqual(self.sup.cmds().count("home"), 2)
+        self.idle(5)
+        self.assertEqual(c.sleep, "awake")
+        self.assertFalse(self.kinds("screen_off"))
+
+    def test_input_service_loss_cannot_look_like_idle_gameplay(self):
+        c = self.play()
+        self.idle(301)
+        self.inp.up = False
+        c.on_input_down()
+        self.idle(4000)
+        self.inp.up = True
+        c.on_input_up()
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.assertNotIn("home", self.sup.cmds())
+        self.idle(2)
+        self.assertEqual(c.sleep, "dim")
+
+    def test_a_game_waits_for_couchmix_system_to_say_the_settings(self):
+        c = self.connect(state="running")
+        self.idle(8000, step=60)
+        self.assertEqual((c.sleep, "home" in self.sup.cmds()), ("awake", False), "it may hold Never, or a soak")
+        c.on_system(screen())
+        self.idle(301)
+        self.assertEqual(c.sleep, "dim")
+        self.system.up = False
+        c.on_system_down()
+        self.idle(8000, step=60)
+        self.assertEqual((c.sleep, "home" in self.sup.cmds()), ("awake", False))
 
     def test_a_suspended_game_counts_as_idle(self):
         c = self.connect(state="running")
@@ -189,6 +298,47 @@ class Sleep(LivingBase):
             c.on_system(screen(off_s=off))
             self.assertEqual(c.sleep_times(), (dim, off))
 
+    def test_a_hold_brightens_the_launcher_and_puts_off_only_its_dimming(self):
+        """couchmix screenshot takes one, whether or not the console is claimed."""
+        c = self.connect()
+        c.on_system(screen())
+        self.idle(121)
+        self.assertEqual(c.sleep, "dim")
+        c.on_system({**screen(), "idle_power": {"inhibited": True}})
+        self.assertEqual(c.sleep, "awake")
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.idle(2)
+        self.assertEqual(c.sleep, "off")
+
+    def test_it_goes_dark_again_once_an_update_is_done(self):
+        c = self.connect()
+        c.on_sup({"event": "system_update", "update": {"state": "verifying"}})
+        self.idle(600)
+        self.assertEqual(c.sleep, "awake")
+        c.on_sup({"event": "system_update", "update": {"state": "idle"}})
+        self.idle(121)
+        self.assertEqual(c.sleep, "dim")
+
+    def test_a_direction_left_held_over_doesnt_keep_it_on(self):
+        """As by a controller lying on its stick."""
+        c = self.connect()
+        self.pad("right")
+        for level, seconds in (("awake", 119), ("dim", 180), ("off", 60)):
+            for _ in range(seconds):
+                self.idle(1)
+                self.pad("right", repeat=True)
+            self.assertEqual(c.sleep, level)
+        self.pad("left")
+        self.assertEqual(c.sleep, "awake")
+
+    def test_a_game_keeps_to_a_longer_setting(self):
+        for off, times in ((60, (300, 3600)), (300, (300, 3600)), (1800, (600, 3600)), (3600, (1200, 3600)),
+                           (7200, (2400, 7200)), (0, (None, None))):
+            with self.subTest(off=off):
+                self.c.on_system(screen(off_s=off))
+                self.assertEqual(self.c.sleep_times(playing=True), times)
+
     def test_never(self):
         c = self.connect()
         c.on_system(screen(off_s=0, poweroff_s=0))
@@ -213,10 +363,65 @@ class Sleep(LivingBase):
         self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
 
     def test_auto_poweroff_never_fires_over_a_running_game(self):
-        c = self.connect(state="running")
-        c.on_system(screen(off_s=300, poweroff_s=14400))
+        c = self.play(off_s=0, poweroff_s=14400)
+        self.idle(20000, step=60)
+        self.assertEqual(c.sleep, "awake")
+        self.assertNotIn("home", self.sup.cmds())
+        self.assertIsNone(self.system.last("power"))
+
+    def test_auto_poweroff_spares_a_game_that_was_left_running(self):
+        """Paused for the screen to go off, it's still not one its player
+        was done with: shutting down would lose what they hadn't saved."""
+        c = self.play(poweroff_s=1800)
+        self.idle(3601)
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.assertEqual(c.sleep, "off")
         self.idle(20000, step=60)
         self.assertIsNone(self.system.last("power"))
+        self.pad("confirm")  # a look at Home, and away again
+        self.idle(20000, step=60)
+        self.assertEqual(c.sleep, "off")
+        self.assertIsNone(self.system.last("power"))
+
+        # Resumed, and paused by its player: as any other game.
+        self.pad("confirm")
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.idle(1801)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
+
+    def test_auto_poweroff_spares_a_game_whose_controller_or_tv_went(self):
+        """A controller turns itself off long before the idle timer pauses
+        the game, and people walk away by switching off the TV."""
+        paused = {"event": "state", "state": "paused", "game": "a1"}
+        for why, events in {
+                "controller": [{**paused, "pause_reason": "pad_lost", "lost_pad": {"key": "p0", "slot": 0}}],
+                "TV": [paused, {"event": "display_loss_pause", "game": "a1", "disconnected_s": 5.0}],
+                "another controller": [{**paused, "pause_reason": "player_join"}]}.items():
+            with self.subTest(why):
+                self.setUp()
+                c = self.play(poweroff_s=1800)
+                self.idle(600)
+                for event in events:
+                    c.on_sup(event)
+                self.idle(20000, step=60)
+                self.assertEqual(c.sleep, "off")
+                self.assertIsNone(self.system.last("power"))
+
+                # Resumed, and paused by its player.
+                self.pad("confirm")
+                c.on_sup({"event": "state", "state": "running", "game": "a1"})
+                c.on_sup(paused)
+                self.idle(1801)
+                self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
+
+    def test_auto_poweroff_after_a_game_that_was_left_running_is_closed(self):
+        c = self.play(poweroff_s=1800)
+        self.idle(3601)
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_sup({"event": "state", "state": "idle"})
+        self.idle(1801)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "poweroff"})
 
     def test_left_off_by_a_launcher_before(self):
         c = self.connect()

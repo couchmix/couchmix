@@ -2114,7 +2114,7 @@ def screenshot_dimensions(path):
 
 
 CAPTURE = r"""
-import json, subprocess, sys
+import json, os, socket, subprocess, sys, time
 
 def query(*args):
     try:
@@ -2136,6 +2136,26 @@ awake = [name for name, state in power.items() if state == "on"]
 if power and not awake:
     sys.exit("The compositor has powered off " + ", ".join(power) +
              ". Wake the console display before taking a screenshot.")
+# A game nobody has touched for five minutes is dimmed. Holding off the
+# console's idle timer, until this exits, brightens it.
+runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+holding = socket.socket(socket.AF_UNIX)
+holding.settimeout(2)
+try:
+    holding.connect(os.path.join(runtime, "couchmix-system.sock"))
+    holding.sendall(b'{"cmd":"inhibit_idle","reason":"screenshot"}\n')
+    held = None
+    for line in holding.makefile("rb"):
+        msg = json.loads(line)
+        if held is None and msg.get("event") == "system":
+            held = (msg.get("idle_power") or {}).get("inhibited") is True
+        elif msg.get("reply_to") == "inhibit_idle":
+            if msg.get("ok") and not held:
+                time.sleep(.4)  # the launcher takes 150 ms over it
+            break
+except (OSError, ValueError, AttributeError):
+    pass
+
 args = ["grim", "-t", "png"]
 if awake and len(awake) != len(power):
     # A sleeping second output would make grim fail the whole screenshot.

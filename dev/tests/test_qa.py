@@ -10,10 +10,15 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
+from idle_timer import IdleTimer
 from test_tool import cmdev
 
 
 class Screenshot(unittest.TestCase):
+    def setUp(self):
+        self.runtime = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(mock.patch.dict("os.environ", XDG_RUNTIME_DIR=self.runtime))
+
     def capture_client(self, power, fail=False, outputs=""):
         calls = []
         def run(argv, **kwargs):
@@ -23,11 +28,15 @@ class Screenshot(unittest.TestCase):
             if argv[0] == "wlr-randr":
                 return subprocess.CompletedProcess(argv, 0, outputs.encode())
             return subprocess.CompletedProcess(argv, int(fail), stderr=b"failed to copy output HDMI-A-1")
+        client = {}
         with mock.patch.object(subprocess, "run", side_effect=run):
             try:
-                exec(cmdev.CAPTURE, {})
+                exec(cmdev.CAPTURE, client)
             except SystemExit as e:
                 return calls, str(e)
+            finally:
+                if "holding" in client:
+                    client["holding"].close()
         return calls, None
 
     def test_sleeping_display_is_reported_without_waking_it(self):
@@ -37,6 +46,20 @@ class Screenshot(unittest.TestCase):
         calls, err = self.capture_client("HDMI-A-1 off\nHDMI-A-2 on\n")
         self.assertIsNone(err)
         self.assertEqual(calls, [["wlopm"], ["grim", "-t", "png", "-o", "HDMI-A-2", "-"]])
+
+    def test_a_dimmed_game_brightens_first(self):
+        for inhibited, waits in ((False, [mock.call(.4)]), (True, [])):  # held already: it isn't dim
+            with self.subTest(inhibited=inhibited), tempfile.TemporaryDirectory() as runtime, \
+                    mock.patch.dict("os.environ", XDG_RUNTIME_DIR=runtime), \
+                    mock.patch("time.sleep") as sleep:
+                timer = IdleTimer(runtime, inhibited)
+                self.addCleanup(timer.close)
+                sleep.side_effect = lambda _: self.assertEqual(timer.log, ["hold screenshot"])
+                calls, err = self.capture_client("HDMI-A-1 on\n")
+                self.assertIsNone(err)
+                self.assertEqual(calls, [["wlopm"], ["grim", "-t", "png", "-"]])
+                self.assertEqual(sleep.call_args_list, waits)
+                self.assertEqual(timer.log[0], "hold screenshot")
 
     def test_disconnected_and_unknown_outputs_keep_distinct_diagnostics(self):
         _, err = self.capture_client("", fail=True, outputs="[]")

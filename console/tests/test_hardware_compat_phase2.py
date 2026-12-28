@@ -381,6 +381,19 @@ class Phase2StoreAndServiceTests(unittest.TestCase):
         finally:
             svc.close()
 
+    def test_proxy_activity_only_for_the_current_running_game(self):
+        sup = object.__new__(sup_mod.Supervisor)
+        sup.lock = threading.RLock()
+        sup.state = "running"
+        sup.game = object()
+        events = []
+        sup.broadcast = lambda msg, **kw: events.append(msg)
+        sup.read_proxy_notify(object(), io.BytesIO(b"A\n"))
+        sup.read_proxy_notify(sup.game, io.BytesIO(b"A\n"))
+        sup.state = "paused"
+        sup.read_proxy_notify(sup.game, io.BytesIO(b"A\n"))
+        self.assertEqual(events, [{"event": "game_activity"}])
+
     def test_supervisor_read_proxy_notify_captures_map_and_frame_summary(self):
         mapped = []
         sup = object.__new__(sup_mod.Supervisor)

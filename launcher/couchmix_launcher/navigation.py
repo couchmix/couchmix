@@ -247,7 +247,8 @@ class LauncherMenus(Console):
                     and isinstance(cursor, str) and 0 < len(cursor) <= 128 and cursor != previous):
                 self.request_search(query, cursor)
             return
-        super().on_sup(msg)
+        if super().on_sup(msg) is False:
+            return False
         if self.screen == "shelves" and self.shelf >= len(self.collections()):
             self.to_home()
 

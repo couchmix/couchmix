@@ -7,6 +7,7 @@ extra sysfs or input work.
 import os
 import struct
 import sys
+import time
 
 # Linux input_event on 64-bit vs 32-bit platforms.
 INPUT_EVENT = struct.Struct("llHHi")
@@ -20,6 +21,7 @@ BATTERY_EVERY_S = 15.0
 BATTERY_LOW_PCT = 15
 BATTERY_CRITICAL_PCT = 5
 BATTERY_CRITICAL_POLLS = 2
+BATTERY_KEEP_S = 60.0  # how long the last reading stands when the next ones fail
 BATTERY_SLEEP_POWEROFF_PCT = 8
 SLEEP_MAX_DISCHARGING_S = 4 * 3600  # power off after 4 hours asleep while discharging
 SLEEP_CHECK_HIGH_S = 14400  # >30% or charging: wake every 4 hours to check battery
@@ -35,6 +37,7 @@ DEFAULT_RAW_MIN = 100
 DEFAULT_RAW_MAX = 3413
 VOLUME_REPEAT_DELAY_S = 0.35
 VOLUME_REPEAT_EVERY_S = 0.09
+VOLUME_REPEATS = 20  # from silent to full: a key held for longer is only stuck
 
 
 def _read_text(path):
@@ -58,10 +61,13 @@ def _read_int(path):
 class Battery:
     """Read system battery capacity and charging state from /sys/class/power_supply."""
 
-    def __init__(self, enabled=False, sys_root="/sys/class/power_supply"):
+    def __init__(self, enabled=False, sys_root="/sys/class/power_supply", clock=time.monotonic):
         self.enabled = bool(enabled)
         self.sys_root = sys_root
+        self.clock = clock
         self.state = None
+        self.read_at = None
+        self.power = {}  # what each external supply last said
         self.critical_streak = 0
 
     def _find_battery(self):
@@ -100,10 +106,13 @@ class Battery:
             return changed
         cap = _read_int(os.path.join(path, "capacity"))
         if cap is None:
+            if self.state and self.clock() - self.read_at < BATTERY_KEEP_S:
+                return False  # its firmware can be too busy to answer
             changed = self.state is not None
             self.state = None
             self.critical_streak = 0
             return changed
+        self.read_at = self.clock()
         percent = max(0, min(100, cap))
         raw_status = (_read_text(os.path.join(path, "status")) or "Unknown").lower().replace(" ", "_")
         if raw_status not in ("charging", "discharging", "full", "not_charging"):
@@ -113,12 +122,16 @@ class Battery:
             self.critical_streak += 1
         else:
             self.critical_streak = 0
+        power = read_external_power_online(self.sys_root)
         nxt = {
             "percent": percent,
             "status": raw_status,
             "charging": charging,
             "low": percent <= BATTERY_LOW_PCT and not charging,
+            # A full battery or a weak supply can say it isn't charging.
+            "plugged_in": any({**self.power, **power}.values()),  # nor is one failed reading an unplugging
         }
+        self.power = power
         changed = nxt != self.state
         self.state = nxt
         return changed
@@ -477,6 +490,7 @@ class VolumeKeys:
         self.fds = {}  # fd -> path
         self.held = {}  # (fd, code) -> +1 | -1
         self.repeat_seq = 0
+        self.repeats = 0
 
     def open_all(self, sel):
         if not self.enabled:
@@ -502,14 +516,16 @@ class VolumeKeys:
 
     def _arm_repeat(self, delay):
         self.repeat_seq += 1
+        self.repeats = 0
         if not self.after or not self.held:
             return
         seq = self.repeat_seq
         self.after(delay, lambda: self._repeat_tick(seq))
 
     def _repeat_tick(self, seq):
-        if seq != self.repeat_seq or not self.held:
+        if seq != self.repeat_seq or not self.held or self.repeats >= VOLUME_REPEATS:
             return
+        self.repeats += 1
         delta = sum(self.held.values())
         if delta:
             self.on_step(delta)

@@ -57,8 +57,8 @@ class HandheldSettingsAndHeader(SystemBase):
         msg = {**tv, "device": ODIN_DEVICE,
                "battery": {"percent": 68, "status": "discharging", "charging": False, "low": False}}
         c.on_system(msg)
-        self.assertEqual(c.header_view()["battery"],
-                         {"percent": 68, "status": "discharging", "charging": False, "low": False})
+        self.assertEqual(c.header_view()["battery"], {"percent": 68, "status": "discharging", "charging": False,
+                                                      "low": False, "plugged_in": False})
         self.assertEqual(c.toasts_said, [])
 
         # Dropping to low battery shows a one-shot toast, does not spam on 14%, re-arms after charging.
@@ -420,7 +420,7 @@ class HandheldSleepAndPower(SystemBase):
         self.press("down", "confirm")  # 30 minutes
         self.assertEqual(self.system.last("set_auto_sleep"), {"cmd": "set_auto_sleep", "seconds": 1800})
 
-    def test_idle_auto_sleep_timeline_and_game_guard(self):
+    def test_idle_auto_sleep_timeline_in_launcher_and_game(self):
         c = self.connect()
         c.on_system(self.odin_state())
         self.idle(121)
@@ -433,11 +433,153 @@ class HandheldSleepAndPower(SystemBase):
         self.idle(15)
         self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
 
-        # Resume resets idle clock; a running game blocks auto sleep indefinitely.
+        # Start a game after resume. The pause at screen-off counts toward
+        # the same 15 minutes as the time spent idle in the game.
         c.on_system(self.odin_state(idle_power={"resume_seq": 1}))
         self.system.sent.clear()
         c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.idle(2)
+        self.assertEqual((c.sleep, c.state), ("dim", "running"))
+        self.idle(298)
+        self.assertNotIn("home", self.sup.cmds())
+        self.idle(2)
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.assertEqual(c.sleep, "off")
+        self.idle(290)
+        self.assertIsNone(self.system.last("power"))
+        self.idle(15)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
+        c.on_system(self.odin_state(idle_power={"resume_seq": 2}))
+        self.assertEqual((c.sleep, c.state, c.game), ("awake", "paused", "a1"))
+        self.assertNotIn("quit", self.sup.cmds())
+
+    def test_shorter_suspend_timer_still_dims_and_waits_for_game_pause(self):
+        c = self.connect(state="running")
+        display = {**ODIN_DSI_DISPLAY, "screen": {"off_s": 0, "power": "on"}}
+        c.on_system(self.odin_state(display=display, idle_power={"sleep_s": 300}))
+        self.idle(121)
+        self.assertEqual(c.sleep, "dim")
+        self.idle(180)
+        self.assertIsNotNone(self.sup.last("home"))
+        self.assertIsNone(self.system.last("power"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
+        c.on_system({"reply_to": "power", "ok": False, "error": "busy"})
+        self.idle(119)
+        self.assertEqual((c.sleep, c.state), ("awake", "paused"))
+        self.assertEqual(self.system.cmds().count("power"), 1)
+
+    def test_input_while_waiting_for_pause_rearms_timer_even_if_dim_was_skipped(self):
+        c = self.connect(state="running")
+        c.on_system(self.odin_state(idle_power={"sleep_s": 60}))  # shorter than the dimming floor
+        self.idle(61, step=1)
+        self.assertEqual((self.sup.cmds().count("home"), c.sleep), (1, "awake"))
+        c.on_input({"event": "game_activity"})
+        self.idle(61, step=1)
+        self.assertEqual(self.sup.cmds().count("home"), 2)
+
+    def test_game_idle_inhibit_and_hardware_volume_keys(self):
+        c = self.connect(state="running")
+        c.on_system(self.odin_state(idle_power={"inhibited": True}))
+        self.idle(1800, step=30)
+        self.assertEqual(c.sleep, "awake")
+        c.on_system(self.odin_state())
+        self.idle(301)
+        self.assertEqual(c.sleep, "dim")
+        c.on_system(self.odin_state(sound={"volume": 75, "key_seq": 1}))
+        self.idle(299)
+        self.assertEqual(c.sleep, "awake")
+        self.assertNotIn("home", self.sup.cmds())
+        self.assertIsNone(self.system.last("power"))
+
+    def test_a_volume_key_neither_lights_a_dark_screen_nor_puts_off_suspend(self):
+        c = self.connect()
+        c.on_system(self.odin_state())
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
+        for key in range(1, 60):
+            self.idle(10)
+            c.on_system(self.odin_state(sound={"volume": 75, "key_seq": key}))
+            self.assertEqual(c.sleep, "off")
+        self.idle(15)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
+
+    def test_docked_game_pauses_with_the_display_without_suspending(self):
+        c = self.connect(state="running")
+        c.on_system({**system_state(), "device": ODIN_DEVICE})
+        self.idle(301)
+        self.assertEqual(c.sleep, "dim")
+        self.idle(3290, step=10)
+        self.assertNotIn("home", self.sup.cmds())
+        self.idle(10)
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
         self.idle(3600, step=60)
+        self.assertEqual(c.sleep, "off")
+        self.assertIsNone(self.system.last("power"))
+
+    def test_a_game_on_the_tv_keeps_its_hour_when_the_outputs_cant_be_read(self):
+        docked = {**system_state(), "device": ODIN_DEVICE}
+        c = self.connect(state="running")
+        c.on_system(docked)
+        self.idle(700)
+        c.on_system({**docked, "display": {**docked["display"], "outputs": []}})
+        self.idle(60)
+        self.assertNotIn("home", self.sup.cmds())
+
+    def test_a_tv_in_standby_does_not_suspend_the_console_in_its_dock(self):
+        """The TV loses its signal, goes to standby and drops the connection:
+        the same outputs as out of the dock, but still on the dock's power.
+        Suspended, it would take its power button to wake it, not a controller."""
+        plugged = {"percent": 100, "status": "not_charging", "charging": False, "low": False, "plugged_in": True}
+        home = {"event": "press", "action": "home", "slot": 0, "key": "p0", "repeat": False}
+        c = self.connect()
+        c.on_system({**system_state(), "device": ODIN_DEVICE, "battery": plugged})
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
+        c.on_system(self.odin_state(battery=plugged))
+        self.assertFalse(c.is_docked())
+        self.idle(7200, step=60)
+        self.assertEqual(c.sleep, "off")
+        self.assertIsNone(self.system.last("power"))
+        c.on_input(home)
+        self.assertEqual(c.sleep, "awake")
+        self.press(*TO_GEAR, "confirm")
+        self.to("system")
+        self.assertIn("docked", c.settings_view()["groups"][1]["rows"][0]["hint"])
+
+        # A game goes by the screen it's on, the handheld's own.
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        self.idle(601)
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.idle(7200, step=60)
+        self.assertIsNone(self.system.last("power"))
+
+        # Lifted out, and later put on a charger: a handheld again.
+        c.on_input(home)
+        c.on_system(self.odin_state(battery={**plugged, "status": "discharging", "plugged_in": False}))
+        c.on_system(self.odin_state(battery=plugged))
+        self.idle(890)
+        self.assertIsNone(self.system.last("power"))
+        self.idle(15)
+        self.assertEqual(self.system.last("power"), {"cmd": "power", "action": "suspend"})
+
+    def test_handheld_without_suspend_support_still_pauses_and_turns_off_display(self):
+        c = self.connect(state="running")
+        device = {**ODIN_DEVICE, "power": {"has_battery": True, "can_suspend": False}}
+        c.on_system(self.odin_state(device=device))
+        self.idle(301)
+        self.assertEqual(c.sleep, "dim")
+        self.assertNotIn("home", self.sup.cmds())
+        self.idle(300)
+        self.assertIsNotNone(self.sup.last("home"))
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        self.idle(900, step=30)
+        self.assertEqual(c.sleep, "off")
         self.assertIsNone(self.system.last("power"))
 
     def test_docked_handheld_pauses_auto_sleep_and_stays_on_by_default(self):

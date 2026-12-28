@@ -68,9 +68,11 @@ patching labwc itself.
   connector's status or EDID
   changes, and every 30 s. A mode the player picks goes back after 15 s
   unless kept; a kept one is remembered per TV, by its EDID name.
-- **Screen:** off after 5 minutes with no press (`screen_off_s`: 300; 0 is
-  never), dimmed a third of the way in, at least 2 minutes.
-  The launcher runs the timer and asks for the outputs off and on; this
+- **Screen** turns off after 5 minutes without input in the launcher
+  (`screen_off_s` defaults to 300 and 0 disables this timer), and later
+  over a game, which the launcher pauses first (see
+  [the launcher](../launcher/README.md#the-screen-going-dark-and-a-slow-start)).
+  The launcher runs the timer and asks for the outputs off and on. This
   service keeps the setting and runs `wlopm` (Debian's `wlopm` package),
   which turns the output off through wlroots' output power management, so
   the TV loses signal and can sleep. A game coming to the front turns it
@@ -102,6 +104,9 @@ patching labwc itself.
   on undocked handhelds that support suspend, even while charging.
   Wired consoles and docked handhelds stay on by default
   (`power.poweroff_s`: 0) so a controller press can wake the display.
+  The launcher runs these timers too. It takes a handheld as docked until
+  its external power goes (`battery.plugged_in`), as a TV in standby can
+  drop its connection.
   **Settings > System > Auto shut down** offers Never, 30 minutes, 1 hour,
   2 hours or 4 hours.
 
@@ -261,8 +266,9 @@ available. Turning the display off or sleeping ends temporary adult access.
   the user: the verb is the unit's, the user's name is in
   `/etc/couchmix/devmode.conf`.
 - **On:** a drop-in, `/etc/ssh/sshd_config.d/00-couchmix-dev.conf`
-  (passwords off, `AllowUsers` the console's user, root refused), checked
-  with `sshd -t`, and SSH enabled and started. Half on is rolled back.
+  (passwords off, `AllowUsers` the console's user, root refused, a laptop
+  that stops answering dropped after 15 minutes), checked with `sshd -t`,
+  and SSH enabled and started. Half on is rolled back.
   System access that's on stays as it is, untouched; where it's off there's
   no sudo rule.
 - **System access** (the card's `couchmix-system-dev`, at boot):

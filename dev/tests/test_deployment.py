@@ -16,6 +16,7 @@ import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from idle_timer import IdleTimer
 from test_tool import TOOL, cmdev
 
 
@@ -241,6 +242,46 @@ class DirectoryDeployment(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COUCHMIX_ARCH": "amd64"}):
             cmdev.cmd_push(SimpleNamespace(launch=False), self.agent.target, project)
         self.assertEqual((self.target / "built-for").read_text(), "arm64")
+
+    def test_an_unattended_playtest_holds_off_the_idle_timer(self):
+        timer = IdleTimer(self.root)
+        self.addCleanup(timer.close)
+        self.sync()
+        cmdev.play(self.agent, self.project)
+        timer.wait("hold playtest")
+        self.agent.sup("quit")
+        timer.wait("hold playtest", "release playtest")
+        cmdev.play(self.agent, self.project)
+        timer.wait("hold playtest", "release playtest", "hold playtest")
+        self.agent.close()  # couchmix run without --wait, or sshd gave up on the laptop
+        timer.wait("hold playtest", "release playtest", "hold playtest", "release playtest")
+
+    def test_only_a_running_playtest_of_this_session_holds_off_the_idle_timer(self):
+        guest = {"__name__": "guest"}
+        exec(cmdev.AGENT, guest)
+        guest["system_sock_path"] = lambda: str(self.root / "couchmix-system.sock")
+        timer = IdleTimer(self.root)
+        awake = guest["Awake"]()
+        self.addCleanup(awake.playing.clear)
+
+        def seen(state, game="dev:star-haul", event="state"):
+            awake.seen({"event": event, "state": state, "game": game})
+            return awake.playing.is_set()
+
+        self.assertFalse(seen("running"), "started by somebody at the TV")
+        awake.launching("dev:Star-Haul")
+        self.assertFalse(seen("launching"))
+        self.assertFalse(seen("running", "dev:other"))
+        self.assertTrue(seen("running"))
+        timer.wait("hold playtest")
+        timer.close()  # couchmix-system restarts
+        timer = IdleTimer(self.root)
+        self.addCleanup(timer.close)
+        timer.wait("hold playtest")
+        self.assertFalse(seen("paused"), "its player pressed Home")
+        timer.wait("hold playtest", "release playtest")
+        self.assertTrue(seen("running"))
+        self.assertFalse(seen(None, event="terminated"), "all that a restricted session is told")
 
     def test_one_shot_commands_reconnect_if_build_loses_ssh(self):
         for command in (cmdev.cmd_run, cmdev.cmd_push):

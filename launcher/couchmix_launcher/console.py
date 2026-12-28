@@ -37,9 +37,10 @@ slots from their next start. A on a connected pad's row there offers Test
 couchmix-input's test_pad stream. Every press is only shown; holding B for
 2 s leaves, and the triggers drive its motors.
 
-With nobody pressing anything over the screens, the screen dims, then goes
-off (sleep, check_sleep). The press that wakes it does
-nothing else. B on the starting screen cancels a slow launch.
+After inactivity the display dims, then goes off (sleep, check_sleep).
+A running game keeps its controls while dim and pauses before screen-off.
+On the launcher the waking press does nothing else. B on the starting
+screen cancels a slow launch.
 
 Profiles: the supervisor keeps them and the active one, and
 saves, playtime and the library's recent order are the active profile's.
@@ -119,7 +120,7 @@ NUMBERING_S = 2.0
 QUIET_DISCONNECT_S = 10.0
 PAIR_RSSI_MIN = -85  # the pairing screen's cutoff: a pad across the street, not across the room
 PAIR_RETRY_S = 5.0  # a session couchmix-bt refused or ended is asked for again this often
-POWER_PAUSE_S = 3.0  # the power button over a game: the pause it asks for has this long to come
+POWER_PAUSE_S = 3.0  # wait this long for a pause before the power menu or idle sleep
 # The Pi's power button reaches the launcher twice: from its evdev node
 # (power.py) and, 4-7 ms later, from labwc as a key (libinput takes the
 # button for a keyboard). A press by the other way this soon after, with no
@@ -256,11 +257,8 @@ POWER_WORDS = {
 }
 NO_BT = "Bluetooth isn't running, so pairing and forgetting don't work right now."
 
-# With nobody pressing anything, the screen dims, then goes
-# off (couchmix-system turns the output off, and the TV can sleep). Only
-# over the screens: never over a game that's playing; a suspended one
-# counts as idle. Settings > Display's "Screen off after", kept by
-# couchmix-system in settings.json; 0 is Never.
+# Settings > Display's "Screen off after" and System's power timers,
+# kept by couchmix-system in settings.json. Zero is Never.
 SCREEN_OFF_CHOICES = [(300, "5 minutes"), (900, "15 minutes"), (1800, "30 minutes"), (3600, "1 hour"),
                       (0, "Never")]
 SCREEN_OFF_DEFAULT = 300
@@ -271,6 +269,11 @@ AUTO_POWEROFF_CHOICES = [(1800, "30 minutes"), (3600, "1 hour"), (7200, "2 hours
                          (0, "Never")]
 AUTO_POWEROFF_DEFAULT = 0
 DIM_FLOOR_S = 120  # dimming comes a third of the way in, but not before this
+# Longer over a game, whose player may be watching a scene or waiting for
+# someone else's turn, and longest on a TV, where nothing runs flat.
+GAME_DIM_S = 300
+GAME_OFF_HANDHELD_S = 600
+GAME_OFF_S = 3600
 SLEEP_LEVELS = ("awake", "dim", "off")
 # couchmix-system couldn't turn the output on (wlopm failed or hung): asked
 # again after these, then every last one, and on a press at most every
@@ -708,14 +711,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.place_saved = None
         self.place_due = False
         self.place_pending = None  # restored, until the library is in
-        # The screen dimming and going off: how far it is
-        # ("awake", "dim", "off"), the last press, since when the screens
-        # have been up (None while a game is in front: the clock starts
-        # again when they come back), the timer pending, and whether a
-        # waking press is still held (its repeats are part of it).
+        # Count from the last input or the start of this stretch of play
+        # or launcher use. Only an idle pause carries the clock over to Home.
         self.sleep = "awake"
         self.active_at = clock()
         self.idle_since = None
+        self.idle_pause_at = None  # Home requested before screen-off, waiting for paused
+        self.left_running = False  # the game is paused, but not by its player
+        self.docked = False  # drove a TV, and hasn't left the dock's power since
         self.sleep_timer = None
         self.wake_hold = False
         self.dark_sent = False  # the output's been asked to go off
@@ -1137,6 +1140,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         ev = msg.get("event")
         if ev == "release":
             return False
+        if ev == "game_activity":
+            return self.game_activity("gamepad")
         if ev == "pads":
             self.pads_at = number(msg.get("t"))
             self.pads_state = msg.get("state", "idle")
@@ -1223,10 +1228,12 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         the last connection."""
         if self.screen == "padtest" and self.test:
             self.inp.send(cmd="test_pad", key=self.test["key"])
-        if self.sleep != "awake":
+        if self.sleep != "awake" and self.state != "running":
             self.inp.send(cmd="screen", asleep=True)
         if self.screen == "wifipass" or self.pin:
             self.inp.send(cmd="quiet", on=True)
+        if self.state == "running":
+            self.check_sleep()
 
     def on_input_down(self):
         self.pads = []
@@ -1236,6 +1243,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.no_pad_at = None  # not known: no pad is gone
         self.counted = set()
         self.silent_since = {}
+        if self.state == "running":
+            self.check_sleep()
 
     def connected(self):
         """The pads that count as connected, for the pairing screen: every
@@ -3371,6 +3380,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.pending.clear()
         self.downloads.clear()
         self.launch_failed()
+        if self.state == "running":
+            self.check_sleep()
 
     def set_state(self, msg, event):
         state = msg.get("state") or "idle"
@@ -3401,6 +3412,9 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.resume_pending = False
         if state != "paused":
             self.closing = False  # gone (or, from elsewhere, resumed)
+            self.left_running = False
+        elif old != "paused" and msg.get("pause_reason"):
+            self.left_running = True  # a controller came or went
         # A reconnect can replace the paused game without an intervening idle event.
         if (self.confirm and self.confirm["cmd"] == "close"
                 and not self.can_close(("game", self.confirm["id"]))):
@@ -3484,6 +3498,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.note_no_pad()  # a silent pad counts in the library, not mid-game
         self.check_no_pad()
         self.maybe_install_pairing()
+        if (old == "running") != (state == "running"):
+            idle = self.idle_pause_at is not None and state == "paused" and not msg.get("pause_reason")
+            self.left_running = self.left_running or idle
+            self.idle_pause_at = None
+            if not idle:
+                self.idle_since = None
+                if self.sleep != "awake" and self.powering != "suspend":
+                    self.wake("game" if state in GAME_FRONT else "screens", None)
         self.check_sleep()
         if state == "idle" and old != "idle" and self.setup and self.screen not in (
                 "install", "pairing", "setupwifi", "setuptv", "setup4k", "profile", "wifipass", "wifijoin", "hwbench"):
@@ -3493,6 +3515,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def on_sup(self, msg):
         ev, rt = msg.get("event"), msg.get("reply_to")
+        if ev == "game_activity":
+            return self.game_activity("wayland")
         # Ignore older views while a lock is on its way. In particular, a
         # response queued before screen-off must never reopen adult access.
         if self.lock_pending:
@@ -3524,6 +3548,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.pad_toasts.add(text)
                 self.pad_toasts.intersection_update([self.toast, *self.toast_queue])
             self.log("pad_lost_seen", slot=slot, why=msg.get("why"))
+        elif ev == "display_loss_pause":  # the TV went off
+            self.left_running = self.state == "paused"
         elif ev == "resume_failed":
             self.resume_pending = False
             self.sync_pairing()
@@ -3598,6 +3624,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             # the player to act on. A refused Resume leaves the game paused,
             # so the menu comes back.
             self.log("command_refused", cmd=rt, error=msg.get("error"))
+            if rt == "home" and self.idle_pause_at is not None:
+                self.idle_pause_failed(self.idle_pause_at)
             if rt == "resume":
                 self.resume_pending = False
                 self.sync_pairing()
@@ -4421,6 +4449,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         outs = (self.sys.get("display") or {}).get("outputs") or []
         return any(not o["name"].startswith(netsetup.INTERNAL_CONNECTORS) for o in outs)
 
+    def on_handheld(self):
+        """The launcher and games are on a handheld's own screen. Not when
+        couchmix-system couldn't read the outputs: it lists none then."""
+        return bool((self.sys.get("device") or {}).get("internal_panel") and self.output()) and not self.is_docked()
+
     def auto_sleep_setting(self):
         idle = self.sys.get("idle_power") or {}
         return idle.get("sleep_s", AUTO_SLEEP_DEFAULT)
@@ -4434,43 +4467,57 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def idle_power_setting(self):
         """(action, seconds) for idle sleep (handhelds with suspend, unless
-        docked to an external display) or idle poweroff (wired consoles and
-        docked handhelds), or (None, None) when disabled/unavailable/inhibited."""
+        docked) or idle poweroff (wired consoles and docked handhelds), or
+        (None, None) when disabled/unavailable/inhibited."""
         if not self.system.up or self.idle_power_inhibited():
             return None, None
-        if self.can_suspend() and not self.is_docked():
+        if self.can_suspend() and not self.docked:
             s = self.auto_sleep_setting()
             return ("suspend", s) if s else (None, None)
+        if self.state == "running" or self.left_running:
+            return None, None  # never quit a game its player left running for Auto shut down
         s = self.auto_poweroff_setting()
         return ("poweroff", s) if s else (None, None)
 
-    def sleep_times(self):
-        """(dim after, off after): seconds with no press. Dimming comes a
-        third of the way in, at least DIM_FLOOR_S, and not at all if that's
-        no sooner than off. (None, None) for Never."""
+    def sleep_times(self, suspend_after=None, playing=False):
+        """Dim before the earlier of screen-off and suspend, even when the
+        display timer alone is set to Never. A game gets longer than the
+        launcher's own screens, unless the setting is longer still."""
         off = self.screen_setting()
+        if suspend_after and (not off or suspend_after < off):
+            off = suspend_after
         if not off:
             return None, None
         dim = max(off / 3, DIM_FLOOR_S)
+        if playing:
+            off = max(off, GAME_OFF_HANDHELD_S if self.on_handheld() else GAME_OFF_S)
+            off = min(off, suspend_after or off)
+            if GAME_DIM_S < off:
+                dim = max(dim, GAME_DIM_S)
         return (dim if dim < off else None), off
 
     def idle_applies(self):
-        """The screens are up (a suspended game counts) with nothing
-        starting or going: the only time the screen dims."""
-        return (self.state_known and self.at_screens() and self.look() in SCREENS and not self.powering
-                and not self.update_blocking() and not self.install_busy()
-                and not self.cancelling)
+        if (not self.state_known or self.powering or self.update_blocking()
+                or self.install_busy() or self.cancelling):
+            return False
+        if self.state == "running":
+            # Don't infer inactivity while disconnected from either source
+            # of game input, or pause a game without knowing what
+            # couchmix-system says: the settings, or that a soak is on.
+            return self.inp.up and self.sup.up and bool(self.sys) and not self.idle_power_inhibited()
+        return self.at_screens() and self.look() in SCREENS
+
+    def game_activity(self, source):
+        """Input goes to the game as usual. Only a wake needs a UI refresh."""
+        return self.state == "running" and self.woken_by(source, None, False)
 
     def check_sleep(self):
-        """After whatever changes what's in front or the setting, and on its
-        own timer: dim, then off, then auto sleep / auto shut down once nothing
-        has been pressed for long enough, counting from the last press or from
-        when the screens came back. It only ever goes deeper here; a press wakes
-        it (woken_by). A game in front wakes it at once. One timer at a time, a
-        check at most every 30 s: Qt's coarse timers can be 5% late."""
+        """Dim, pause any game before screen-off, then apply the power timer.
+        Recheck at least every 30 s since Qt's coarse timers can be 5% late."""
         now = self.clock()
         if not self.idle_applies():
             self.idle_since = None
+            self.idle_pause_at = None
             self.idle_power_sent = False
             if self.sleep != "awake" and self.powering != "suspend":
                 self.wake("game" if self.state in GAME_FRONT else "screens", None)
@@ -4478,16 +4525,27 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if self.idle_since is None:
             self.idle_since = now
             self.idle_power_sent = False
-        dim, off = self.sleep_times()
-        if self.itch_flow or (self.report or {}).get("qr"):
-            # The next input comes from the phone. Keep the QR legible until
-            # its own timeout or the configured display-off time.
-            dim = None
         idle_action, idle_after = self.idle_power_setting()
+        dim, off = self.sleep_times(idle_after if idle_action == "suspend" else None, self.state == "running")
+        if self.itch_flow or (self.report or {}).get("qr") or self.idle_power_inhibited():
+            # The next input comes from the phone. Keep the QR legible until
+            # its own timeout or the configured display-off time. The same
+            # for couchmix screenshot, or whoever claimed the console.
+            dim = None
         if off is None and idle_after is None:
             return
         since = max(self.active_at, self.idle_since)
         elapsed = now - since
+        if self.state == "running" and off is not None and elapsed >= off:
+            # Home freezes the game and silences audio and rumble. Leave
+            # the display and controllers alone until the supervisor agrees.
+            if self.idle_pause_at is None:
+                self.idle_pause_at = now
+                if self.sup.send(cmd="home", t=now):
+                    self.timer(POWER_PAUSE_S, lambda: self.idle_pause_failed(now))
+                else:
+                    self.idle_pause_failed(now)
+            return
         if off is not None:
             want = "off" if elapsed >= off else "dim" if dim is not None and elapsed >= dim else "awake"
             if SLEEP_LEVELS.index(want) > SLEEP_LEVELS.index(self.sleep):
@@ -4519,6 +4577,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.sleep_timer = None
         self.check_sleep()
 
+    def idle_pause_failed(self, at):
+        if self.idle_pause_at == at:
+            self.log("idle_pause_failed")
+            self.woken_by("pause_failed", None, False)
+
     def go_dark(self, level, quiet):
         """Dim (the screen under a black veil at 70%), or off: black, then
         the output off once that frame is out (dark_drawn). Either way the
@@ -4528,8 +4591,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.dark_sent = False
         self.log("screen_" + level, after_s=round(quiet, 1), state=self.state, screen=self.screen,
                  **{"from": old})
-        if old == "awake":
-            self.inp.send(cmd="screen", asleep=True)  # Home mustn't resume a suspended game
+        if self.state != "running":
+            # While a game is dim, input still belongs to it. Once paused,
+            # Home must only wake the display, never resume by itself.
+            self.inp.send(cmd="screen", asleep=True)
         if level == "off":
             self.clear_report()
             self.clear_itch(keep_download=not self.controls)
@@ -4554,13 +4619,18 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         else, nor do the repeats of it held. True when it's taken."""
         if self.powering == "suspend":
             return True  # the system service distinguishes real wakes from silent battery checks
-        if repeat and self.wake_hold:
-            return True
-        if not repeat:
-            self.wake_hold = False
+        if repeat:
+            return self.wake_hold or self.sleep != "awake"  # a stick left pushed over isn't input
+        self.wake_hold = False
         self.active_at = self.clock()
+        pending_pause = self.idle_pause_at is not None
+        self.idle_pause_at = None
         self.idle_power_sent = False
         if self.sleep == "awake":
+            if pending_pause:
+                # The pause replaced the sleep timer. If we skipped dimming
+                # there is no wake() below to restart it.
+                self.check_sleep()
             if self.output_dark() and self.clock() - (self.screen_on_asked or -1e9) >= SCREEN_ON_PRESS_S:
                 self.screen_on("press")  # still dark from an on that failed: try again
             return False
@@ -4570,6 +4640,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
 
     def wake(self, source, action):
         old, self.sleep = self.sleep, "awake"
+        self.idle_since = None
         self.check_support()
         self.log("screen_wake", source=source, action=None if self.pin else action, state=self.state, **{"from": old})
         self.inp.send(cmd="screen", asleep=False)
@@ -4699,6 +4770,10 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                         "stick_lights": self.clean_stick_lights(msg.get("stick_lights")),
                         "idle_power": idle_power,
                         "power": power if isinstance(power, dict) else None}
+            # A TV in standby can drop its connection, which looks like
+            # leaving the dock. Only the dock's power tells them apart, and
+            # no controller can wake a console that suspends there.
+            self.docked = self.is_docked() or (self.docked and (self.sys["battery"] or {}).get("plugged_in", False))
             # The first snapshot on each connection includes earlier key
             # presses and resumes. Only act on advances we see from here.
             key_seq = sound["key_seq"]
@@ -4706,6 +4781,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.sound_key_seq = key_seq
             elif key_seq > self.sound_key_seq:
                 self.sound_key_seq = key_seq
+                if self.sleep != "off":  # a key squeezed in a bag lights nothing
+                    self.woken_by("volume", None, False)
                 self.on_volume_key_state(sound)
             rseq = idle_power["resume_seq"]
             if self.resume_seq is None:
@@ -4717,6 +4794,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             if self.idle_inhibited_was and not now_inhibited:
                 self.active_at = self.clock()
                 self.idle_power_sent = False
+            elif now_inhibited and self.sleep == "dim":
+                self.woken_by("inhibit", None, False)
             self.idle_inhibited_was = now_inhibited
             now_displays = {(o["name"], o["display"]) for o in self.sys["display"]["outputs"]}
             new_display = self.seen_displays is not None and bool(now_displays - self.seen_displays)
@@ -4887,7 +4966,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         status = string(b.get("status")) or "unknown"
         charging = b.get("charging") is True
         return {"percent": int(max(0, min(100, pct))), "status": safe(status, 20),
-                "charging": charging, "low": b.get("low") is True}
+                "charging": charging, "low": b.get("low") is True, "plugged_in": b.get("plugged_in") is True}
 
     @staticmethod
     def clean_stick_lights(v):
@@ -5753,8 +5832,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             rows.append(R("picker", title, value, ("modes",), hint=hint))
         off = self.screen_setting()
         label = dict(SCREEN_OFF_CHOICES).get(off) or lib.plural(round(off / 60), "minute")
+        idle_action, idle_after = self.idle_power_setting()
+        _, game_off = self.sleep_times(idle_after if idle_action == "suspend" else None, playing=True)
         strength = "" if self.wallpaper == "flat" else f" · {self.wallpaper_strength}%"
-        rows.extend([R("picker", "Screen off after", label, ("screen_off",)),
+        rows.extend([R("picker", "Screen off after", label, ("screen_off",),
+                       hint=f"Games pause first, after {self.idle_duration_label(game_off, ())} idle." if game_off else ""),
                      R("picker", "Appearance", APPEARANCE[self.background], ("background",)),
                      R("picker", "Background", WALLPAPERS[self.wallpaper] + strength, ("wallpaper",))])
         return [G(rows=rows, note=note, tone=tone)]
@@ -5936,13 +6018,13 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         actions = (["suspend"] if self.can_suspend() else []) + ["reboot", "poweroff"]
         if self.sys.get("device", {}).get("can_firmware_setup"):
             actions.append("firmware_setup")
-        if self.can_suspend() and not self.is_docked():
+        if self.can_suspend() and not self.docked:
             label = self.idle_duration_label(self.auto_sleep_setting(), AUTO_SLEEP_CHOICES)
             idle = R("picker", "Auto sleep", label, ("auto_sleep",))
         else:
             label = self.idle_duration_label(self.auto_poweroff_setting(), AUTO_POWEROFF_CHOICES)
             hint = ("Auto sleep pauses when docked so wireless controllers can wake the TV."
-                    if self.can_suspend() and self.is_docked() else "")
+                    if self.can_suspend() else "")
             idle = R("picker", "Auto shut down", label, ("auto_poweroff",), hint=hint)
         power = G("Power", [idle, *(R("action", POWER_WORDS[a][0], act=("power", a)) for a in actions)])
         development = R("action", SETTING_DETAILS["development"], act=("development",))

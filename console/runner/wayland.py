@@ -202,7 +202,7 @@ class GameProxy:
             return False  # Its process may already have exited.
 
     def take_notification(self):
-        """Transfer the pipe to its single reader, which closes it after M or EOF."""
+        """Transfer the map, input activity and frame summary pipe to its reader."""
         pipe, self.notify = self.notify, None
         return pipe
 

@@ -32,8 +32,7 @@ class Updates:
         if self.confirm and self.confirm["cmd"] in ("update_apply", "update_rollback"):
             if self.confirm["id"] != self.update_target(self.confirm["cmd"]):
                 self.confirm = None
-        if self.update_blocking():
-            self.check_sleep()
+        self.check_sleep()  # the screen stays on for as long as it takes
         self.update_notices()
 
     def update_notices(self):

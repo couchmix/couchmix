@@ -469,6 +469,36 @@ class Headless(Driver, unittest.TestCase):
         self.assertTrue(self.pump(lambda: self.backend.views.get("toast") == "DualSense (player 2) connected."))
         self.shot("toast-after-game")
 
+    def test_idle_game_hands_off_to_the_black_launcher_then_wakes_paused(self):
+        from test_console import Sock
+
+        la = self.ready(play_seconds=60)
+        la.inp = Sock()  # the driver injects input without a service
+        b = self.backend
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.state == "running" and b.frozen_))
+        game = la.game
+        swaps = b.frames.count
+
+        def idle(seconds):
+            la.active_at = la.idle_since = la.clock() - seconds
+            b.wrap(la.check_sleep)()
+
+        idle(301)
+        self.assertTrue(b.gameDimmed)
+        self.assertEqual((b.sleep, b.frames.count), ("awake", swaps))
+        idle(3601)
+        self.assertTrue(self.pump(lambda: la.state == "paused" and b.frozen_ and la.dark_sent))
+        self.assertFalse(b.gameDimmed)
+        self.assertEqual(self.item("veil").opacity(), 1.0)
+        self.assertEqual(la.inp.last("screen"), {"cmd": "screen", "asleep": True})
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: not b.frozen_ and la.sleep == "awake"))
+        self.assertEqual((la.state, la.screen, la.game), ("paused", "home", game))
+        self.tap("a")
+        self.assertTrue(self.pump(lambda: la.state == "running" and b.frozen_))
+        self.assertFalse(b.gameDimmed)
+
     def test_low_storage(self):
         la = self.ready(system=False)
         self.sup_msg({"reply_to": "storage", "ok": True, "free": 700_000_000, "total": 30_000_000_000,
@@ -548,6 +578,7 @@ class Headless(Driver, unittest.TestCase):
         la = self.ready()
         self.open_settings()
         la.sys["device"].update(internal_panel=True, can_suspend=True, can_firmware_setup=False)
+        la.docked = True
         la.tz = dict(zone="America/Argentina/Catamarca", city="San Fernando del Valle de Catamarca",
                      country="Argentina", auto=False, how="looked_up")
         self.backend.wrap(la.select_section)("system")
@@ -706,32 +737,32 @@ class Headless(Driver, unittest.TestCase):
         })
         self.open_settings()
 
-        def check_hint(visible):
+        def check_hint(text=None):
             self.on_screen("setPane")
             items = [it for it, _ in self.drawn(self.item("setPane"))
                      if it.objectName() in ("setRowHint", "setNote")]
-            self.assertEqual([it.objectName() for it in items], ["setRowHint"] if visible else [])
-            if visible:
+            self.assertEqual([it.objectName() for it in items], ["setRowHint"] if text else [])
+            if text:
                 hint, = items
-                self.assertEqual(la.pane_key, ("modes",))
-                self.assertIn("4K at 60 Hz", hint.property("text"))
+                self.assertIn(text, hint.property("text"))
                 self.assertFalse(hint.property("truncated"))
                 self.assertEqual(hint.property("lineCount"), 1)
 
-        check_hint(False)  # Focus starts on the Display section.
+        check_hint()  # Focus starts on the Display section.
         self.tap("right")
         for theme in ("light", "dark"):
             self.look(theme)
-            check_hint(True)
+            self.assertEqual(la.pane_key, ("modes",))
+            check_hint("4K at 60 Hz")
             self.shot(f"settings-display-4k60-{theme}")
             self.tap("down")  # Screen off after
-            check_hint(False)
+            check_hint("Games pause first, after 1 hour idle.")
             self.shot(f"settings-display-4k60-unfocused-{theme}")
             self.tap("up")
         self.view.resize(1280, 720)
-        check_hint(True)
+        check_hint("4K at 60 Hz")
         self.tap("b")
-        check_hint(False)
+        check_hint()
 
 
 if __name__ == "__main__":

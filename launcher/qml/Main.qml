@@ -192,8 +192,51 @@ Item {
         shown: root.screens && !itch.visible && !report.visible && !connected.visible && root.screen !== "hwbench"
     }
 
-    // The game covers this entire window. Map a separate, input-transparent
-    // layer only for the duration of an in-game volume adjustment.
+    component SleepFade: NumberAnimation {
+        easing.type: Easing.InOutQuad
+        function fade(level, current) {
+            // A Behavior bound to level can read the old duration on wake.
+            stop()
+            const shade = level === "dim" ? 0.7 : level === "off" ? 1 : 0
+            if (current === shade)
+                return
+            duration = level === "dim" ? 800 : level === "off" ? 400 : 150
+            to = shade
+            start()
+        }
+    }
+
+    // The game covers this entire window. These layers leave input and
+    // focus with the game while the launcher itself stays frozen.
+    Loader {
+        id: gameDim
+        readonly property string level: backend.gameDimmed ? "dim" : "awake"
+        property real shade: 0
+        // A layer whose output goes away never draws again, so its fade
+        // stops there. With no output left it also shrinks to nothing, and
+        // Qt can crash drawing it just then. Start over with a new one.
+        function moved() {
+            gameFade.stop()
+            shade = 0
+            source = ""
+            Qt.callLater(show)
+        }
+        function show() {
+            source = "GameDim.qml"
+            gameFade.fade(level, shade)
+        }
+        onLevelChanged: gameFade.fade(level, shade)
+        SleepFade {
+            id: gameFade
+            target: gameDim
+            property: "shade"
+        }
+        // The fade needs the layer first: with only the frozen launcher up,
+        // Qt draws nothing and so never advances an animation.
+        active: Qt.platform.pluginName === "wayland" && (backend.gameDimmed || shade > 0)
+        source: "GameDim.qml"
+    }
+
     Loader {
         active: Qt.platform.pluginName === "wayland" && backend.gameVolume.level !== undefined
         source: "GameVolume.qml"
@@ -219,22 +262,11 @@ Item {
         visible: opacity > 0
         opacity: 0
         Component.onCompleted: if (level !== "awake") opacity = level === "dim" ? 0.7 : 1
-        onLevelChanged: {
-            // Set duration before starting: a Behavior bound to level reads
-            // the previous level's duration when opacity updates first.
-            veilFade.stop()
-            const target = level === "dim" ? 0.7 : level === "off" ? 1 : 0
-            if (opacity === target)
-                return
-            veilFade.duration = level === "dim" ? 800 : level === "off" ? 400 : 150
-            veilFade.to = target
-            veilFade.start()
-        }
-        NumberAnimation {
+        onLevelChanged: veilFade.fade(level, opacity)
+        SleepFade {
             id: veilFade
             target: veil
             property: "opacity"
-            easing.type: Easing.InOutQuad
             onRunningChanged: backend.anim("sleep", running)
             Component.onDestruction: if (running) backend.anim("sleep", false)
         }

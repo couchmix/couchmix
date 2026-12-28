@@ -26,6 +26,9 @@ from library.store import Store
 from runner import jail
 from supervisor import dev_credentials
 
+sys.path.insert(0, str(Path(CONSOLE).parent / "dev/tests"))
+from idle_timer import IdleTimer  # noqa: E402
+
 
 def load_kit():
     path = Path(CONSOLE).parent / "dev/couchmix-dev"
@@ -240,6 +243,25 @@ class Development(DevelopmentFixture):
         self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
         self.quit()
         self.assertGreater(KIT.sync_game(agent, self.project, pinned=False), 0)
+
+    def test_an_unattended_playtest_holds_off_the_idle_timer(self):
+        timer = IdleTimer(Path(self.sup.sock).parent)
+        self.addCleanup(timer.close)
+        agent = self.laptop()
+        KIT.sync_game(agent, self.project, pinned=False)
+        self.play(agent)
+        timer.wait("hold playtest")
+        self.assertTrue(self.c.call("home")["ok"])
+        timer.wait("hold playtest", "release playtest")
+        self.assertTrue(self.c.call("resume")["ok"])
+        timer.wait("hold playtest", "release playtest", "hold playtest")
+        self.quit()  # this session is told the game ended, never that the console is idle
+        timer.wait("hold playtest", "release playtest", "hold playtest", "release playtest")
+        self.assertTrue(self.c.call("launch", id=GAME)["ok"])  # from the TV, with the laptop still there
+        timer.wait("hold playtest", "release playtest", "hold playtest", "release playtest", "hold playtest")
+        agent.close()
+        timer.wait("hold playtest", "release playtest", "hold playtest", "release playtest", "hold playtest",
+                   "release playtest")
 
     def test_push_run_watch_and_parent_network_override(self):
         agent = self.laptop()

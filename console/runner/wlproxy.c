@@ -61,8 +61,9 @@ struct endpoint {
 };
 
 enum iface { OTHER, DISPLAY, REGISTRY, COMPOSITOR, SURFACE, WM_BASE,
-             RETIRED_WM_BASE, XDG_SURFACE, TOPLEVEL, OUTPUT, SEAT, POINTER, TOUCH,
-             CURSOR_MANAGER, CURSOR_DEVICE, FRACTIONAL_MANAGER, FRACTIONAL,
+             RETIRED_WM_BASE, XDG_SURFACE, TOPLEVEL, OUTPUT, SEAT, POINTER, KEYBOARD, TOUCH,
+             RELATIVE_MANAGER, RELATIVE_POINTER, CURSOR_MANAGER, CURSOR_DEVICE,
+             FRACTIONAL_MANAGER, FRACTIONAL,
              XDG_OUTPUT_MANAGER, XDG_OUTPUT, PROXY_VIEWPORTER, PROXY_VIEWPORT,
              FRAME_CB };
 
@@ -165,6 +166,17 @@ static uint64_t now_us(void)
 static uint64_t now_ms(void)
 {
     return now_us() / 1000u;
+}
+
+/* The launcher doesn't get the focused game's Wayland input. Report only
+ * activity, never key codes or coordinates. The notification pipe is
+ * nonblocking so a busy supervisor cannot stall the game. */
+static void notify_activity(void)
+{
+    static uint64_t next_ms;
+    uint64_t now = now_ms();
+    if (now < next_ms) return;
+    if (write(notify, "A\n", 2) == 2) next_ms = now + 1000;
 }
 
 static unsigned dt_bucket(uint64_t dt_us)
@@ -611,6 +623,7 @@ static const struct {
 } globals[] = {
     {"wl_compositor", COMPOSITOR, 6}, {"xdg_wm_base", WM_BASE, 6},
     {"wl_seat", SEAT, 9}, {"wl_output", OUTPUT, 4},
+    {"zwp_relative_pointer_manager_v1", RELATIVE_MANAGER, 1},
     {"wp_cursor_shape_manager_v1", CURSOR_MANAGER, 1},
     {"wp_fractional_scale_manager_v1", FRACTIONAL_MANAGER, 1},
     {"zxdg_output_manager_v1", XDG_OUTPUT_MANAGER, 3},
@@ -1013,6 +1026,13 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
     enum iface type = o ? o->type : OTHER;
     struct rights *rights = &c->end[from].rights;
     bool map = false;
+    if (from == SERVER && mapped && !frozen &&
+        ((type == KEYBOARD && op == 3 && size == 24 &&  /* key, but not KEY_POWER: */
+          word(p + 16) != 116) ||                    /* the launcher reads that itself */
+         (type == POINTER && op >= 2 && op <= 4) ||  /* motion, button, axis */
+         (type == RELATIVE_POINTER && op == 0) ||    /* motion with a captured mouse */
+         (type == TOUCH && op <= 2)))                /* down, up, motion */
+        notify_activity();
     if (from == CLIENT) {
         if (!((type == WM_BASE || type == RETIRED_WM_BASE) && op == 3))
             *client_activity = true;
@@ -1101,6 +1121,8 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             struct object *pointer = create(c, word(p + 8), POINTER);
             if (!pointer) return false;
             pointer->pointer_generation = ++c->next_pointer;
+        } else if (type == SEAT && op == 1) {
+            if (size != 12 || !create(c, word(p + 8), KEYBOARD)) return false;
         } else if (type == SEAT && op == 2) {
             if (size != 12) return false;
             struct object *touch = create(c, word(p + 8), TOUCH);
@@ -1112,6 +1134,8 @@ static bool message(struct connection *c, int from, uint8_t *p, size_t size,
             o->focus_surface = 0;
         } else if (type == TOUCH && op == 0) {
             touch_clear_all(o->touch);
+        } else if (type == RELATIVE_MANAGER && op == 1) {
+            if (size != 16 || !create(c, word(p + 8), RELATIVE_POINTER)) return false;
         } else if (type == POINTER && op == 0 && hide_cursor) {
             if (size != 24) return false;
             memset(p + 12, 0, 12); /* NULL surface, zero hotspot */

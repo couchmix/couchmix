@@ -274,7 +274,8 @@ class On(HelperBase):
         with open(self.paths.sshd_conf) as f:
             conf = f.read()
         for want in ("PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin no",
-                     f"AllowUsers {self.me}", "AuthenticationMethods publickey"):
+                     f"AllowUsers {self.me}", "AuthenticationMethods publickey",
+                     "ClientAliveInterval 60", "ClientAliveCountMax 15"):  # a laptop that's gone
             self.assertIn(want + "\n", conf)
         self.assertIn("AuthorizedKeysFile .ssh/authorized_keys\n", conf, "not authorized_keys2 too, as by default")
         self.assertTrue(os.path.basename(self.paths.sshd_conf).startswith("00-"), "first, so its values win")

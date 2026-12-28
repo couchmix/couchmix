@@ -4,7 +4,7 @@ Every socket message, press, key and timer goes to the Console, and then
 refresh() works out what changed: each view (the theme, home's row, Game
 info, the keyboard, ...) is recomputed and handed to QML only if it
 differs. While the window is clear for a game (starting or in front) its
-views stay frozen. Only the separate volume window can update during play.
+views stay frozen. The volume bar and dimming layer update separately.
 The views catch up the moment the game leaves the front, before the first frame.
 
 The backend also owns what needs Qt: the render gate and frame records
@@ -303,6 +303,7 @@ class Backend(QObject):
     toastBottomChanged, toastBottom = view_property("toastBottom", bool)
     toastVolumeChanged, toastVolume = view_property("toastVolume", "QVariantMap")
     gameVolumeChanged, gameVolume = view_property("gameVolume", "QVariantMap")
+    gameDimmedChanged, gameDimmed = view_property("gameDimmed", bool)
     parentPanelChanged, parentPanel = view_property("parentPanel", "QVariantMap")
     settingsChanged, settings = view_property("settings", "QVariantMap")
     powerScreenChanged, powerScreen = view_property("powerScreen", "QVariantMap")
@@ -374,7 +375,7 @@ class Backend(QObject):
         self.view = None
         self.gate = None
         self.frames = None
-        self.views = {"gameVolume": {}}
+        self.views = {"gameVolume": {}, "gameDimmed": False}
         self.look_ = "clear"
         self.look_seq = 0  # one more every time the look changes
         self.look_since = time.monotonic()  # when it last did
@@ -540,9 +541,15 @@ class Backend(QObject):
                     and (not c.manual_reports or not (c.report or {}).get("qr")))):
             self.views["dialog"] = {}
             self.dialogChanged.emit()
-        # Dim or off: frozen too, once the veil's last frame
-        # is out, so the dark screen costs nothing.
-        asleep = self.sleep_changed(c.sleep)
+        # A covered launcher cannot draw its veil. Keep the game's layer
+        # over Home until the black frame is out to avoid a bright flash.
+        asleep = self.sleep_changed("awake" if c.state == "running" else c.sleep)
+        dimmed = c.state == "running" and c.sleep == "dim"
+        if self.views["gameDimmed"] and c.sleep == "off" and not asleep:
+            dimmed = True
+        if self.views["gameDimmed"] != dimmed:
+            self.views["gameDimmed"] = dimmed
+            self.gameDimmedChanged.emit()
         frozen = game_frozen or asleep
         if frozen and not self.frozen_:
             self.frozen_ = True
@@ -905,7 +912,8 @@ class Backend(QObject):
             state = msg.get("state") or "idle"
             if state not in GAME_FRONT and c.state in GAME_FRONT:
                 self.pending_paint = state
-        c.on_sup(msg)
+        if c.on_sup(msg) is False:
+            return False
         if reply_to == "storage":
             self._tiles_unchanged = True
         if was_dl and (c.downloads.get(gid) or {}).get("state") == "downloading":
