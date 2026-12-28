@@ -4026,6 +4026,57 @@ class Supervisor:
             return None
         return {"ok": False, "error": f"unknown command {cmd!r}"}
 
+    def read_client(self, sel, c):
+        """Read what a client has sent, and answer its commands."""
+        if c not in self.clients:
+            return  # dropped since the select: the loop closes it
+        try:
+            data = c.sock.recv(65536)
+        except (BlockingIOError, InterruptedError):
+            return
+        except OSError:
+            data = b""
+        if not c.makes_pads:
+            # couchmix-input's messages first. It sends its new numbers here
+            # before the launcher, whose launch goes by them.
+            with self.lock:
+                first = [p for p in self.clients if p.makes_pads]
+            for p in first:
+                self.read_client(sel, p)
+        c.inbuf += data
+        if not data or len(c.inbuf) > CLIENT_MAX_LINE and b"\n" not in c.inbuf:
+            sel.unregister(c.sock)
+            with self.lock:
+                self.drop_client(c)
+            c.sock.close()
+            return
+        while b"\n" in c.inbuf:
+            line, c.inbuf = c.inbuf.split(b"\n", 1)
+            try:
+                if len(line) > CLIENT_MAX_LINE:
+                    raise ValueError("oversize command")
+                msg = json.loads(line)
+                if not isinstance(msg, dict):
+                    raise ValueError("not an object")
+            except (ValueError, RecursionError):
+                self.reply(c, {"ok": False, "error": "bad json"})
+                continue
+            with self.lock:
+                # A reply or another thread may have disconnected
+                # this client with commands still buffered.
+                if c not in self.clients:
+                    break
+                try:
+                    resp = self.handle(c, msg)
+                except Exception as e:  # noqa: BLE001
+                    # A bug in one command is that command's error,
+                    # not the end of every game and download.
+                    self.events.write("command_crashed", cmd=msg.get("cmd"), error=repr(e),
+                                      trace=traceback.format_exc())
+                    resp = {"ok": False, "error": "internal_error", "detail": repr(e)}
+                if resp is not None:  # None: answered later
+                    self.reply(c, {**resp, "reply_to": msg.get("cmd")})
+
     def serve(self):
         path = self.args.socket
         if os.path.lexists(path):
@@ -4068,10 +4119,7 @@ class Supervisor:
                             want = selectors.EVENT_READ | (selectors.EVENT_WRITE if c.out else 0)
                             if key.events != want:
                                 sel.modify(c.sock, want, c)
-                # couchmix-input first. It sends its new numbers here before the
-                # launcher, whose launch goes by them.
-                for key, events in sorted(sel.select(timeout=1.0),
-                                          key=lambda ready: not getattr(ready[0].data, "makes_pads", False)):
+                for key, events in sel.select(timeout=1.0):
                     if key.data == "listen":
                         if self.stopping:
                             break
@@ -4095,47 +4143,8 @@ class Supervisor:
                     if events & selectors.EVENT_WRITE:
                         with self.lock:
                             self.flush_client(c)
-                    if not events & selectors.EVENT_READ:
-                        continue
-                    try:
-                        data = c.sock.recv(65536)
-                    except (BlockingIOError, InterruptedError):
-                        continue
-                    except OSError:
-                        data = b""
-                    c.inbuf += data
-                    if not data or len(c.inbuf) > CLIENT_MAX_LINE and b"\n" not in c.inbuf:
-                        sel.unregister(c.sock)
-                        with self.lock:
-                            self.drop_client(c)
-                        c.sock.close()
-                        continue
-                    while b"\n" in c.inbuf:
-                        line, c.inbuf = c.inbuf.split(b"\n", 1)
-                        try:
-                            if len(line) > CLIENT_MAX_LINE:
-                                raise ValueError("oversize command")
-                            msg = json.loads(line)
-                            if not isinstance(msg, dict):
-                                raise ValueError("not an object")
-                        except (ValueError, RecursionError):
-                            self.reply(c, {"ok": False, "error": "bad json"})
-                            continue
-                        with self.lock:
-                            # A reply or another thread may have disconnected
-                            # this client with commands still buffered.
-                            if c not in self.clients:
-                                break
-                            try:
-                                resp = self.handle(c, msg)
-                            except Exception as e:  # noqa: BLE001
-                                # A bug in one command is that command's error,
-                                # not the end of every game and download.
-                                self.events.write("command_crashed", cmd=msg.get("cmd"), error=repr(e),
-                                                  trace=traceback.format_exc())
-                                resp = {"ok": False, "error": "internal_error", "detail": repr(e)}
-                            if resp is not None:  # None: answered later
-                                self.reply(c, {**resp, "reply_to": msg.get("cmd")})
+                    if events & selectors.EVENT_READ:
+                        self.read_client(sel, c)
         finally:
             self.probe_stop.set()
             qos = getattr(self, "cpu_dma_latency", None)

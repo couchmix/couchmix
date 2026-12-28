@@ -92,19 +92,24 @@ class Sessions(SessionBase):
         self.assertEqual(self.starts(), [])
 
     def test_new_controller_numbers_count_for_a_launch_sent_after_them(self):
-        """A busy supervisor finds both waiting, and the launcher's
-        connection was ready first."""
-        pads = self.sup.client()
+        """Also when a busy supervisor reads the launch along with an earlier
+        command, before it has looked for the numbers."""
+        pads, busy = self.sup.client(), self.sup.client()
         pads.call("status", makes_pads=True)
-        mark = self.c.mark()
-        os.kill(self.sup.proc.pid, signal.SIGSTOP)
+        pid, mark = self.sup.proc.pid, self.c.mark()
+        os.kill(pid, signal.SIGSTOP)
         try:
-            for client, msg in ((self.c, dict(cmd="library")), (pads, dict(cmd="set_pads", pads={"0": "pad-C"})),
-                                (self.c, dict(cmd="launch", id=self.game_id,
-                                              players=[dict(slot=0, key="pad-C", profile="default")]))):
-                client.sock.sendall(json.dumps(msg).encode() + b"\n")
+            os.waitid(os.P_PID, pid, os.WSTOPPED)
+            # Both are waiting when it goes on, and the first keeps it busy.
+            busy.sock.sendall(b"x\n" * 30000)
+            self.c.sock.sendall(b'{"cmd": "library"}\n')
         finally:
-            os.kill(self.sup.proc.pid, signal.SIGCONT)
+            os.kill(pid, signal.SIGCONT)
+        self.assertIsNotNone(busy.wait(lambda m: m.get("error") == "bad json"))
+        for client, msg in ((pads, dict(cmd="set_pads", pads={"0": "pad-C"})),
+                            (self.c, dict(cmd="launch", id=self.game_id,
+                                          players=[dict(slot=0, key="pad-C", profile="default")]))):
+            client.sock.sendall(json.dumps(msg).encode() + b"\n")
         self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
         pads.call("pads_ready", pads=[])
         self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
