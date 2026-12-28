@@ -224,7 +224,15 @@ has Screen off after (5, 15 or 30 minutes, 1 hour, or Never;
 5 by default), kept in couchmix-system's `settings.json`. When the screen
 turns off, connected Bluetooth gamepads are disconnected so they sleep
 (wired and built-in pads stay untouched); unused spare Bluetooth pads also
-disconnect after 15 minutes of inactivity. Controllers
+disconnect after 15 minutes of inactivity. On a handheld docked to an
+external display, the built-in gamepad is automatically suppressed while
+at least one external controller is connected (leaving external pads as
+Player 1+, keeping a sole Bluetooth controller awake until screen-off, and
+restoring the built-in pad as soon as you undock or lose the last external
+controller). During solo play, docking with an external controller hands
+Player 1 over to it, and undocking lets the first press on the built-in
+pad take Player 1 back. To give Player 1 back to the external controller
+without docking, pause and choose Resume with it. Controllers
 has Pair a controller, Change player order (with a pad connected) and the
 pads, by player number. A on a connected paired pad offers Test, Disconnect
 and Forget; on one that isn't connected it asks to forget it; on one by cable
@@ -487,7 +495,11 @@ without their saves.
 
 With one controller connected, **Play** and **Play once** start the game
 as the player shown in the top bar. To play as someone else or as Guest,
-switch in the Profile tab before starting the game.
+switch in the Profile tab before starting the game. On a docked handheld,
+the built-in gamepad is suppressed whenever at least one external controller
+is connected, so a single external controller launches solo as Player 1 and
+two or more external controllers open **Who’s playing?** with only those
+controllers.
 
 With two or more controllers connected, games that support multiple
 profiles open **Who’s playing?** if the console has at least two profiles.

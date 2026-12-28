@@ -145,10 +145,13 @@ class Session:
         if key in self.pending:
             self.pending.remove(key)
 
-    def replace_key(self, slot, key):
-        """Rebind an existing session slot to a newly resuming physical pad.
-        If key currently occupies a Guest slot, swap the two keys so slot 0
-        keeps its profile and the absent pad moves to the Guest slot."""
+    def replace_key(self, slot, key, *, keep_old=None, old_suppressed=False):
+        """Rebind an existing session slot to a newly resuming or taking-over
+        physical pad. If key currently occupies a Guest slot, swap the two
+        keys so slot 0 keeps its profile and the absent pad moves to the Guest
+        slot. When keep_old is a dict (e.g. a still-connected controller
+        displaced by an undocked built-in pad), keep the displaced key as a
+        silently dismissed unassigned spare."""
         if not isinstance(key, str) or not key:
             return False
         target = next((p for p in self.players if p["slot"] == slot), None)
@@ -160,9 +163,16 @@ class Session:
                 return False
             existing["key"], target["key"] = target.get("key"), key
             return True
+        old_key = target.get("key")
         target["key"] = key
         self.drop(key)
         self.dismissed.discard(key)
+        if isinstance(keep_old, dict) and isinstance(old_key, str) and old_key and old_key != key and not self.full:
+            self.unassigned[old_key] = {"key": old_key, **{k: v for k, v in keep_old.items() if k != "key"}}
+            self.dismissed.add(old_key)
+        elif old_suppressed and isinstance(old_key, str) and old_key and old_key != key:
+            self.drop(old_key)
+            self.dismissed.discard(old_key)
         return True
 
     def join(self, key, pid, jail):

@@ -784,6 +784,7 @@ class Supervisor:
         # An order set during a game, for after it (set_pads with later),
         # or None: the slots once the game ends.
         self.later_slots = None
+        self.docked = False  # handheld docked to an external display, from couchmix-input (set_docked)
         self.state = "idle"
         self.game = None
         self.preparing = None
@@ -3394,9 +3395,28 @@ class Supervisor:
             if msg.get("swapped"):
                 key = msg.get("key")
                 slot = msg.get("slot", 0)
+                old_key = msg.get("old_key")
+                old_connected = msg.get("old_connected") is True
                 if game.session and type(slot) is int and isinstance(key, str):
-                    game.session.replace_key(slot, key)
-                self.events.write("resume_takeover", game=game.game_id, key=key, old_key=msg.get("old_key"),
+                    keep_old = None
+                    if old_connected and msg.get("old_slot") is None and isinstance(old_key, str) and old_key:
+                        keep_old = {}
+                        if isinstance(msg.get("old_name"), str):
+                            keep_old["name"] = msg["old_name"][:128]
+                        if isinstance(msg.get("old_layout"), str):
+                            keep_old["layout"] = msg["old_layout"][:128]
+                    game.session.replace_key(slot, key, keep_old=keep_old)
+                elif type(slot) is int and isinstance(key, str):
+                    new_slots = {s: v for s, v in self.slots.items()
+                                 if not (isinstance(v, dict) and v.get("key") == key)}
+                    if old_connected and msg.get("old_slot") is None:
+                        new_slots = {s: v for s, v in new_slots.items()
+                                     if not (isinstance(v, dict) and v.get("key") == old_key)}
+                    elif type(msg.get("old_slot")) is int and isinstance(old_key, str):
+                        new_slots[str(msg["old_slot"])] = {"key": old_key, "connected": old_connected}
+                    new_slots[str(slot)] = {"key": key, "connected": True}
+                    self.slots = new_slots
+                self.events.write("resume_takeover", game=game.game_id, key=key, old_key=old_key,
                                   slot=slot, recreated=bool(msg.get("recreated")))
                 if msg.get("recreated"):
                     node = msg.get("node")
@@ -3408,6 +3428,58 @@ class Supervisor:
                         later(0, self._wait_takeover_pad, game, node, t_press, conn)
                         return {"ok": True}
             self._finish_takeover_resume(t_press, conn)
+            return {"ok": True}
+
+    def slot_handover(self, msg):
+        """Record a mid-game slot 0 handover initiated by couchmix-input (e.g.
+        docking a handheld with an external controller, or pressing a button on
+        an undocked handheld during solo play)."""
+        with self.lock:
+            game = self.game
+            if not game or self.state not in ("launching", "running", "paused"):
+                return {"ok": True, "ignored": True}
+            if game.kill_reason or game.exited.is_set():
+                return {"ok": True, "ignored": True}
+            slot = msg.get("slot")
+            key = msg.get("key")
+            old_key = msg.get("old_key")
+            if type(slot) is not int or slot != 0:
+                return {"ok": False, "error": "bad_request", "detail": "slot_handover only supports slot 0"}
+            if not isinstance(key, str) or not 1 <= len(key) <= 256 or "\0" in key or not key.isprintable():
+                return {"ok": False, "error": "bad_pad"}
+            if game.session:
+                if msg.get("pad_session") != game.session.pad_session:
+                    return {"ok": True, "ignored": True}
+                if old_key is not None and game.session.assigned.get("0") != old_key:
+                    return {"ok": True, "ignored": True}
+                old_suppressed = msg.get("old_suppressed") is True
+                keep_old = None
+                if not old_suppressed and isinstance(old_key, str) and old_key:
+                    keep_old = {}
+                    if isinstance(msg.get("old_name"), str):
+                        keep_old["name"] = msg["old_name"][:128]
+                    if isinstance(msg.get("old_layout"), str):
+                        keep_old["layout"] = msg["old_layout"][:128]
+                if not game.session.replace_key(0, key, keep_old=keep_old, old_suppressed=old_suppressed):
+                    return {"ok": True, "ignored": True}
+            else:
+                new_slots = {s: v for s, v in self.slots.items()
+                             if not (isinstance(v, dict) and v.get("key") in (key, old_key))}
+                new_slots["0"] = {"key": key, "connected": True}
+                self.slots = new_slots
+            if msg.get("recreated"):
+                node = msg.get("node")
+                dev = msg.get("dev")
+                if isinstance(node, str) and node == os.path.join(cartjail.PADS_DIR, "event0"):
+                    if (isinstance(dev, list) and len(dev) == 2
+                            and all(type(d) is int and 0 <= d < 1 << 20 for d in dev)):
+                        game.pad_devs[node] = os.makedev(*dev)
+            if game.lost_pad and (game.lost_pad.get("slot") == 0 or game.lost_pad.get("key") == old_key):
+                game.lost_pad = None
+            reason = msg.get("reason") if isinstance(msg.get("reason"), str) else None
+            self.events.write("slot_handover", game=game.game_id, slot=0, key=key, old_key=old_key,
+                              recreated=bool(msg.get("recreated")), reason=reason)
+            self.broadcast_state()
             return {"ok": True}
 
     def _wait_takeover_pad(self, game, node, t_press, conn):
@@ -3861,6 +3933,8 @@ class Supervisor:
             return self.pads_ready(msg.get("pads"))
         if cmd == "takeover_done":
             return self.takeover_done(msg)
+        if cmd == "slot_handover":
+            return self.slot_handover(msg)
         if cmd in LIBRARY_COMMANDS:
             return self.library.command(cmd, msg, conn)
         if cmd == "home":
@@ -3916,6 +3990,7 @@ class Supervisor:
                 **session_fields,
                 "slots": self.slots,
                 "later_slots": self.later_slots,
+                "docked": getattr(self, "docked", False),
                 "profile": self.library.store.active,
                 "guest": self.library.store.active is None,
                 "uptime_s": round(time.monotonic() - g.started, 2) if g and g.proc else None,
@@ -3923,6 +3998,12 @@ class Supervisor:
             }
         if cmd == "pad_lost":
             return self.pad_lost(msg.get("key"), msg.get("why"), msg.get("t"), msg.get("slot"))
+        if cmd == "set_docked":
+            docked = msg.get("docked")
+            if not isinstance(docked, bool):
+                return {"ok": False, "error": "bad_request", "detail": "docked must be a boolean"}
+            self.docked = docked
+            return {"ok": True, "docked": docked}
         if cmd == "set_pads":
             raw_pads = msg["pads"] if "pads" in msg and msg["pads"] is not None else (
                 {} if "pads" not in msg else None

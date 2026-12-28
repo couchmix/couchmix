@@ -1076,6 +1076,115 @@ class SleepAndIdlePadDisconnect(LivingBase):
         self.assertFalse(c.resume_pending)
         self.assertEqual(c.look(), "content")
 
+    def test_handheld_syncs_docked_state_and_suppresses_builtin_wake_and_toasts(self):
+        c = self.connect(state="idle")
+        c.on_bt_up()
+        c.on_bt({"reply_to": "list", "ok": True,
+                 "pads": [{"address": "AA:00", "name": "Pro 1", "connected": True}]})
+        docked_sys = {
+            **screen(off_s=300, outputs=[{"name": "HDMI-A-1", "display": "TV", "modes": []}]),
+            "device": {"display": {"internal_panel": True}, "input": {"builtin_pad": True}},
+        }
+        undocked_sys = {
+            **screen(off_s=300, outputs=[{"name": "DSI-1", "display": "DSI-1", "modes": []}]),
+            "device": {"display": {"internal_panel": True}, "input": {"builtin_pad": True}},
+        }
+        # TV console sends no docked command to couchmix-input.
+        n = len(self.inp.sent)
+        c.on_system(screen(off_s=300))
+        self.assertEqual([m for m in self.inp.sent[n:] if m["cmd"] == "docked"], [])
+
+        # Handheld syncs docked=True / docked=False and resyncs on input reconnect.
+        c.on_system(docked_sys)
+        self.assertEqual(self.inp.last("docked"), {"cmd": "docked", "docked": True})
+        n = len(self.inp.sent)
+        c.on_system(docked_sys)
+        self.assertEqual([m for m in self.inp.sent[n:] if m["cmd"] == "docked"], [])
+        c.on_input_down()
+        c.on_input_up()
+        self.assertEqual(self.inp.last("docked"), {"cmd": "docked", "docked": True})
+        c.on_system(undocked_sys)
+        self.assertEqual(self.inp.last("docked"), {"cmd": "docked", "docked": False})
+        c.on_system(docked_sys)
+
+        # Screen turns off -> BT disconnects -> built-in pad reappears in couchmix-input's list:
+        # screen MUST stay off (no wake loop) and no built-in toast fires.
+        c.on_input({"event": "pads", "pads": [{"key": "aa:00", "slot": 0, "name": "Pro 1", "builtin": False}]})
+        c.toasts_said.clear()
+        self.advance(301)
+        self.assertEqual(c.sleep, "off")
+        c.on_input({"event": "pads", "pads": [
+            {"key": "odin", "slot": 0, "name": "AYN Odin3 Gamepad", "builtin": True},
+        ]})
+        self.assertEqual(c.sleep, "off")
+        self.assertEqual(c.toasts_said, [])
+        # A real button press on the built-in pad still wakes the screen.
+        c.on_input({"event": "press", "action": "confirm", "slot": 0, "key": "odin"})
+        self.assertEqual(c.sleep, "awake")
+
+        # Awake (past the sleep bounce-back window): connecting BT suppresses Odin ->
+        # only BT toast appears, no "Odin disconnected" toast.
+        self.advance(30)
+        c.toasts_said.clear()
+        c.on_input({"event": "pads", "pads": [{"key": "aa:00", "slot": 0, "name": "Pro 1", "builtin": False}]})
+        self.assertEqual(c.toasts_said, ["Pro 1 (player 1) connected."])
+        c.toasts_said.clear()
+        c.on_input({"event": "pads", "pads": [
+            {"key": "odin", "slot": 0, "name": "AYN Odin3 Gamepad", "builtin": True},
+        ]})
+        self.assertEqual(c.toasts_said, ["Pro 1 (player 1) disconnected."])
+
+    def test_paused_resume_from_standby_builtin_pad_sends_lead_key(self):
+        c = self.connect(state="paused")
+        docked_sys = {
+            **screen(off_s=0, outputs=[{"name": "HDMI-A-1", "display": "TV", "modes": []}]),
+            "device": {"display": {"internal_panel": True}, "input": {"builtin_pad": True}},
+        }
+        undocked_sys = {
+            **screen(off_s=0, outputs=[{"name": "DSI-1", "display": "DSI-1", "modes": []}]),
+            "device": {"display": {"internal_panel": True}, "input": {"builtin_pad": True}},
+        }
+        # 1. BT pad lost while docked -> Odin un-suppressed with slot=None -> reconnect screen offers Resume
+        # and pressing A on Odin sends resume(lead_key="odin").
+        c.on_system(docked_sys)
+        c.on_sup({"event": "state", "state": "paused", "game": "a1", "pause_reason": "pad_lost",
+                  "lost_pad": {"key": "aa:00", "slot": 0, "why": "removed"}})
+        c.on_input({"event": "pads", "pads": [
+            {"key": "odin", "slot": None, "name": "AYN Odin3 Gamepad", "builtin": True},
+        ]})
+        self.assertTrue(c.pairing_view()["ready"])
+        c.on_input({"event": "press", "action": "confirm", "slot": None, "key": "odin"})
+        self.assertEqual(self.sup.last("resume")["lead_key"], "odin")
+
+        # 2. Undocked paused solo game (BT still slot 0, Odin in standby slot=None):
+        # resuming from Home on Odin sends resume(lead_key="odin").
+        c.on_system(undocked_sys)
+        c.on_sup({"event": "state", "state": "running", "game": "a1"})
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_input({"event": "pads", "pads": [
+            {"key": "aa:00", "slot": 0, "name": "Pro 1", "builtin": False},
+            {"key": "odin", "slot": None, "name": "AYN Odin3 Gamepad", "builtin": True},
+        ]})
+        c.to_home()
+        n = len(self.sup.sent)
+        c.on_input({"event": "press", "action": "confirm", "slot": None, "key": "odin"})
+        resumes = [m for m in self.sup.sent[n:] if m["cmd"] == "resume"]
+        self.assertEqual(len(resumes), 1)
+        self.assertEqual(resumes[0].get("lead_key"), "odin")
+
+        # 3. And back: with Odin in slot 0, resuming from the BT pad it took over from sends the BT pad's key.
+        for sys_state, lead in ((undocked_sys, "aa:00"), (docked_sys, None)):
+            c.on_system(sys_state)
+            c.on_sup({"event": "state", "state": "running", "game": "a1"})
+            c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+            c.on_input({"event": "pads", "pads": [
+                {"key": "odin", "slot": 0, "name": "AYN Odin3 Gamepad", "builtin": True},
+                {"key": "aa:00", "slot": None, "name": "Pro 1", "builtin": False},
+            ]})
+            c.to_home()
+            c.on_input({"event": "press", "action": "confirm", "slot": None, "key": "aa:00"})
+            self.assertEqual(self.sup.last("resume").get("lead_key"), lead)
+
 
 if __name__ == "__main__":
     unittest.main()

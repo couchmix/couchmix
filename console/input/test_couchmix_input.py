@@ -534,6 +534,7 @@ class FakeSupervisor:
     def __init__(self, path, state="idle", slots=None):
         self.state, self.slots = state, dict(slots or {})
         self.later = None  # set_pads with later: the slots once the game ends
+        self.docked = False
         self.cmds = []
         self.pads_seen = []  # each pads_ready's [(slot, node, whether the node was there as it came)]
         self.conn = None
@@ -572,7 +573,9 @@ class FakeSupervisor:
         cmd = msg["cmd"]
         r = {"reply_to": cmd, "ok": True}
         if cmd == "status":
-            r.update(state=self.state, slots=self.slots, later_slots=self.later)
+            r.update(state=self.state, slots=self.slots, later_slots=self.later, docked=self.docked)
+        elif cmd == "set_docked":
+            self.docked = bool(msg.get("docked"))
         elif cmd == "set_pads" and msg.get("later"):
             self.later = {s: {"key": k, "connected": True} for s, k in msg["pads"].items()}
         elif cmd == "set_pads":
@@ -706,7 +709,7 @@ class ServiceTest(unittest.TestCase):
         pads = self.ui.events("pads")[-1]["pads"]
         self.assertEqual([(p["key"], p["slot"], p["has_home"], p["silent"]) for p in pads],
                          [("pad-a", 0, True, False), ("pad-b", 1, True, False)])
-        self.assertEqual(set(pads[0]), {"key", "slot", "name", "battery", "has_home", "silent", "layout"})
+        self.assertEqual(set(pads[0]), {"key", "slot", "name", "battery", "has_home", "silent", "layout", "builtin"})
         self.until(lambda: self.sup.slots.get("1", {}).get("key") == "pad-b")
         self.svc.pad_removed(10)
         self.until(lambda: "0" not in self.sup.slots)
@@ -1035,6 +1038,8 @@ class ServiceTest(unittest.TestCase):
         layouts = {p["key"]: p["layout"] for p in self.ui.events("pads")[-1]["pads"]}
         self.assertEqual(layouts, {"sdl-10": "nintendo", "sdl-11": "xbox",
                                    "sdl-12": "nintendo", "sdl-13": "nintendo"})
+        builtins = {p["key"]: p["builtin"] for p in self.ui.events("pads")[-1]["pads"]}
+        self.assertEqual(builtins, {"sdl-10": False, "sdl-11": False, "sdl-12": False, "sdl-13": True})
         for iid in (10, 11, 12, 13):
             for button in (0, 1, 2, 3):  # SDL's A, B, X, Y: bottom, right, left, top
                 sdl.tap(iid, button)
@@ -1817,6 +1822,572 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual(ci.is_bluetooth_node(node, root), want, node)
         self.assertIsNone(ci.is_bluetooth_node(None, root))
 
+    def test_is_builtin_node_and_pad_detection(self):
+        sys_root = os.path.join(self.tmp, "sys")
+        sys_input = os.path.join(sys_root, "class", "input")
+        udev_data = os.path.join(self.tmp, "udev-data")
+        os.makedirs(udev_data, exist_ok=True)
+
+        def make_node(node, major, minor, *, bustype="0003", udev_lines=()):
+            d = os.path.join(sys_input, node, "device", "id")
+            os.makedirs(d, exist_ok=True)
+            with open(os.path.join(sys_input, node, "dev"), "w") as f:
+                f.write(f"{major}:{minor}\n")
+            with open(os.path.join(d, "bustype"), "w") as f:
+                f.write(bustype + "\n")
+            if udev_lines is not None:
+                with open(os.path.join(udev_data, f"c{major}:{minor}"), "w") as f:
+                    f.write("\n".join(udev_lines) + "\n")
+
+        make_node("event1", 13, 65, udev_lines=("E:ID_INPUT_JOYSTICK=1", "E:COUCHMIX_BUILTIN_PAD=1"))
+        make_node("event2", 13, 66, udev_lines=("E:ID_INPUT_JOYSTICK=1",))
+        make_node("event3", 13, 67, bustype="0005", udev_lines=("E:COUCHMIX_BUILTIN_PAD=1",))
+        make_node("event4", 13, 68, udev_lines=None)
+        os.makedirs(os.path.join(sys_input, "event5"), exist_ok=True)
+        with open(os.path.join(sys_input, "event5", "dev"), "w") as f:
+            f.write("../bad:dev\n")
+
+        self.assertTrue(ci.is_builtin_node("event1", sys_input, udev_data))
+        self.assertFalse(ci.is_builtin_node("event2", sys_input, udev_data))
+        self.assertFalse(ci.is_builtin_node("event4", sys_input, udev_data))
+        self.assertFalse(ci.is_builtin_node("event5", sys_input, udev_data))
+        self.assertFalse(ci.is_builtin_node(None, sys_input, udev_data))
+
+        self.assertTrue(ci.is_builtin_pad(0x2020, 0x3001, "AYN Odin2 Gamepad"))
+        self.assertTrue(ci.is_builtin_pad(0x2020, 0x3001, "AYN Odin3 Gamepad"))
+        self.assertFalse(ci.is_builtin_pad(0x045E, 0x028E, "Xbox 360 Controller", "event2", sys_input, udev_data))
+        self.assertTrue(ci.is_builtin_pad(0x045E, 0x028E, "Handheld USB Pad", "event1", sys_input, udev_data))
+
+        # rescan tags udev-marked wired pads as builtin, but never Bluetooth pads.
+        self.args.sys = sys_root
+        self.args.udev_data = udev_data
+        sdl = self.svc.sdl = FakeSDL()
+        self.start()
+        sdl.plug(0, 10, "Handheld USB Pad", node="event1", ctype=1, vendor=0x045E, product=0x028E)
+        sdl.plug(1, 11, "USB Controller", node="event2", ctype=1, vendor=0x045E, product=0x028E)
+        sdl.plug(2, 12, "AYN Odin3 Gamepad", node="event3", ctype=0, vendor=0x2020, product=0x3001)
+        self.svc.pump(time.monotonic())
+        self.until(lambda: len(self.ui.events("pads")[-1]["pads"]) == 3)
+        by_name = {p["name"]: p["builtin"] for p in self.ui.events("pads")[-1]["pads"]}
+        self.assertEqual(by_name, {"Handheld USB Pad": True, "USB Controller": False, "AYN Odin3 Gamepad": False})
+
+    def test_pad_idle_skips_sole_in_game_pad_when_unassigned_builtin_spare_exists(self):
+        self.args.pad_idle_timeout = 10.0
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", None, "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        bt1 = ci.Pad(11, None, "bt-1", None, "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt2 = ci.Pad(12, None, "bt-2", None, "Pro Controller", 8, True, "nintendo")
+        bt2.wireless = True
+        for p in (builtin, bt1, bt2):
+            self.svc.pad_added(p)
+
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s1",
+            "assigned_slots": {"0": "bt-1"}, "waiting_keys": ["builtin-pad", "bt-2"],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+
+        now = time.monotonic()
+        for p in (builtin, bt1, bt2):
+            p.last_active = now - 30.0
+        self.svc.check_idle(now)
+        self.until(lambda: self.ui.events("pad_idle"))
+        # Unassigned wireless spare bt-2 times out, while sole in-game pad bt-1 and builtin do not.
+        self.assertEqual([e["key"] for e in self.ui.events("pad_idle")], ["bt-2"])
+        self.assertFalse(bt1.idle)
+        self.assertFalse(builtin.idle)
+        self.assertTrue(bt2.idle)
+
+    def test_docked_builtin_spare_is_held_silently_while_new_bt_pad_triggers_join(self):
+        made, _ = self.clones()
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", "event0", "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        bt1 = ci.Pad(11, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        self.svc.pad_added(builtin)
+        self.svc.pad_added(bt1)
+        self.assertEqual(self.svc.slots.wire(), {"0": "builtin-pad", "1": "bt-1"})
+
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s2",
+            "assigned_slots": {"0": "bt-1"}, "waiting_keys": ["builtin-pad"],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertEqual(made, [("made", 0, "event1"), ("published", 0)])
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+
+        # A brand-new BT controller connecting mid-game still prompts to join.
+        bt2 = ci.Pad(12, None, "bt-2", "event2", "Pro Controller", 8, True, "nintendo")
+        bt2.wireless = True
+        self.svc.pad_added(bt2)
+        self.until(lambda: self.sup.sent("pad_join_pending"))
+        self.assertEqual([m["key"] for m in self.sup.sent("pad_join_pending")], ["bt-2"])
+
+        # After exit, bt-1 keeps slot 0 and the built-in pad takes slot 1.
+        self.sup.set_state("idle")
+        self.until(lambda: self.svc.state == "idle")
+        self.assertEqual(self.svc.slots.wire(), {"0": "bt-1", "1": "builtin-pad", "2": "bt-2"})
+
+    def test_docked_suppresses_builtin_pad_when_external_present_and_compacts_slots(self):
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", None, "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        bt1 = ci.Pad(11, None, "bt-1", None, "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt2 = ci.Pad(12, None, "bt-2", None, "DualSense", 8, True, "playstation")
+        bt2.wireless = True
+
+        # Docked with ONLY built-in pad: stays active in slot 0 (display glasses / pairing fallback).
+        self.svc.pad_added(builtin)
+        self.assertEqual(self.ask(cmd="docked", docked=True), {"reply_to": "docked", "ok": True, "docked": True})
+        self.until(lambda: self.sup.sent("set_docked") and self.sup.docked is True)
+        self.assertEqual(self.svc.slots.wire(), {"0": "builtin-pad"})
+        self.assertEqual([p["key"] for p in self.svc.pad_list()], ["builtin-pad"])
+
+        # Hold a button on the built-in pad, then connect bt-1 while docked:
+        # built-in emits its release, suppresses cleanly, and bt-1 compacts to slot 0.
+        self.svc.emit(self.svc.actions.button(10, "confirm", True, time.monotonic()))
+        self.until(lambda: any(e.get("action") == "confirm" for e in self.ui.events("press")))
+        self.svc.pad_added(bt1)
+        self.until(lambda: [p["key"] for p in self.ui.events("pads")[-1]["pads"]] == ["bt-1"])
+        self.assertEqual(self.svc.slots.wire(), {"0": "bt-1"})
+        self.assertEqual(self.svc.pad_list()[0]["slot"], 0)
+        self.assertIn("builtin-pad", self.svc.suppressed)
+        self.assertTrue(any(e.get("key") == "builtin-pad" and e.get("action") == "confirm"
+                            for e in self.ui.events("release")))
+        # Suppressed built-in pad cannot be tested and its presses/Home are ignored.
+        self.assertFalse(self.ask(cmd="test_pad", key="builtin-pad")["ok"])
+        presses_before = len(self.ui.events("press"))
+        self.svc.emit(self.svc.actions.button(10, "confirm", True, time.monotonic()))
+        self.svc.emit(self.svc.actions.button(10, "home", True, time.monotonic()))
+        self.svc.step(0.02)
+        self.assertEqual(len(self.ui.events("press")), presses_before)
+
+        # Client disconnect does NOT clear docked physical state.
+        self.ui.sock.close()
+        self.ui = None
+        self.until(lambda: not self.svc.clients)
+        self.assertTrue(self.svc.docked)
+        self.assertIn("builtin-pad", self.svc.suppressed)
+        self.ui = UI(self.args.listen)
+        self.until(lambda: self.ui.events("pads"))
+        self.assertEqual([p["key"] for p in self.ui.events("pads")[-1]["pads"]], ["bt-1"])
+
+        # Undocking restores built-in pad in slot 1; re-docking with 2 BT pads compacts both to 0 and 1.
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.until(lambda: [p["key"] for p in self.ui.events("pads")[-1]["pads"]] == ["bt-1", "builtin-pad"])
+        self.svc.pad_added(bt2)
+        self.svc.command({"cmd": "set_slots", "slots": {"0": "builtin-pad", "1": "bt-1", "2": "bt-2"}})
+        self.assertEqual(self.svc.slots.wire(), {"0": "builtin-pad", "1": "bt-1", "2": "bt-2"})
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.assertEqual(self.svc.slots.wire(), {"0": "bt-1", "1": "bt-2"})
+        self.assertEqual([(p["key"], p["slot"]) for p in self.svc.pad_list()], [("bt-1", 0), ("bt-2", 1)])
+
+        # Dropping all external pads while docked restores the built-in pad in slot 0.
+        self.svc.pad_removed(11)
+        self.svc.pad_removed(12)
+        self.assertEqual(self.svc.slots.wire(), {"0": "builtin-pad"})
+        self.assertEqual([(p["key"], p["slot"]) for p in self.svc.pad_list()], [("builtin-pad", 0)])
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+
+    def test_docked_mid_game_handover_when_builtin_is_p1_and_2p_coop_protection(self):
+        made, _ = self.clones()
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", "event0", "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        builtin.identity = {"vendor": "2020", "product": "3001"}
+        bt1 = ci.Pad(11, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt1.identity = {"vendor": "057e", "product": "2009"}
+        bt2 = ci.Pad(12, None, "bt-2", "event2", "DualSense", 8, True, "playstation")
+        bt2.wireless = True
+        bt2.identity = {"vendor": "054c", "product": "0ce6"}
+
+        # Start undocked solo multi-profile game with Odin as P1.
+        self.svc.pad_added(builtin)
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-dock",
+            "assigned_slots": {"0": "builtin-pad"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+
+        # Dock without any BT pad yet: Odin stays active as P1.
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+        self.assertEqual(self.svc.game_slots, {0: {"key": "builtin-pad", "connected": True}})
+
+        # Turn on BT1 while docked: BT1 seamlessly takes over slot 0, Odin suppresses, no join prompt.
+        made.clear()
+        self.svc.pad_added(bt1)
+        self.until(lambda: self.sup.sent("slot_handover"))
+        ho = self.sup.sent("slot_handover")[-1]
+        self.assertEqual((ho["slot"], ho["key"], ho["old_key"], ho["reason"], ho["old_suppressed"], ho["recreated"]),
+                         (0, "bt-1", "builtin-pad", "dock_handover", True, True))
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.assertEqual(self.svc.game_slots, {0: {"key": "bt-1", "connected": True}})
+        self.assertIn("builtin-pad", self.svc.suppressed)
+        self.assertIn(("made", 0, "event1"), made)
+        self.assertEqual([p["key"] for p in self.svc.pad_list()], ["bt-1"])
+
+        # End game, undock, start 2P co-op (Odin = P1, BT1 = P2): docking must NOT evict Odin.
+        self.sup.set_state("idle")
+        self.until(lambda: self.svc.state == "idle")
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-2p",
+            "assigned_slots": {"0": "builtin-pad", "1": "bt-1"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.game_slot("builtin-pad") == 0)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        ho_before = len(self.sup.sent("slot_handover"))
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+        self.assertEqual(len(self.sup.sent("slot_handover")), ho_before)
+
+        # If 2P co-op ends while still docked with Odin never replaced, Odin suppresses and BT1 compacts to slot 0.
+        self.sup.set_state("idle")
+        self.until(lambda: self.svc.state == "idle")
+        self.assertEqual(self.svc.slots.wire(), {"0": "bt-1"})
+        self.assertIn("builtin-pad", self.svc.suppressed)
+
+        # Start 2P co-op again undocked (Odin = P1, BT1 = P2), dock, then connect free BT2:
+        # BT2 takes over P1 from docked Odin, keeping BT1 in P2.
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-2p-b",
+            "assigned_slots": {"0": "builtin-pad", "1": "bt-1"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.game_slot("builtin-pad") == 0)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+        ho_before = len(self.sup.sent("slot_handover"))
+        self.svc.pad_added(bt2)
+        self.until(lambda: len(self.sup.sent("slot_handover")) == ho_before + 1)
+        ho2 = self.sup.sent("slot_handover")[-1]
+        self.assertEqual((ho2["key"], ho2["old_key"], ho2["old_suppressed"]), ("bt-2", "builtin-pad", True))
+        self.assertEqual(self.svc.game_slots[0]["key"], "bt-2")
+        self.assertEqual(self.svc.game_slots[1]["key"], "bt-1")
+        self.assertIn("builtin-pad", self.svc.suppressed)
+
+    def test_undocked_mid_game_standby_first_press_handover_and_redock_roundtrip(self):
+        made, _ = self.clones()
+        self.args.pad_idle_timeout = 10.0
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", "event0", "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        builtin.identity = {"vendor": "2020", "product": "3001"}
+        bt1 = ci.Pad(11, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt1.identity = {"vendor": "057e", "product": "2009"}
+        bt2 = ci.Pad(12, None, "bt-2", "event2", "DualSense", 8, True, "playstation")
+        bt2.wireless = True
+        bt2.identity = {"vendor": "054c", "product": "0ce6"}
+
+        # Start solo docked game (BT1 = P1, Odin suppressed).
+        self.svc.pad_added(builtin)
+        self.svc.pad_added(bt1)
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-undock",
+            "assigned_slots": {"0": "bt-1"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+
+        # Undock while BT1 is still on: Odin enters standby (no join prompt yet, BT1 stays P1).
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+        self.assertIn("builtin-pad", self.svc.standby_builtin)
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.assertEqual(self.svc.game_slots, {0: {"key": "bt-1", "connected": True}})
+
+        # Home on standby Odin pauses without hijacking P1 yet.
+        self.tap(10, "home")
+        self.until(lambda: self.svc.state == "paused")
+        self.assertEqual(self.svc.game_slots[0]["key"], "bt-1")
+        self.assertEqual(self.sup.sent("slot_handover"), [])
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+
+        # First gameplay button press on undocked Odin takes over P1; BT1 becomes a silent spare.
+        made.clear()
+        self.tap(10, "confirm")
+        self.until(lambda: self.sup.sent("slot_handover"))
+        ho = self.sup.sent("slot_handover")[-1]
+        self.assertEqual((ho["slot"], ho["key"], ho["old_key"], ho["reason"], ho["old_suppressed"], ho["recreated"]),
+                         (0, "builtin-pad", "bt-1", "undock_press", False, True))
+        self.assertEqual(self.svc.game_slots, {0: {"key": "builtin-pad", "connected": True}})
+        self.assertNotIn("builtin-pad", self.svc.standby_builtin)
+        self.assertIn("bt-1", self.svc.pending_pads)
+        self.assertIn(("made", 0, "event0"), made)
+
+        # Re-docking while BT1 is still connected hands P1 cleanly back to BT1 and suppresses Odin!
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.until(lambda: len(self.sup.sent("slot_handover")) == 2)
+        ho2 = self.sup.sent("slot_handover")[-1]
+        self.assertEqual((ho2["key"], ho2["old_key"], ho2["reason"], ho2["old_suppressed"]),
+                         ("bt-1", "builtin-pad", "dock_handover", True))
+        self.assertIn("builtin-pad", self.svc.suppressed)
+        self.assertNotIn("bt-1", self.svc.pending_pads)
+
+        # Undock again, take P1 on Odin, then let displaced BT1 disconnect: NO pad_lost!
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.tap(10, "confirm")
+        self.until(lambda: len(self.sup.sent("slot_handover")) == 3)
+        self.svc.pad_removed(11)
+        self.until(lambda: self.sup.sent("pad_join_cancelled"))
+        self.assertEqual(self.sup.sent("pad_lost"), [])
+
+        # Multiplayer undock (2 BT pads): undocking stays quiet; pressing A on Odin joins as P3, doesn't steal P1.
+        self.sup.set_state("idle")
+        self.until(lambda: self.svc.state == "idle")
+        bt1_new = ci.Pad(13, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1_new.wireless = True
+        self.svc.pad_added(bt1_new)
+        self.svc.pad_added(bt2)
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-mp",
+            "assigned_slots": {"0": "bt-1", "1": "bt-2"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.assertIn("builtin-pad", self.svc.standby_builtin)
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.tap(10, "confirm")
+        self.until(lambda: self.sup.sent("pad_join_pending"))
+        self.assertEqual(self.sup.sent("pad_join_pending")[-1]["key"], "builtin-pad")
+        self.assertEqual(self.svc.game_slots[0]["key"], "bt-1")
+
+    def test_paused_takeover_for_bt_loss_silence_and_undocked_solo_resume(self):
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", "event0", "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        builtin.identity = {"vendor": "2020", "product": "3001"}
+        bt1 = ci.Pad(11, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt1.identity = {"vendor": "057e", "product": "2009"}
+        self.svc.pad_added(builtin)
+        self.svc.pad_added(bt1)
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-fb",
+            "assigned_slots": {"0": "bt-1"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+
+        # 1. BT1 goes silent while docked -> supervisor pauses -> Odin un-suppresses into standby ->
+        # resume_takeover succeeds even while BT1's kernel device is still present (silent).
+        self.svc.watch.lost.add("bt-1")
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        self.assertNotIn("builtin-pad", self.svc.suppressed)
+        self.assertIn("builtin-pad", self.svc.standby_builtin)
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.sup.send({"event": "resume_takeover", "key": "builtin-pad", "token": "t-silent",
+                       "pad_session": "s-fb", "guest_slots": []})
+        self.until(lambda: self.sup.sent("takeover_done"))
+        done = self.sup.sent("takeover_done")[-1]
+        self.assertTrue(done["swapped"])
+        self.assertEqual(done["key"], "builtin-pad")
+        self.assertTrue(done["old_connected"])
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+        # Returning to running while BT1 is still silent keeps Odin as P1 (does not hand back to dead BT1).
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+        # Once BT1 comes back while still docked, BT1 smoothly takes P1 back!
+        self.svc.watch.lost.discard("bt-1")
+        self.svc.sync_suppressed()
+        self.until(lambda: self.sup.sent("slot_handover"))
+        self.assertEqual(self.svc.game_slots[0]["key"], "bt-1")
+        self.assertIn("builtin-pad", self.svc.suppressed)
+
+        # 2. Undocked solo game paused while BT1 is still connected: resuming from standby Odin takes P1!
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        self.assertIn("builtin-pad", self.svc.standby_builtin)
+        self.sup.send({"event": "resume_takeover", "key": "builtin-pad", "token": "t-undock",
+                       "pad_session": "s-fb", "guest_slots": []})
+        self.until(lambda: len(self.sup.sent("takeover_done")) == 2)
+        done2 = self.sup.sent("takeover_done")[-1]
+        self.assertTrue(done2["swapped"])
+        self.assertTrue(done2["old_connected"])
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+        self.assertIn("bt-1", self.svc.pending_pads)
+
+        # 3. Docked BT disconnects completely while running: pad_lost fires, Odin enters standby (no pad_join_pending).
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.until(lambda: self.svc.game_slots[0]["key"] == "bt-1")
+        self.svc.pad_removed(11)
+        self.until(lambda: self.sup.sent("pad_lost"))
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.assertIn("builtin-pad", self.svc.standby_builtin)
+        self.sup.set_state("paused")
+        self.until(lambda: self.svc.state == "paused")
+        self.sup.send({"event": "resume_takeover", "key": "builtin-pad", "token": "t-gone",
+                       "pad_session": "s-fb", "guest_slots": []})
+        self.until(lambda: len(self.sup.sent("takeover_done")) == 3)
+        self.assertTrue(self.sup.sent("takeover_done")[-1]["swapped"])
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+
+    def test_undocked_solo_resume_hands_player_1_back_to_the_external_pad(self):
+        self.clones()
+        self.start()
+        builtin = ci.Pad(10, None, "builtin-pad", "event0", "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        builtin.identity = {"vendor": "2020", "product": "3001"}
+        bt1 = ci.Pad(11, None, "bt-1", "event1", "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        bt1.identity = {"vendor": "057e", "product": "2009"}
+        self.svc.pad_added(builtin)
+        self.svc.pad_added(bt1)
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.sup.send({
+            "event": "state", "state": "launching",
+            "gate_new_pads": True, "max_players": 4, "pad_session": "s-back",
+            "assigned_slots": {"0": "bt-1"}, "waiting_keys": [],
+        })
+        self.until(lambda: self.svc.state == "launching" and self.svc.gate_new_pads)
+        self.sup.set_state("running")
+        self.until(lambda: self.svc.state == "running")
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.tap(10, "confirm")
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+
+        # Presses in the game don't: the pad could be in a bag.
+        self.tap(11, "confirm")
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+
+        def resume(key, n):
+            self.sup.set_state("paused")
+            self.until(lambda: self.svc.state == "paused")
+            self.sup.send({"event": "resume_takeover", "key": key, "token": f"t{n}",
+                           "pad_session": "s-back", "guest_slots": []})
+            self.until(lambda: len(self.sup.sent("takeover_done")) == n)
+            self.sup.set_state("running")
+            self.until(lambda: self.svc.state == "running")
+            return self.sup.sent("takeover_done")[-1]
+
+        # Off and on again meanwhile, it can still take Player 1 back.
+        self.svc.pad_removed(11)
+        self.svc.pad_added(bt1)
+        done = resume("bt-1", 1)
+        self.assertEqual((done["swapped"], done["key"], done["old_key"], done["old_connected"]),
+                         (True, "bt-1", "builtin-pad", True))
+        self.assertEqual(self.svc.game_slots, {0: {"key": "bt-1", "connected": True}})
+        self.assertIn(0, self.svc.virtual)
+
+        # The built-in pad is ready to take over again, by a press or by Resume.
+        self.tap(10, "confirm")
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+        self.assertTrue(resume("bt-1", 2)["swapped"])
+        self.assertTrue(resume("builtin-pad", 3)["swapped"])
+        self.assertTrue(resume("bt-1", 4)["swapped"])
+
+        # A pad nobody took Player 1 from doesn't get it by resuming.
+        bt2 = ci.Pad(12, None, "bt-2", "event2", "DualSense", 8, True, "playstation")
+        bt2.wireless = True
+        self.tap(10, "confirm")
+        self.svc.pad_added(bt2)
+        self.assertFalse(resume("bt-2", 5)["swapped"])
+        self.assertEqual(self.svc.game_slots[0]["key"], "builtin-pad")
+
+    def test_resume_takeover_keeps_a_clone_for_a_silent_player_1(self):
+        pads = {}
+        for multi in (True, False):
+            with self.subTest(multi_profile=multi):
+                if multi:
+                    self.clones()
+                    self.start()
+                    for iid, key, vendor in ((11, "bt-1", "057e"), (12, "bt-2", "054c")):
+                        pads[key] = ci.Pad(iid, None, key, f"event{iid}", key, 8, True, "nintendo")
+                        pads[key].wireless = True
+                        pads[key].identity = {"vendor": vendor, "product": "2009"}
+                        self.svc.pad_added(pads[key])
+                    game = {"gate_new_pads": True, "max_players": 4, "pad_session": "s-quiet",
+                            "assigned_slots": {"0": "bt-1", "1": "bt-2"}, "waiting_keys": []}
+                else:
+                    self.sup.set_state("idle")
+                    self.until(lambda: self.svc.state == "idle")
+                    game = {"slots": {"0": {"key": "bt-1", "connected": True},
+                                      "1": {"key": "bt-2", "connected": True}}}
+                self.sup.send({"event": "state", "state": "launching", **game})
+                self.until(lambda: self.svc.state == "launching")
+                self.assertEqual(self.svc.game_slots[0]["key"], "bt-1")
+                self.svc.watch.lost.add("bt-1")
+                self.sup.set_state("paused")
+                self.until(lambda: self.svc.state == "paused")
+                n = len(self.sup.sent("takeover_done"))
+                self.sup.send({"event": "resume_takeover", "key": "bt-2", "token": "t-quiet",
+                               "pad_session": "s-quiet", "guest_slots": [1]})
+                self.until(lambda: len(self.sup.sent("takeover_done")) > n)
+                self.assertTrue(self.sup.sent("takeover_done")[-1]["swapped"])
+                # bt-1 was only quiet. When it's back it's player 2, with a clone of its own.
+                self.svc.watch.lost.discard("bt-1")
+                self.assertEqual([self.svc.game_slots[s]["key"] for s in (0, 1)], ["bt-2", "bt-1"])
+                self.assertEqual({s: v.source for s, v in self.svc.virtual.items()}, {0: "event12", 1: "event11"})
+
+    def test_input_restart_mid_game_restores_docked_without_spurious_join(self):
+        # Supervisor already holds docked=True and an active solo multi-profile session for bt-1.
+        self.sup = FakeSupervisor(self.sup_path, state="running")
+        self.sup.docked = True
+        orig_handle = self.sup.handle
+
+        def handle_with_session(msg):
+            if msg["cmd"] == "status":
+                with self.sup.lock:
+                    self.sup.cmds.append(msg)
+                self.sup.send({
+                    "reply_to": "status", "ok": True, "state": "running", "docked": True,
+                    "gate_new_pads": True, "max_players": 4, "pad_session": "s-restart",
+                    "assigned_slots": {"0": "bt-1"}, "waiting_keys": [], "slots": {}, "later_slots": None,
+                })
+                return
+            orig_handle(msg)
+
+        self.sup.handle = handle_with_session
+        builtin = ci.Pad(10, None, "builtin-pad", None, "AYN Odin3 Gamepad", 8, True, "nintendo")
+        builtin.builtin = True
+        bt1 = ci.Pad(11, None, "bt-1", None, "Pro Controller", 8, True, "nintendo")
+        bt1.wireless = True
+        self.svc.pad_added(builtin)
+        self.svc.pad_added(bt1)
+        self.until(lambda: self.svc.state == "running" and self.svc.synced)
+        self.assertTrue(self.svc.docked)
+        self.assertIn("builtin-pad", self.svc.suppressed)
+        self.assertEqual(self.sup.sent("pad_join_pending"), [])
+        self.assertEqual([p["key"] for p in self.svc.pad_list()], ["bt-1"])
+
     def test_activity_tracking_ignores_drift_and_resets_on_real_input(self):
         p = ci.Pad(10, None, "pad-a", None, "Pro Controller", 8, True, "nintendo")
         t0 = p.last_active = 100.0
@@ -1906,6 +2477,30 @@ class ServiceTest(unittest.TestCase):
         self.svc.held_checked -= ci.HELD_EVERY_S
         self.ask(cmd="status")
         self.until(lambda: self.ui.events("game_activity"))
+
+    def test_a_docked_built_in_pad_that_is_off_is_not_play(self):
+        self.start(state="running")
+        self.add_pad(10, "built-in")
+        built_in, = self.svc.pads.values()
+        built_in.builtin = True
+        self.svc.pad_moved(built_in, axis=0, value=32767)  # pressed against something in the dock
+        self.until(lambda: self.ui.events("game_activity"))
+        self.assertTrue(self.ask(cmd="docked", docked=True)["ok"])
+        self.add_pad(11, "second")
+        self.assertEqual(self.svc.suppressed, {built_in.key})
+        built_in.down = {0}
+
+        def activity():
+            seen = len(self.ui.events("game_activity"))
+            self.svc.game_activity_at = -ci.GAME_ACTIVITY_S
+            self.svc.check_held(time.monotonic())
+            self.ask(cmd="status")
+            return len(self.ui.events("game_activity")) - seen
+
+        self.assertEqual(activity(), 0)
+        built_in.down = set()
+        self.assertTrue(self.ask(cmd="docked", docked=False)["ok"])
+        self.assertEqual(activity(), 0, "where its stick was before isn't where it is now")
 
     def test_pad_idle_skips_wired_and_sole_running_pad_and_suppresses_spare_pad_lost(self):
         self.args.pad_idle_timeout = 10.0

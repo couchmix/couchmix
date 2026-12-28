@@ -422,6 +422,90 @@ class Sessions(SessionBase):
         self.assertEqual(self.ok("status")["slots"],
                          {"0": {"key": "pad-A", "connected": True}, "1": {"key": "pad-B", "connected": True}})
 
+    def test_set_docked_and_slot_handover_across_multi_profile_and_regular_games(self):
+        # set_docked persists across status calls and validates boolean type.
+        self.assertFalse(self.ok("status")["docked"])
+        self.assertFalse(self.c.call("set_docked", docked="yes")["ok"])
+        self.ok("set_docked", docked=True)
+        self.assertTrue(self.ok("status")["docked"])
+        self.ok("set_docked", docked=False)
+        self.assertFalse(self.ok("status")["docked"])
+
+        # Multi-profile (2 profiles): live dock handover replaces Odin with BT1 keeping P1's profile,
+        # and undock handover puts BT1 into silent unassigned spares (no join overlay, no pad_lost).
+        pads = self.sup.client()
+        pads.call("status", makes_pads=True)
+        self.ok("add_profile", name="Leo")
+        self.ok("set_pads", pads={"0": "odin"})
+        mark = self.c.mark()
+        self.c.sock.sendall(json.dumps({"cmd": "launch", "id": self.game_id,
+                                        "players": [dict(slot=0, key="odin", profile="default")],
+                                        "spare_keys": []}).encode() + b"\n")
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        pad_session = self.ok("status")["pad_session"]
+
+        # Dock handover: Odin -> BT1, Odin suppressed (not added to unassigned).
+        self.assertTrue(pads.call("slot_handover", slot=0, key="bt-1", old_key="odin",
+                                  reason="dock_handover", old_suppressed=True,
+                                  pad_session=pad_session, recreated=False)["ok"])
+        st = self.ok("status")
+        self.assertEqual(st["session_players"], [dict(slot=0, key="bt-1", profile="default")])
+        self.assertEqual(st["unassigned_pads"], [])
+        self.assertEqual(st["pending_pads"], [])
+
+        # Undock press handover: BT1 -> Odin, BT1 kept silently in unassigned_pads.
+        self.assertTrue(pads.call("slot_handover", slot=0, key="odin", old_key="bt-1",
+                                  reason="undock_press", old_suppressed=False,
+                                  old_name="Pro Controller", old_layout="nintendo",
+                                  pad_session=pad_session, recreated=False)["ok"])
+        st = self.ok("status")
+        self.assertEqual(st["session_players"], [dict(slot=0, key="odin", profile="default")])
+        self.assertEqual(st["pending_pads"], [])
+        self.assertEqual([p["key"] for p in st["unassigned_pads"]], ["bt-1"])
+        # Losing the displaced BT1 does not pause the game.
+        self.assertFalse(pads.call("pad_lost", key="bt-1", why="removed")["paused"])
+        self.assertEqual(self.ok("status")["state"], "running")
+
+        # Paused resume_takeover with old_connected=True keeps displaced pad silently unassigned.
+        self.ok("home")
+        rmark = self.c.mark()
+        pmark = pads.mark()
+        resumer = self.sup.client()
+        m1 = resumer.mark()
+        resumer.sock.sendall(json.dumps({"cmd": "resume", "lead_key": "bt-1"}).encode() + b"\n")
+        ev = pads.wait_event("resume_takeover", pmark, key="bt-1")
+        self.assertIsNotNone(ev)
+        self.assertTrue(pads.call("takeover_done", token=ev["token"], swapped=True, slot=0,
+                                  key="bt-1", old_key="odin", old_connected=True,
+                                  old_name="AYN Odin3 Gamepad", old_layout="nintendo",
+                                  recreated=False)["ok"])
+        self.assertTrue(resumer.wait(lambda m: m.get("reply_to") == "resume", since=m1)["ok"])
+        self.assertIsNotNone(self.c.wait_event("state", rmark, state="running"))
+        st = self.ok("status")
+        self.assertEqual(st["session_players"], [dict(slot=0, key="bt-1", profile="default")])
+        self.assertEqual([p["key"] for p in st["unassigned_pads"]], ["odin"])
+        self.ok("quit")
+        self.ended(rmark)
+
+        # Regular (non-multi-profile) game: slot_handover updates supervisor slots and clears lost_pad.
+        regular = self.install(slug="handover-reg", manifest={"players": 2, "multi_profile": False})
+        self.ok("set_pads", pads={"0": "odin"})
+        mark = self.c.mark()
+        self.c.sock.sendall(json.dumps({"cmd": "launch", "id": regular}).encode() + b"\n")
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="launching"))
+        pads.call("pads_ready", pads=[])
+        self.assertIsNotNone(self.c.wait_event("state", mark, state="running"))
+        self.assertTrue(pads.call("slot_handover", slot=0, key="bt-1", old_key="odin",
+                                  reason="dock_handover", old_suppressed=True, recreated=False)["ok"])
+        self.assertEqual(self.ok("status")["slots"], {"0": {"key": "bt-1", "connected": True}})
+        # Losing the replaced Odin key does not pause the regular game.
+        self.assertFalse(pads.call("pad_lost", key="odin", why="removed")["paused"])
+        self.assertEqual(self.ok("status")["state"], "running")
+        self.ok("quit")
+        self.ended(mark)
+
 
 class Sandbox(SessionBase):
     runner = "bwrap"

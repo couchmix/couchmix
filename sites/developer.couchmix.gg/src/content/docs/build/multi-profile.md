@@ -28,7 +28,9 @@ controllers. For a web game, replace `exec` with `"entry": "index.html"`.
 }
 ```
 
-With one controller connected, **Play** starts the game with the active
+With one controller connected (or one external controller on a docked
+handheld, where the built-in gamepad is suppressed while an external
+controller is connected), **Play** starts the game with the active
 console profile, or as a Guest if the console is set to **Guest**. With
 several controllers and several profiles, **Play** opens **Who’s
 playing?** Press **A** on each participating controller to choose an

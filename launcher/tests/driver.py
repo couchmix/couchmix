@@ -49,12 +49,12 @@ class Driver:
            "has_home": True, "silent": False}
     shots = os.environ.get("COUCHMIX_SCREENS")
 
-    def launcher(self, bt_socket=None, system_socket=None, state=None, before_show=None, power=False):
+    def launcher(self, bt_socket=None, system_socket=None, input_socket=None, state=None, before_show=None, power=False):
         """before_show: called with the backend once it's built, before
         the window is shown (so before its first expose). power: watch the
         power button as the real launcher does (patch backend.PowerButton)."""
         args = types.SimpleNamespace(
-            socket=self.sock, input_socket=os.path.join(self.tmp, "no-input.sock"),
+            socket=self.sock, input_socket=input_socket or os.path.join(self.tmp, "no-input.sock"),
             bt_socket=bt_socket or os.path.join(self.tmp, "no-bt.sock"), results=self.tmp,
             system_socket=system_socket or os.path.join(self.tmp, "no-system.sock"), state=state, boot_mark=None)
         del WARNINGS[:]
@@ -68,7 +68,8 @@ class Driver:
         self.view.show()
         self.la = self.backend.console
         self.addCleanup(self.close_launcher, self.backend, self.view)
-        self.input({"event": "pads", "pads": [dict(self.PAD)]})
+        if input_socket is None:
+            self.input({"event": "pads", "pads": [dict(self.PAD)]})
         return self.la
 
     def close_launcher(self, backend=None, view=None):

@@ -577,6 +577,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         # couchmix-input.
         self.pads = []
         self.pads_seen = False  # the first list after a (re)connect isn't news
+        self.docked_sent = None  # last docked bool sent to couchmix-input
         self.window_focused = None
         self.pads_at = None  # time of couchmix-input's latest pad list
         self.pads_state = "idle"  # and the state it numbers them for
@@ -1232,12 +1233,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             self.inp.send(cmd="screen", asleep=True)
         if self.screen == "wifipass" or self.pin:
             self.inp.send(cmd="quiet", on=True)
+        self.sync_docked(force=True)
         if self.state == "running":
             self.check_sleep()
 
     def on_input_down(self):
         self.pads = []
         self.pads_at = None
+        self.docked_sent = None
         self.refresh_players()
         self.pads_seen = False
         self.no_pad_at = None  # not known: no pad is gone
@@ -1321,7 +1324,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
                 self.sleep_disconnected.pop(kl, None)
                 self.no_auto_disconnect.add(kl)
                 self.log("pad_disconnect_bounced", key=key, sleep=self.sleep)
-            else:
+            elif cur[key].get("builtin") is not True:
                 wake_added.append(key)
         if wake_added:
             # A sleeping pad comes back with a press that doesn't reach us as
@@ -1335,7 +1338,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         for key, p in before.items():
             if key not in cur:
                 quiet = self.quiet_disconnects.pop(key.lower(), None) is not None
-                if self.sleep == "off" or quiet:
+                if self.sleep == "off" or quiet or p.get("builtin") is True:
                     continue
                 self.pad_notice(p, "disconnected")
 
@@ -1553,9 +1556,14 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         self.resume_pending = True
         self.sync_pairing()
         extra = {}
-        if self.press_key and not any(slot_of(p.get("slot")) == 0 and not p.get("silent") for p in self.pads):
+        if self.press_key:
             pad = self.pad_by_key(self.press_key)
-            if pad and pad.get("slot") != 0:
+            slot0 = next((p for p in self.pads if slot_of(p.get("slot")) == 0 and not p.get("silent")), None)
+            # Undocked, Player 1 can move between the built-in pad and
+            # another one. couchmix-input decides if this resume does that.
+            if pad and pad.get("slot") != 0 and (
+                    not slot0 or (pad.get("slot") is None and not self.is_docked()
+                                  and True in (pad.get("builtin"), slot0.get("builtin")))):
                 extra["lead_key"] = pad["key"]
         if not self.sup.send(cmd="resume", t=self.clock(), **extra):
             self.resume_pending = False
@@ -2728,8 +2736,11 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         """Use actual input devices, not a successful Bluetooth bond. A
         pending controller gets the normal player picker before thawing."""
         pending = self.session_state.get("pending", ())
+        slot0_lost = self.lost_pad is not None and slot_of(self.lost_pad.get("slot")) in (None, 0)
         return not self.resume_locked and any(
-            not p.get("silent") and (slot_of(p.get("slot")) is not None or p["key"] in pending)
+            not p.get("silent") and (slot_of(p.get("slot")) is not None
+                                     or p["key"] in pending
+                                     or (slot0_lost and p.get("builtin") is True))
             for p in self.pads)
 
     def lost_pad_present(self, *, allow_silent=False):
@@ -4454,6 +4465,21 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         couchmix-system couldn't read the outputs: it lists none then."""
         return bool((self.sys.get("device") or {}).get("internal_panel") and self.output()) and not self.is_docked()
 
+    def sync_docked(self, *, force=False):
+        """Tell couchmix-input when a handheld is docked to an external display.
+        The display alone, not self.docked: its controls are due back at once."""
+        dev = self.sys.get("device") or {}
+        if not dev.get("internal_panel"):
+            if self.docked_sent:
+                if self.inp.send(cmd="docked", docked=False):
+                    self.docked_sent = False
+            return
+        docked = self.is_docked()
+        if not force and docked == self.docked_sent:
+            return
+        if self.inp.send(cmd="docked", docked=docked):
+            self.docked_sent = docked
+
     def auto_sleep_setting(self):
         idle = self.sys.get("idle_power") or {}
         return idle.get("sleep_s", AUTO_SLEEP_DEFAULT)
@@ -4800,6 +4826,7 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
             now_displays = {(o["name"], o["display"]) for o in self.sys["display"]["outputs"]}
             new_display = self.seen_displays is not None and bool(now_displays - self.seen_displays)
             self.seen_displays = now_displays
+            self.sync_docked()
             self.trial_changed()
             self.sync_setup_4k()
             self.power_changed()
