@@ -87,10 +87,13 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.assertIn("Check for updates", self.rows())
         self.tap("a", 2)
         self.send.assert_any_call(cmd="update_check")
-        for state, label in (("checking", "Checking for updates…"), ("downloading", "Downloading update…")):
-            self.status(state=state, progress=0.25)
-            self.assertIn(label, self.rows())
-            self.assertIn("Cancel", self.rows())
+        self.status(state="checking")
+        self.assertEqual(self.rows()["Cancel"]["detail"], "Checking for updates…")
+        self.assertEqual(self.la.pane_key, ("update_cancel",))
+        self.status(state="downloading", progress=0.25)
+        self.assertEqual(list(self.rows()), ["Cancel download", "Update channel"])
+        self.assertTrue(self.rows()["Cancel download"]["focused"])
+        self.assertEqual(self.rows()["Cancel download"]["detail"], "25%")
         self.tap("a")
         self.send.assert_any_call(cmd="update_cancel")
         self.status(state="up_to_date", last_checked=1735689600)
@@ -112,6 +115,36 @@ class UpdatesUI(Driver, unittest.TestCase):
         self.assertFalse(self.rows())
         self.assertIn("deployed code", self.notes())
         self.assertEqual(self.backend.views["settings"]["groups"][0]["tone"], "muted")
+
+    def test_download_bar_stays_inside_cancel_as_focus_moves(self):
+        self.la.has_library = True
+        self.view.resize(800, 480)
+        self.status(state="downloading")
+        self.assertEqual(self.rows()["Cancel download"]["detail"], "0%")
+
+        def check(mode, progress):
+            self.look(mode)
+            self.status(state="downloading", progress=progress)
+            self.shot(f"update-download-{mode}")
+            (track,) = [it for it, _ in self.drawn(self.item("setPane")) if it.objectName() == "setRowTrack"]
+            button = track.parentItem().parentItem()
+            parts = {it.objectName(): it for it, _ in self.drawn(button)}
+            label, detail = parts["setRowLabel"], parts["setRowDetail"]
+            self.assertEqual(label.property("text"), "Cancel download")
+            self.assertEqual(detail.property("text"), f"{progress:.0%}")
+            self.assertLess(self.box(label)[2], self.box(track)[0])
+            self.assertLess(self.box(track)[2], self.box(detail)[0])
+            self.assertAlmostEqual(parts["setRowLevel"].width(), track.width() * progress)
+            self.assertLess(self.box(track)[3], self.box(button)[3])
+
+        self.tap("right")
+        check("light", 0.57)
+        self.tap("down")
+        check("dark", 1)
+        self.assertEqual(self.la.pane_key, ("update_channel",))
+        self.status(state="ready", available=self.candidate)
+        self.draw()
+        self.assertFalse(any(it.objectName() == "setRowTrack" for it, _ in self.drawn(self.item("setPane"))))
 
     def test_confirmation_and_hidden_controls_during_install_and_trial(self):
         self.status(state="ready", available=self.candidate)

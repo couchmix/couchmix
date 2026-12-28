@@ -5615,7 +5615,8 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def setting_row(kind, label, detail="", act=None, check=False, tone="", icon="", level=-1.0, player="",
                     signal=-1, lock=False, swatch="", opens=False, hint=""):
         """kind: "toggle" (on or off), "picker" (what's
-        chosen; A opens the list to choose from), "action",
+        chosen; A opens the list to choose from), "action" (an optional
+        level from 0 to 1 shows progress inside the button),
         "pad" (with its player after its name), "volume" (a bar at level,
         0 to 1), "bar" (the same, under the words), "info" (a label and
         its value, detail) or "net" (a network: its signal, 0 to 4 bars,

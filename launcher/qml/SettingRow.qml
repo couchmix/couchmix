@@ -14,7 +14,7 @@ Ringed {
 
     readonly property string kind: row.kind || ""
     readonly property bool bar: kind === "bar"
-    readonly property bool slider: kind === "volume"
+    readonly property bool inlineBar: kind === "volume" || (kind === "action" && row.level >= 0)
     readonly property bool toggle: kind === "toggle"
     readonly property bool net: kind === "net"
     readonly property bool fact: kind === "info"
@@ -173,7 +173,7 @@ Ringed {
             visible: text !== ""
             anchors.right: parent.right
             anchors.rightMargin: toggle.visible ? toggle.width + 18 * r.u
-                                 : r.reserveChevron && !r.slider && r.row.interactive ? chevron.width + 16 * r.u : 0
+                                 : r.reserveChevron && !r.inlineBar && r.row.interactive ? chevron.width + 16 * r.u : 0
             // A long value can share the first line instead of covering the hint.
             anchors.verticalCenter: help.visible && help.x + help.width + 24 * r.u > x
                                     ? label.verticalCenter : parent.verticalCenter
@@ -222,22 +222,24 @@ Ringed {
         }
         Rectangle {
             id: track
-            visible: (r.slider || r.bar) && r.row.level >= 0
-            x: r.slider ? Math.max(210 * r.u, label.width + 48 * r.u) : 0
-            y: r.slider ? (line.height - height) / 2 : 68 * r.u
-            width: r.slider ? Math.max(0, line.width - x - 146 * r.u) : line.width
+            objectName: "setRowTrack"
+            visible: (r.inlineBar || r.bar) && r.row.level >= 0
+            x: r.inlineBar ? Math.max(210 * r.u, label.width + 48 * r.u) : 0
+            y: r.inlineBar ? (line.height - height) / 2 : 68 * r.u
+            width: r.inlineBar ? Math.max(0, line.width - x - 146 * r.u) : line.width
             height: 12 * r.u
             radius: height / 2
             color: Qt.alpha(r.labelColor, 0.22)
             Rectangle {
                 id: level
+                objectName: "setRowLevel"
                 height: parent.height
                 width: parent.width * Math.max(0, Math.min(1, r.row.level || 0))
                 radius: parent.radius
                 color: r.bad ? Theme.coral : r.labelColor
             }
             Rectangle {
-                visible: r.slider && r.row.interactive === true
+                visible: r.kind === "volume" && r.row.interactive === true
                 x: level.width - width / 2
                 anchors.verticalCenter: parent.verticalCenter
                 width: 26 * r.u

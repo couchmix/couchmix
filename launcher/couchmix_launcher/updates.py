@@ -83,10 +83,11 @@ class Updates:
         if state == "ready":
             row = r("action", f"Update to v{available.get('version')} & Reboot", act=("update_apply",))
             note = note or available.get("notes") or ""
-        elif state in ("downloading", "checking"):
-            row = r("bar" if state == "downloading" else "info",
-                    "Downloading update…" if state == "downloading" else "Checking for updates…",
-                    level=update.get("progress", 0))
+        elif state == "checking":
+            row = r("action", "Cancel", "Checking for updates…", act=("update_cancel",))
+        elif state == "downloading":
+            progress = update.get("progress", 0)
+            row = r("action", "Cancel download", f"{progress:.0%}", act=("update_cancel",), level=progress)
         else:
             row = r("action", "Check for updates", f"Installed · v{version}", act=("update_check",))
             if not note and update.get("last_checked"):
@@ -94,12 +95,9 @@ class Updates:
                 note = f"Last checked {checked:%b %d, %H:%M}."
                 if state == "up_to_date":
                     note = "Up to date. " + note
-        rows = [row]
-        if state in ("downloading", "checking"):
-            rows.append(r("action", "Cancel", act=("update_cancel",)))
-        rows.append(r("picker", "Update channel", "Beta" if update.get("channel") == "beta" else "Stable",
-                      act=("update_channel",)))
-        groups = [g(rows=rows, note=note, tone="bad" if update.get("error") else "muted")]
+        channel = r("picker", "Update channel", "Beta" if update.get("channel") == "beta" else "Stable",
+                    act=("update_channel",))
+        groups = [g(rows=[row, channel], note=note, tone="bad" if update.get("error") else "muted")]
         previous = update.get("rollback_target")
         if previous:
             groups.append(g(rows=[r("action", f"Roll back to v{previous['version']}", act=("update_rollback",))]))
