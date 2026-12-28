@@ -2,8 +2,7 @@
 // paused. Restart, Shut down or Cancel (where focus starts), with a
 // confirm (Dialog.qml) after the first two. Drawn over the ground's scrim
 // as a raised panel with 84 px rows, the focused one enlarged, centered
-// under its title. Then, while the console restarts or shuts down, a
-// screen over everything that says so.
+// under its title. The full-screen status also covers console updates.
 import QtQuick
 
 Item {
@@ -72,16 +71,26 @@ Item {
         }
     }
 
-
     Rectangle {
         objectName: "powerGoing"
         anchors.fill: parent
         visible: pwr.going
-        color: Theme.ground
+        color: root.updating ? "transparent" : Theme.ground
 
         Column {
             anchors.centerIn: parent
             spacing: 24 * pwr.u
+            Loader {
+                anchors.horizontalCenter: parent.horizontalCenter
+                active: root.updating
+                visible: active
+                sourceComponent: UpdateIndicator {
+                    progress: pwr.info.progress ?? -1
+                    Accessible.role: Accessible.ProgressBar
+                    Accessible.name: pwr.info.title || ""
+                    Accessible.description: pwr.info.detail || ""
+                }
+            }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 textFormat: Text.PlainText
@@ -101,14 +110,6 @@ Item {
                 font.family: Theme.sans
                 font.weight: Theme.medium
                 font.pixelSize: 32 * pwr.u
-            }
-            ProgressBar {
-                objectName: "updateProgress"
-                anchors.horizontalCenter: parent.horizontalCenter
-                visible: typeof pwr.info.progress === "number"
-                width: 480 * pwr.u
-                height: 12 * pwr.u
-                value: pwr.info.progress || 0
             }
         }
     }

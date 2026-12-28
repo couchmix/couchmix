@@ -28,10 +28,11 @@ Item {
     // (the pairing screen's spinner) only stops at a sync, which a frozen
     // window never has, so it would go on drawing behind the veil. Stopped
     // as the veil comes down, it's still by the freeze.
-    readonly property bool live: look === "content" && !frozen && !asleep
-    // Something to choose is on screen: dialogs, the power menu and toasts
-    // go only over it.
-    readonly property bool screens: look === "content" || look === "overlay"
+    readonly property bool live: look === "content" && !frozen && !asleep && !updating
+    readonly property bool inFront: look === "content" || look === "overlay"
+    // A console update takes over the page, keeping just its wallpaper.
+    readonly property bool updating: inFront && backend.powerScreen.updating === true
+    readonly property bool screens: inFront && !updating
     readonly property bool modalOpen: picker.visible || dialog.visible || support.visible || itch.visible
                                       || report.visible || power.visible || parentPanel.visible
     readonly property bool shelfHome: screen === "home" && !profilePage
@@ -46,7 +47,7 @@ Item {
     Rectangle {
         objectName: "pageBackground"
         anchors.fill: parent
-        visible: root.look === "content" || root.look === "launching"
+        visible: root.look === "content" || root.look === "launching" || root.updating
         color: root.ground
         Wallpaper {
             id: pageArt
@@ -59,7 +60,7 @@ Item {
         id: content
         enabled: !root.modalOpen
         anchors.fill: parent
-        visible: root.look === "content" && !picker.preview
+        visible: root.look === "content" && !picker.preview && !root.updating
 
         TopBar {
             id: bar
@@ -97,6 +98,8 @@ Item {
     // Pairing can be a launcher page or a panel over the game's last frame.
     Pairing {
         anchors.fill: parent
+        // Hide the pairing page immediately if an update interrupts its fade.
+        visible: root.screens && opacity > 0
         active: root.screens && root.screen === "pairing"
         enabled: !root.modalOpen
     }
@@ -174,12 +177,11 @@ Item {
         }
     }
 
-    // The power menu, and the screen while the console restarts or shuts
-    // down.
+    // The power menu and the screen while the console updates, restarts or shuts down.
     Power {
         id: power
         anchors.fill: parent
-        shown: root.screens
+        shown: root.inFront
     }
 
     Toast {

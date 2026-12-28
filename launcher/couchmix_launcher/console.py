@@ -5095,10 +5095,13 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
     def power_view(self):
         state = self.system_update.get("state")
         if state in updates.BUSY:
-            view = {"going": True, "title": updates.BUSY[state], "detail": ""}
+            view = {"going": True, "updating": True, "title": updates.BUSY[state],
+                    "detail": "Keep your console plugged in."}
             if state == "installing":
                 progress = self.system_update.get("progress", 0)
-                view.update(progress=progress, detail=f"{progress:.0%} · Keep the console plugged in.")
+                view.update(progress=progress, detail=f"{progress:.0%} · {view['detail']}")
+            elif state == "verifying":
+                view["detail"] = "Keep your console on for the final checks."
             return view
         if self.powering:
             quitting = (self.sys.get("power") or {}).get("state") == "quitting"

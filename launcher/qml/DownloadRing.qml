@@ -4,16 +4,19 @@ Canvas {
     id: ring
     required property real progress
     required property color ink
+    property real strokeWidth: width * 0.08
+    property bool live: root.live
     property real phase: 0
     rotation: progress < 0 ? phase : 0
     antialiasing: true
     onProgressChanged: requestPaint()
     onInkChanged: requestPaint()
+    onStrokeWidthChanged: requestPaint()
     onWidthChanged: requestPaint()
     onHeightChanged: requestPaint()
 
     NumberAnimation on phase {
-        running: ring.progress < 0 && ring.visible && root.live
+        running: ring.progress < 0 && ring.visible && ring.live
         loops: Animation.Infinite
         from: 0
         to: 360
@@ -27,11 +30,10 @@ Canvas {
         ctx.reset()
         if (width <= 0 || height <= 0) return
         const center = width / 2
-        const stroke = width * 0.08
-        const radius = center - stroke
+        const radius = center - strokeWidth
         const start = -Math.PI / 2
         const turn = 2 * Math.PI
-        ctx.lineWidth = stroke
+        ctx.lineWidth = strokeWidth
         ctx.lineCap = "round"
         ctx.strokeStyle = Qt.alpha(ink, 0.25)
         ctx.beginPath()

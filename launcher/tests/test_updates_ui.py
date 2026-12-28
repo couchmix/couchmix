@@ -136,9 +136,11 @@ class UpdatesUI(Driver, unittest.TestCase):
             self.status(state=state, progress=0.5)
             self.assertEqual(self.backend.views["powerScreen"]["title"], title)
             self.assertTrue(self.item("powerGoing").isVisible())
-            self.assertEqual(self.item("updateProgress").isVisible(), state == "installing")
-            if state == "installing":
-                self.assertEqual(self.item("updateProgress").property("value"), 0.5)
+            ring = self.item("updateProgress")
+            self.assertTrue(ring.isVisible())
+            self.assertEqual(ring.property("progress"), 0.5 if state == "installing" else -1)
+            self.assertEqual("50%" in self.backend.views["powerScreen"]["detail"], state == "installing")
+            self.assertEqual("progress" in self.backend.anims, state != "installing")
             self.assertFalse(self.la.confirm)
             self.send.reset_mock()
             self.tap("a")
@@ -151,6 +153,54 @@ class UpdatesUI(Driver, unittest.TestCase):
             self.send.assert_not_called()
         self.status()
         self.assertFalse(self.item("powerGoing").isVisible())
+        self.assertNotIn("progress", self.backend.anims)
+
+    def test_finishing_update_keeps_wallpaper_and_holds_notices(self):
+        self.status(state="verifying")
+        self.backend.wrap(self.la.say)("Controller connected.")
+        self.assertFalse(self.backend.toast_timer.isActive())
+        self.assertFalse(self.item("toast").isVisible())
+        self.assertFalse(self.item("topBar").isVisible())
+        self.assertFalse(self.item("setPane").isVisible())
+        self.assertTrue(self.item("wallpaperArt").isVisible())
+        self.assertEqual(self.item("powerGoing").property("color").alpha(), 0)
+        self.assertIn("final checks", self.backend.views["powerScreen"]["detail"])
+        ring = self.item("updateProgress")
+        angle = ring.rotation()
+        self.assertTrue(self.pump(lambda: ring.rotation() != angle))
+        for mode, brand, size in (("light", "emerald", (1280, 720)), ("dark", "lilac", (800, 480))):
+            self.view.resize(*size)
+            self.look(mode)
+            self.shot(f"update-verifying-{mode}")
+            mark = self.item("updateMark")
+            self.assertTrue(mark.isVisible())
+            self.assertEqual(mark.property("source").fileName(), f"couchmix-{brand}.png")
+            for item, (left, top, right, bottom) in self.drawn(self.item("powerGoing")):
+                self.assertTrue(0 <= left < right <= size[0] and 0 <= top < bottom <= size[1], item)
+        self.status()
+        self.assertTrue(self.item("setPane").isVisible())
+        self.assertTrue(self.pump(lambda: self.item("toast").isVisible()))
+        self.assertEqual(self.item("toastText").property("text"), "Controller connected.")
+
+    def test_verification_replaces_pairing_immediately(self):
+        self.la.open_pairing("no_controller")
+        self.draw()
+        self.assertTrue(self.item("pairPage").isVisible())
+        self.status(state="verifying")
+        self.assertFalse(self.item("pairPage").isVisible())
+        self.assertTrue(self.item("updateMark").isVisible())
+        self.status()
+        self.assertTrue(self.pump(lambda: self.item("pairPage").isVisible()))
+
+    def test_verification_ring_pauses_during_the_performance_test(self):
+        self.tap("home")
+        self.sup_msg({"reply_to": "status", "ok": True, "state": "idle",
+                      "hardware": {"bench_needed": True}, "update": {**self.base, "state": "verifying"}})
+        self.assertEqual(self.la.screen, "hwbench")
+        self.assertTrue(self.item("updateMark").isVisible())
+        self.assertNotIn("progress", self.backend.anims)
+        self.sup_msg({"event": "hardware_bench", "state": "done", "hardware": {"bench_needed": False}})
+        self.assertIn("progress", self.backend.anims)
 
     def test_notices_rollback_and_about(self):
         self.sup_msg({"event": "state", "state": "running", "game": "demo"})

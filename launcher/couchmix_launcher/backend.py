@@ -956,11 +956,9 @@ class Backend(QObject):
     # ── toasts ──
     def schedule_toast(self):
         c = self.console
-        if (self.look_ not in SCREENS or c.sleep != "awake"
+        if (self.look_ not in SCREENS or c.sleep != "awake" or c.update_blocking()
                 or (c.screen == "hwbench" and (c.hwbench or {}).get("state") == "running")):
-            # Nobody can see it, or a game is about to cover it, or the
-            # screen's dark, or the hardware benchmark is running: hold it
-            # until there's a screen again.
+            # Wait until the notification is visible before timing it.
             self.toast_timer.stop()
             self.toast_timed = None
             return
