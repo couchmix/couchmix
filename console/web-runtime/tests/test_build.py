@@ -17,6 +17,38 @@ import release
 
 
 class RuntimeBuild(unittest.TestCase):
+    def test_web_angle_env_selects_backend_and_preserves_entry_arguments(self):
+        # Run the actual shell launcher with an Electron stub that records argv.
+        launcher = Path(__file__).resolve().parents[1] / "couchmix-web"
+        script = launcher.read_text().replace("/runtime/electron", "./electron")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            stub = root / "electron"
+            stub.write_text("#!/bin/sh\nprintf '%s\\0' \"$@\"\n")
+            stub.chmod(0o755)
+            for backend in (None, "gles", "vulkan", "unknown"):
+                env = {k: v for k, v in os.environ.items() if k != "COUCHMIX_WEB_ANGLE"}
+                if backend is not None:
+                    env["COUCHMIX_WEB_ANGLE"] = backend
+                for args in (["/app/game title.html"], ["--prepare", "/app/prepare.html"]):
+                    with self.subTest(backend=backend, args=args):
+                        out = subprocess.check_output(["/bin/sh", "-c", script, "couchmix-web", *args],
+                                                      cwd=root, env=env, text=True)
+                        argv = out.split("\0")[:-1]
+                        flags = argv[:argv.index("--")]
+                        self.assertEqual(argv[len(flags) + 1:], args)
+                        if backend == "vulkan":
+                            self.assertIn("--use-gl=angle", flags)
+                            self.assertIn("--use-angle=vulkan", flags)
+                            self.assertNotIn("--use-angle=gles", flags)
+                        else:
+                            self.assertIn("--use-angle=gles", flags)
+                            self.assertNotIn("--use-angle=vulkan", flags)
+                        self.assertIn("--disable-software-rasterizer", flags)
+                        self.assertNotIn("--disable-gpu", flags)
+                        self.assertNotIn("--disable-webgl", flags)
+                        self.assertNotIn("--disable-gpu-compositing", flags)
+
     def test_session_probe_requires_a_claim_before_using_the_board(self):
         probe = Path(__file__).with_name("board.py")
         require_claim = runpy.run_path(str(probe))["require_claim"]

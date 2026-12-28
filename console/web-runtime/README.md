@@ -43,6 +43,40 @@ This run did not exercise a TV, physical motors, a Pi 5 with a 16 KiB
 kernel, a ROCK 5C, an Odin 2 Portal or an accelerated x86 PC. A virtual
 output measures frame callbacks, not presentation at the HDMI connector.
 
+## Odin 3 graphics
+
+On the AYN Odin 3 (CQ8725S, Adreno 830, Mesa 26.1.6), Nonsense showed
+scrambled frames during the animated title and loading screens, and all
+four failed launches logged Freedreno GLES CCU faults and GPU resets in
+Electron 44.5.1 even with `FD_MESA_DEBUG=sysmem` and software
+rasterization. Falling back to CPU compositing avoided the faults at
+1080p but added WebGL readback overhead and crashed at 4K (`3840×2160`).
+
+Instead, the Odin 3 board environment (`50-couchmix-odin3-mesa.conf`)
+sets `COUCHMIX_WEB_ANGLE=vulkan`. `jail.py` allowlists that variable for
+web games and read-only bind-mounts the console's system `libvulkan.so.1`
+at `/runtime/libvulkan.so.1` (where Electron's bundled ANGLE calls
+`dlopen()`), and `couchmix-web` switches Electron to
+`--use-gl=angle --use-angle=vulkan`. This routes ANGLE, GPU compositing,
+rasterization, 2D canvas, and WebGL2 through Mesa Turnip Vulkan 1.4 with
+zero readback.
+
+With Turnip Vulkan on a private Wayland output (scripted solo input in
+Nonsense level 1-1, no physical panel measurements), shader preparation
+exited 0 (`2/2`), a 6× title-reload + 20 s gameplay stress run at
+`1920×1080@120Hz` averaged 59.8 fps (`p50 16.68 ms`, `p95 22.25 ms`,
+`p99 26.69 ms`, `0` gaps > 32 ms), and a native `3840×2160@60Hz` run
+held 60 fps during its 6 s gameplay sample (`max 17 ms`; full-run
+`p50 16.10 ms`, `p95 16.41 ms`, `p99 29.75 ms`), all with zero kernel
+GPU faults and clean title/loading/gameplay frames.
+
+When retesting a Freedreno GLES or Electron update, remove
+`COUCHMIX_WEB_ANGLE=vulkan` in `50-couchmix-odin3-mesa.conf`, check the
+title animation, character selection, level transition and gameplay on
+an idle handheld, verify the hardware WebGL2 renderer, and check the
+kernel log for GPU faults even after a clean game exit. A separate
+Wayland display shares the GPU, so a lockup can still stall the handheld.
+
 ## Reproducing the probe
 
 Use the exact switches in `couchmix-web`. The complete library inputs and

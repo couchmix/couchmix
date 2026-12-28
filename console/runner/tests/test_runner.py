@@ -822,6 +822,54 @@ class Command(unittest.TestCase):
             self.assertNotIn("/runtime", native.argv(10, 11, 12, 13))
             self.assertEqual(native.env()["LD_LIBRARY_PATH"], "/app/lib")
 
+    def test_web_angle_vulkan_env_and_libvulkan_mount(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d, "game")
+            rt = Path(d, "runtime")
+            game.mkdir()
+            (game / "index.html").write_text("<canvas></canvas>")
+            (game / "couchmix.json").write_text(json.dumps({"games": {"w": {"entry": "index.html"}}}))
+            rt.mkdir()
+            (rt / "electron").write_bytes(b"")
+            (rt / "couchmix-web").write_text("#!/bin/sh\n")
+            fake_vk = Path(d, "libvulkan.so.1.4.309")
+            fake_vk.write_bytes(b"vk-loader")
+            web = manifest.load_tree(game)
+            native = manifest.Manifest({"exec": ["bin/game"]})
+
+            with mock.patch.object(jail, "find_libvulkan", return_value=str(fake_vk)):
+                # Default (unset) keeps single --ro-bind and omits COUCHMIX_WEB_ANGLE.
+                j_default = jail.Jail(game, "/saves/x", web, web_runtime=rt, environ={}, dri=[])
+                self.assertNotIn("COUCHMIX_WEB_ANGLE", j_default.env())
+                self.assertIn(f"--ro-bind {rt} /runtime", " ".join(j_default.argv(10, 11, 12, 13)))
+
+                # Invalid values are ignored.
+                j_bad = jail.Jail(game, "/saves/x", web, web_runtime=rt,
+                                  environ={"COUCHMIX_WEB_ANGLE": "bogus"}, dri=[])
+                self.assertNotIn("COUCHMIX_WEB_ANGLE", j_bad.env())
+
+                # Native games never inherit COUCHMIX_WEB_ANGLE.
+                j_native = jail.Jail(game, "/saves/x", native,
+                                     environ={"COUCHMIX_WEB_ANGLE": "vulkan"}, dri=[])
+                self.assertNotIn("COUCHMIX_WEB_ANGLE", j_native.env())
+
+                # Vulkan web backend forwards COUCHMIX_WEB_ANGLE=vulkan and mounts host libvulkan.so.1.
+                j_vk = jail.Jail(game, "/saves/x", web, web_runtime=rt,
+                                 environ={"COUCHMIX_WEB_ANGLE": "vulkan"}, dri=[])
+                self.assertEqual(j_vk.env()["COUCHMIX_WEB_ANGLE"], "vulkan")
+                argv = " ".join(j_vk.argv(10, 11, 12, 13))
+                self.assertIn("--dir /runtime", argv)
+                self.assertIn(f"--ro-bind {rt / 'couchmix-web'} /runtime/couchmix-web", argv)
+                self.assertIn(f"--ro-bind {rt / 'electron'} /runtime/electron", argv)
+                self.assertIn(f"--ro-bind {fake_vk} /runtime/libvulkan.so.1", argv)
+
+            # Without a host Vulkan loader (and none in runtime), fall back cleanly to default.
+            with mock.patch.object(jail, "find_libvulkan", return_value=None):
+                j_novk = jail.Jail(game, "/saves/x", web, web_runtime=rt,
+                                   environ={"COUCHMIX_WEB_ANGLE": "vulkan"}, dri=[])
+                self.assertNotIn("COUCHMIX_WEB_ANGLE", j_novk.env())
+                self.assertIn(f"--ro-bind {rt} /runtime", " ".join(j_novk.argv(10, 11, 12, 13)))
+
     def test_tracer_is_loaded_only_for_a_requested_dev_trace(self):
         with tempfile.NamedTemporaryFile(suffix=".so") as custom:
             manifest_ = manifest.Manifest({"exec": ["play"]})
@@ -1091,6 +1139,45 @@ for action in (lambda: hw_path.write_text("tamper"), lambda: hw_path.unlink()):
                 self.assertEqual(result.stdout.strip(), "/app two words")
                 with open(os.path.join(save, "slot")) as slot:
                     self.assertEqual(slot.read().strip(), "played")
+
+    @unittest.skipUnless(_bwrap_runs(), "needs bwrap with user namespaces and seccomp")
+    def test_live_bwrap_mounts_web_libvulkan_read_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d, "game")
+            rt = Path(d, "runtime")
+            save = Path(d, "save")
+            for p in (game, rt, save):
+                p.mkdir()
+            (game / "index.html").write_text("<canvas></canvas>")
+            (game / "couchmix.json").write_text(json.dumps({"games": {"w": {"entry": "index.html"}}}))
+            fake_vk = Path(d, "libvulkan.so.1")
+            fake_vk.write_text("vulkan-loader-sentinel")
+            launcher = rt / "couchmix-web"
+            launcher.write_text("""#!/bin/sh
+set -eu
+echo "ANGLE=${COUCHMIX_WEB_ANGLE:-}"
+echo "VK=$(cat /runtime/libvulkan.so.1)"
+if touch /runtime/write-test 2>/dev/null; then
+  echo "WRITABLE=yes"
+else
+  echo "WRITABLE=no"
+fi
+""")
+            launcher.chmod(0o755)
+            web = manifest.load_tree(game)
+            with mock.patch.object(jail, "find_libvulkan", return_value=str(fake_vk)):
+                j = jail.Jail(game, save, web, web_runtime=rt,
+                              environ={"COUCHMIX_WEB_ANGLE": "vulkan"}, dri=[])
+                try:
+                    argv, fds = j.build()
+                    res = subprocess.run(argv, pass_fds=fds, capture_output=True, text=True, timeout=10)
+                    j.close()
+                finally:
+                    j.release()
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("ANGLE=vulkan", res.stdout)
+            self.assertIn("VK=vulkan-loader-sentinel", res.stdout)
+            self.assertIn("WRITABLE=no", res.stdout)
 
     def test_bad_tree_is_reported_before_building_the_jail(self):
         with tempfile.TemporaryDirectory() as tmp, mock.patch.object(jail.Jail, "build") as build:

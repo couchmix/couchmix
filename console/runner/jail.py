@@ -31,7 +31,7 @@ import tempfile
 import threading
 import time
 
-from runner import device_profile, graphics_probe, hardware, network as game_network, wayland
+from runner import architecture, device_profile, graphics_probe, hardware, network as game_network, wayland
 from runner.manifest import SLUG
 
 try:
@@ -102,6 +102,7 @@ SYSFS = ("/sys/dev/char", "/sys/devices", "/sys/class/drm", "/sys/bus/platform",
 # Passed on from the runner's own environment.
 PASS_PREFIXES = ("SDL_", "MESA_", "LIBGL_", "GALLIUM_", "EGL_", "LC_")
 PASS_KEYS = ("LANG", "LANGUAGE", "TZ", "COUCHMIX_VRAM_BUDGET")
+WEB_ANGLE_BACKENDS = frozenset(("gles", "vulkan"))
 
 # The seccomp filter: allow by default, deny these (Flatpak's list, plus
 # io_uring, whose operations seccomp can't see). (syscall, errno, why)
@@ -177,6 +178,16 @@ def find_vram_layer():
         manifest = os.path.join(directory, VRAM_MANIFEST)
         if os.path.isfile(library) and os.path.isfile(manifest):
             return library, manifest
+    return None
+
+
+def find_libvulkan():
+    """System Vulkan loader for Electron ANGLE Vulkan (which dlopens /runtime/libvulkan.so.1)."""
+    arch = architecture.host_arch()
+    triple = "aarch64-linux-gnu" if arch == "arm64" else "x86_64-linux-gnu"
+    for candidate in (f"/usr/lib/{triple}/libvulkan.so.1", "/usr/lib/libvulkan.so.1"):
+        if os.path.isfile(candidate):
+            return os.path.realpath(candidate)
     return None
 
 
@@ -343,6 +354,15 @@ class Jail:
                      "COUCHMIX_SHADER_CACHE_DIR", "COUCHMIX_PREPARE_SHADERS",
                      "COUCHMIX_HARDWARE_FILE"):
             self.extra_env.pop(name, None)
+        web_angle = self.extra_env.pop("COUCHMIX_WEB_ANGLE", self.environ.get("COUCHMIX_WEB_ANGLE"))
+        self.web_angle = web_angle if self.web_runtime and web_angle in WEB_ANGLE_BACKENDS else None
+        self.web_vulkan_loader = None
+        if self.web_angle == "vulkan":
+            has_bundled = os.path.exists(os.path.join(self.web_runtime, "libvulkan.so.1"))
+            if not has_bundled:
+                self.web_vulkan_loader = find_libvulkan()
+                if not self.web_vulkan_loader:
+                    self.web_angle = None
         budget = self.extra_env.get("COUCHMIX_VRAM_BUDGET", self.environ.get("COUCHMIX_VRAM_BUDGET"))
         self.vram_layer = find_vram_layer() if budget and budget != "0" else None
         self.dri = dri_nodes() if dri is None else list(dri)
@@ -435,6 +455,8 @@ class Jail:
         e.update(self.man.env)  # the manifest can't set any key above (manifest.env_key_allowed)
         if self.web_runtime:
             e["LD_LIBRARY_PATH"] = "/runtime/lib"
+            if self.web_angle:
+                e["COUCHMIX_WEB_ANGLE"] = self.web_angle
         return e
 
     def proxy_flags(self):
@@ -515,7 +537,17 @@ class Jail:
         a += ["--file", str(passwd_fd), "/etc/passwd", "--file", str(group_fd), "/etc/group",
               "--ro-bind", self.root, "/app"]
         if self.web_runtime:
-            a += ["--ro-bind", self.web_runtime, "/runtime"]
+            if (self.web_vulkan_loader and os.path.isdir(self.web_runtime)
+                    and not os.path.exists(os.path.join(self.web_runtime, "libvulkan.so.1"))):
+                # Electron's bundled ANGLE dlopens /runtime/libvulkan.so.1 next to
+                # the binary rather than searching /usr/lib. Mount the console's
+                # Vulkan loader there while keeping /runtime read-only.
+                a += ["--dir", "/runtime"]
+                for entry in sorted(os.listdir(self.web_runtime)):
+                    a += ["--ro-bind", os.path.join(self.web_runtime, entry), "/runtime/" + entry]
+                a += ["--ro-bind", self.web_vulkan_loader, "/runtime/libvulkan.so.1"]
+            else:
+                a += ["--ro-bind", self.web_runtime, "/runtime"]
         if self.data_dir:
             a += ["--bind", self.data_dir, "/data"]
         if self.save_dir:

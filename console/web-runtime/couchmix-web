@@ -1,7 +1,17 @@
 #!/bin/sh
 # This launcher only runs inside the game's bubblewrap jail.
-exec /runtime/electron --ozone-platform=wayland --use-angle=gles --no-sandbox \
+set -- -- "$@"
+
+# Boards can select ANGLE's Vulkan backend (e.g. Turnip on Adreno 830) via
+# COUCHMIX_WEB_ANGLE=vulkan in /etc/environment.d; jail.py allowlists it and
+# mounts the console's libvulkan.so.1 at /runtime/libvulkan.so.1.
+case "${COUCHMIX_WEB_ANGLE:-gles}" in
+    vulkan) set -- --use-gl=angle --use-angle=vulkan "$@" ;;
+    *)      set -- --use-angle=gles "$@" ;;
+esac
+
+exec /runtime/electron --ozone-platform=wayland --no-sandbox \
     --disable-software-rasterizer --autoplay-policy=no-user-gesture-required \
     --disable-http-cache --gpu-disk-cache-size-kb=24576 \
     --no-first-run --no-default-browser-check --disable-background-networking \
-    --disable-spell-checking -- "$@"
+    --disable-spell-checking "$@"
