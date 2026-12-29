@@ -27,9 +27,10 @@ when why it failed was on screen; and, if it's slow, that it failed, at
 20 s, and what to do at 3 minutes unless the screen said so), and nothing
 else starts meanwhile, except during the way back: a new join or forget
 may start, and once it does its toast is the one said (the way back
-itself goes on, Settings showing its network connecting). A result that
-comes in while the screen is off, on the join screen, is said if waking
-closes it (Who's playing). Forgetting asks first, on Cancel, and the
+itself goes on, Settings showing its network connecting). If a result
+arrives while the display is off, the join screen shows it on wake.
+If that screen closes first, a toast shows the result instead.
+Forgetting asks first, on Cancel, and the
 network in use asks twice. No press on the password keyboard is logged
 by name, here or in couchmix-input.
 
@@ -824,8 +825,7 @@ class NetSetup:
             return
         self.drop_held(j)
         if self.on_join_screen(j):
-            # On the join screen; done with when that closes. If the screen
-            # is dark, waking may close it unseen (join_screen_closed).
+            # If the join screen closes before wake, the result is still unseen.
             j["dark"] = self.sleep != "awake"
             return
         self.say_join(j)
@@ -840,10 +840,8 @@ class NetSetup:
         self.net_job = None
 
     def join_screen_closed(self):
-        """The join screen closed by something besides its own buttons:
-        Home, pairing, or Who's playing as the screen wakes from off. A
-        result that came in while the screen was dark hasn't been seen: it's
-        said; one already seen on the screen is cleared."""
+        """Home or pairing closed the join screen. Show a toast if the
+        result arrived in the dark and the display hasn't woken yet."""
         j = self.net_job
         if j and j.get("done") and j["kind"] == "join":
             if j.get("dark"):

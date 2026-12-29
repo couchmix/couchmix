@@ -48,8 +48,7 @@ The top bar's avatar is the active profile's; A on it opens the profile
 pane (pmenu) to edit the active player or change
 profiles. Adding a player opens the name and avatar form (profile). Choosing another profile with a game suspended
 asks to close it first. With two or more profiles, Who's playing (whos)
-comes up at boot and when the screen wakes from off. With one profile it
-does only when the screen wakes with a Guest playing (ask_who).
+comes up at boot. Waking the display keeps the active player, including Guest.
 
 Wi-Fi and the first-time setup are netsetup.py's, mixed in:
 Settings > Network, the password keyboard (wifipass), the join screen
@@ -4673,9 +4672,6 @@ class Console(BluetoothAudio, Reports, ItchScreens, Parental, updates.Updates, n
         if old == "off" or self.dark_sent:
             self.screen_on(None)
         self.dark_sent = False
-        if old == "off" and self.at_screens() and self.look() in SCREENS:
-            # Back from off, it may be someone else on the sofa.
-            self.open_whos("wake")
         if old == "off" and self.pads_seen and not self.connected() and self.no_pad_armed:
             # Give sleeping pads a fresh grace window after waking with 0 pads.
             self.no_pad_at = self.clock() + NO_PAD_GRACE_S

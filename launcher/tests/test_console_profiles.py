@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for profiles in console.py. The avatar, the
 profile menu, Add and Edit profile with the keyboard and avatar picker,
-Delete, Who's playing at boot and after the screen was off, a switch with a
+Delete, Who's playing at boot, keeping the player on wake, a switch with a
 game suspended, home's place per profile, and Guest. Standard library
 only:
 
@@ -141,32 +141,40 @@ class WhosPlaying(ProfileBase):
         self.assertEqual((c.screen, c.profile, c.header_view()["art"]), ("home", "p1", "Robot"))
         self.assertEqual(self.kinds("profile")[-1], {"kind": "profile", "id": "p1", "from": "default", "ours": True})
 
-    def test_after_the_screen_was_off(self):
-        c = self.join(TWO)
+    def test_wake_keeps_the_active_player_and_focus(self):
+        c = self.join(TWO, active="p1")
         self.press("confirm")
         c.on_system(screen())
         self.press("right")
         self.idle(121)
         self.assertEqual(c.sleep, "dim")
         self.pad("right")
-        self.assertEqual((c.sleep, c.screen), ("awake", "home"), "not from dim")
+        self.assertEqual((c.sleep, c.screen, c.profile, c.row_index()), ("awake", "home", "p1", 1))
         self.idle(301)
         self.assertEqual(c.sleep, "off")
         self.pad("confirm")
-        self.assertEqual((c.sleep, c.screen, c.whos_view()["focus"]), ("awake", "whos", 0))
-        self.assertEqual(self.kinds("whos_open")[-1]["why"], "wake")
-        self.assertEqual(self.sup.last("set_profile"), None, "the waking press does nothing else")
+        self.assertEqual((c.sleep, c.screen, c.profile, c.row_index()), ("awake", "home", "p1", 1))
+        self.assertEqual([event["why"] for event in self.kinds("whos_open")], ["boot"])
+        self.assertIsNone(self.sup.last("set_profile"))
+
+    def test_wake_keeps_an_unanswered_boot_prompt(self):
+        c = self.join(TWO)
+        self.press("right")
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
         self.pad("confirm")
-        self.assertEqual(c.screen, "home")
+        self.assertEqual((c.sleep, c.screen, c.whos_view()["focus"]), ("awake", "whos", 1))
+        self.assertIsNone(self.sup.last("set_profile"))
+
+    def boot_with_suspended_game(self):
+        c = self.connect(state="running")
+        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
+        c.on_sup(profiles_msg(TWO))
+        self.assertEqual(c.screen, "whos")
+        return c
 
     def test_over_a_suspended_game_another_asks_first(self):
-        c = self.join(TWO, state="running")
-        c.on_sup({"reply_to": "status", "ok": True, "state": "running", "game": "a1"})
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        c.on_system(screen())
-        self.idle(901)
-        self.pad("confirm")  # wakes it, and does nothing else
-        self.assertEqual(c.screen, "whos")
+        c = self.boot_with_suspended_game()
         self.press("right", "confirm")
         d = c.dialog_view()
         self.assertEqual((d["title"], d["yes"], d["no"], d["focus"]),
@@ -185,12 +193,14 @@ class WhosPlaying(ProfileBase):
         self.assertEqual((c.screen, c.profile), ("home", "p1"))
 
     def test_the_same_one_over_a_suspended_game_is_home_with_it(self):
-        c = self.join(TWO, state="running")
-        c.on_sup({"reply_to": "status", "ok": True, "state": "running", "game": "a1"})
-        c.on_sup({"event": "state", "state": "paused", "game": "a1"})
-        c.open_whos("wake")
+        c = self.boot_with_suspended_game()
         self.press("confirm")
         self.assertEqual((c.screen, c.row_items()[c.row_index()][0]), ("home", ("game", "a1")))
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
+        self.pad("confirm")
+        self.assertEqual((c.sleep, c.screen, c.profile, c.paused_key()), ("awake", "home", "default", ("game", "a1")))
+        self.assertIsNone(self.sup.last("resume"))
 
     def test_the_pairing_screen_first_then_who(self):
         c = self.connect()
@@ -326,25 +336,18 @@ class Guest(ProfileBase):
                 self.switch_to(ONE, "default")
                 self.assertEqual((c.toast, c.toast_queue), (ahead, []))
 
-    def test_after_the_screen_was_off_a_lone_owner_is_asked(self):
-        """They'd play on without their saves."""
+    def test_wake_keeps_guest_even_with_one_profile(self):
         c = self.join()
         self.switch_to(ONE, None)
         c.on_system(screen())
-        for actions, chosen in ((["confirm"], None), (["left", "confirm"], "default")):
-            self.idle(901)
-            self.pad("confirm")
-            self.assertEqual((c.screen, [p["name"] for p in c.whos_view()["profiles"]], c.whos_view()["focus"]),
-                             ("whos", ["Player 1", "Guest"], 1))
-            self.press(*actions)
-            self.assertEqual((self.sup.last("set_profile") or {}).get("id"), chosen)
-        self.switch_to(ONE, "default")
-        self.assertEqual((c.screen, c.whos), ("home", None))
+        self.idle(301)
+        self.assertEqual(c.sleep, "off")
+        self.pad("confirm")
+        self.assertEqual((c.sleep, c.screen, c.profile), ("awake", "home", prof.GUEST))
+        self.assertIsNone(self.sup.last("set_profile"))
 
     def test_the_picker_closes_when_the_guest_leaves_elsewhere(self):
-        c = self.join()
-        self.switch_to(ONE, None)
-        c.open_whos("wake")
+        c = self.join(active=None)
         c.on_sup(profiles_msg(TWO, None, reply=False))
         self.assertEqual((c.screen, c.whos_view()["focus"]), ("whos", 1))
         c.on_sup(profiles_msg(ONE, "default", reply=False))

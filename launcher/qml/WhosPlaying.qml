@@ -1,5 +1,5 @@
-// Who's playing? At boot and when the screen wakes from off, unless there's
-// nothing to ask (ask_who). The title as the pairing screen's (64 px,
+// Who's playing? At boot or after deleting the active profile, when
+// there's a choice (ask_who). The title as the pairing screen's (64 px,
 // centred), then every profile's avatar and Guest in a row across the middle,
 // each with its name under it. The one playing last has the focus: the artwork
 // grows and gains an outline like a focused tile, so one A carries on.

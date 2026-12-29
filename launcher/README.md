@@ -483,13 +483,14 @@ connecting itch.io and installing or updating its games need a profile.
 Guest stays the active player until someone picks a profile or the console
 restarts, which brings back the last profile.
 
-With two or more profiles, Who's playing comes up at boot (a file in the
-runtime directory, `couchmix-whos-playing`, says it has this boot, so a
-launcher that restarts doesn't ask again) and when the screen wakes from
-off, the profile playing focused: one A carries on. B does nothing there
-(Home goes home, as the one playing). With one profile it comes only when
-the screen wakes with a Guest playing, so the owner doesn't carry on
-without their saves.
+With two or more profiles, **Who’s playing?** appears at boot with the
+last player highlighted. Press A to choose the highlighted player or Home
+to keep the current player. B does nothing. The launcher writes
+`couchmix-whos-playing` to the runtime directory so it only asks once per
+boot, even if the launcher restarts.
+
+Waking the display keeps the current player, including Guest. To switch
+players, open the Profile tab.
 
 ### Playing together
 

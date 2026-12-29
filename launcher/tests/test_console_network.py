@@ -859,38 +859,34 @@ class WayBack(NetBase):
         self.back(slow=True, long=True, in_range=True)
         self.assertTrue(c.wifijoin_view()["line"].endswith("To use another network, press ○ and choose it."))
 
-    def test_a_result_in_the_dark_is_said_if_waking_closes_the_screen(self):
-        """The way back can outlast the screen's timer. With two profiles,
-        waking from off opens Who's playing, which closed the join screen
-        and its result, never seen."""
-        from test_console_profiles import TWO
-        for profiles, said in ((TWO, True), (ONE, False)):
-            self.c = c = LauncherMenus(self.sup, self.inp, self.bt, self.log, self.timer, clock=self.clock,
-                                       system=self.system)
-            self.connect()
-            self.sys()
-            c.on_sup(profiles_msg(profiles))
-            if c.screen == "whos":
-                self.press("confirm")
-            self.press(*TO_GEAR, "confirm", "down", "down", "down")
-            self.press("confirm", "down", "confirm")  # Upstairs
-            c.type_text("not it at all")
-            self.press("start")
-            c.on_system({"reply_to": "wifi_join", "ok": True, "n": 5})
-            self.back()
-            self.assertEqual(c.screen, "wifijoin")
-            c.go_dark("off", 900)
-            n = len(c.toasts_said)
-            self.sys(network(job=self.job(5, result="fell_back", error="wrong_password", back_to=HOME)))
-            self.assertEqual(c.toasts_said[n:], [], "on the join screen, in the dark")
-            self.pad("confirm")
-            if said:
-                self.assertEqual(c.screen, "whos")
-                self.assertEqual(c.toasts_said[n:], ["Back on Couchmix Home."])
-            else:
-                self.assertEqual((c.screen, c.toasts_said[n:]), ("wifijoin", []), "seen there")
-                self.press("back")
-                self.assertEqual(c.toasts_said[n:], [])
+    def test_wake_keeps_the_join_result_on_screen_with_two_profiles(self):
+        c = self.connect()
+        self.sys()
+        c.on_sup(profiles_msg(TWO))
+        self.press("confirm", *TO_GEAR, "confirm", "down", "down", "down")
+        self.press("confirm", "down", "confirm")  # Upstairs
+        c.type_text("not it at all")
+        self.press("start")
+        c.on_system({"reply_to": "wifi_join", "ok": True, "n": 5})
+        self.back()
+        c.go_dark("off", 900)
+        n = len(c.toasts_said)
+        self.sys(network(job=self.job(5, result="fell_back", error="wrong_password", back_to=HOME)))
+        self.assertEqual(c.toasts_said[n:], [], "on the join screen, in the dark")
+        self.pad("confirm")
+        self.assertEqual(c.screen, "wifijoin")
+        self.assertIn("Back on Couchmix Home.", c.wifijoin_view()["line"])
+        self.press("home")
+        self.assertEqual(c.screen, "home")
+        self.assertEqual(c.toasts_said[n:], [])
+
+    def test_a_result_is_toasted_if_the_join_screen_closes_before_wake(self):
+        c = self.wrong()
+        self.back()
+        c.go_dark("off", 900)
+        self.sys(network(job=self.job(5, result="fell_back", error="wrong_password", back_to=HOME)))
+        c.open_pairing("no_controller")
+        self.assertEqual(c.toasts_said[-1], "Back on Couchmix Home.")
 
     def test_a_forget_of_another_network_shows_the_way_back_going_on(self):
         c = self.wrong()
@@ -1323,7 +1319,7 @@ class Setup(NetBase):
     def test_no_whos_playing_over_it(self):
         c = self.start(profiles=TWO)
         self.assertEqual(c.screen, "pairing")
-        c.open_whos("wake")
+        c.open_whos("boot")
         self.assertIsNone(c.whos)
 
 
