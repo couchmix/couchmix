@@ -1,16 +1,16 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-31T15:25:34Z",
+  "updated_at": "2027-01-01T15:53:56Z",
   "fx_usd": {
-    "date": "2026-12-31",
+    "date": "2027-01-02",
     "rates": {
       "CAD": 1.4417,
-      "CNY": 6.665,
-      "EUR": 0.94193,
-      "GBP": 0.7858,
-      "HKD": 7.8466,
+      "CNY": 6.6648,
+      "EUR": 0.94306,
+      "GBP": 0.78595,
+      "HKD": 7.8478,
       "USD": 1.0,
-      "VND": 25985.0
+      "VND": 26007.0
     }
   },
   "offers": {
@@ -25,7 +25,7 @@
       "price_usd": 259.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:ayn-odin-2-portal|AYN|Max · 16 GB / 1 TB": {
       "item_type": "device",
@@ -38,7 +38,7 @@
       "price_usd": 449.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:ayn-odin-2-portal|AYN|Pro · 12 GB / 512 GB": {
       "item_type": "device",
@@ -51,7 +51,7 @@
       "price_usd": 369.0,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:ayn-odin-3|AYN|Base · 8 GB / 128 GB": {
       "item_type": "device",
@@ -103,7 +103,7 @@
       "price_usd": 599.0,
       "availability": "unknown",
       "source": "starry-hope",
-      "checked_at": "2026-12-31T13:41:27Z"
+      "checked_at": "2027-01-01T14:01:27Z"
     },
     "device:minisforum-um780l-slim|Amazon US|16 GB / 500 GB": {
       "item_type": "device",
@@ -116,7 +116,7 @@
       "price_usd": 519.0,
       "availability": "unknown",
       "source": "starry-hope",
-      "checked_at": "2026-12-31T14:21:20Z"
+      "checked_at": "2027-01-01T14:41:23Z"
     },
     "device:minisforum-um780l-slim|MINISFORUM CA|16 GB / 1 TB": {
       "item_type": "device",
@@ -152,7 +152,7 @@
       "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867399534",
       "price": 639.0,
       "currency": "EUR",
-      "price_usd": 678.39,
+      "price_usd": 677.58,
       "availability": "in_stock",
       "source": "json-ld",
       "checked_at": "2026-12-31T15:25:34Z"
@@ -165,7 +165,7 @@
       "url": "https://minisforumpc.eu/de/products/minisforum-um780l-slim-amd-r7-7840hs-mini-pc?variant=54753867366766",
       "price": 549.0,
       "currency": "EUR",
-      "price_usd": 582.85,
+      "price_usd": 582.15,
       "availability": "out_of_stock",
       "source": "json-ld",
       "checked_at": "2026-12-31T15:25:34Z"
@@ -178,7 +178,7 @@
       "url": "https://www.minisforum.uk/products/um780l-slim-minipc?variant=51837557735702",
       "price": 455.0,
       "currency": "GBP",
-      "price_usd": 579.03,
+      "price_usd": 578.92,
       "availability": "out_of_stock",
       "source": "json-ld",
       "checked_at": "2026-12-31T15:25:34Z"
@@ -220,7 +220,7 @@
       "price_usd": 130.0,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:raspberry-pi-5|BerryBase|4 GB": {
       "item_type": "device",
@@ -230,10 +230,10 @@
       "url": "https://www.berrybase.de/raspberry-pi-5-4gb-ram",
       "price": 127.9,
       "currency": "EUR",
-      "price_usd": 135.79,
+      "price_usd": 135.62,
       "availability": "limited",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:raspberry-pi-5|CanaKit|4 GB": {
       "item_type": "device",
@@ -246,7 +246,7 @@
       "price_usd": 110.0,
       "availability": "unknown",
       "source": "opengraph",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:raspberry-pi-5|Pimoroni|4 GB": {
       "item_type": "device",
@@ -256,10 +256,10 @@
       "url": "https://shop.pimoroni.com/products/raspberry-pi-5?variant=41044580204627",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 134.39,
+      "price_usd": 134.36,
       "availability": "out_of_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:raspberry-pi-5|The Pi Hut|4 GB": {
       "item_type": "device",
@@ -269,10 +269,10 @@
       "url": "https://thepihut.com/products/raspberry-pi-5?variant=42531604922563",
       "price": 105.6,
       "currency": "GBP",
-      "price_usd": 134.39,
+      "price_usd": 134.36,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:rock-5c|ALLNET China|2 GB": {
       "item_type": "device",
@@ -285,7 +285,7 @@
       "price_usd": 99.99,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:rock-5c|Arace Tech|2 GB": {
       "item_type": "device",
@@ -298,7 +298,7 @@
       "price_usd": 69.0,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:rock-5c|ameriDroid|2 GB": {
       "item_type": "device",
@@ -311,7 +311,7 @@
       "price_usd": 108.95,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:rock-5c|ameriDroid|4 GB": {
       "item_type": "device",
@@ -324,7 +324,7 @@
       "price_usd": 220.95,
       "availability": "in_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:rock-5c|ameriDroid|8 GB": {
       "item_type": "device",
@@ -337,7 +337,7 @@
       "price_usd": 249.95,
       "availability": "out_of_stock",
       "source": "shopify",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     },
     "device:wo-we-h7|wo-we|8 GB / 256 GB": {
       "item_type": "device",
@@ -350,7 +350,7 @@
       "price_usd": 349.99,
       "availability": "in_stock",
       "source": "json-ld",
-      "checked_at": "2026-12-31T15:25:34Z"
+      "checked_at": "2027-01-01T15:53:56Z"
     }
   }
 }
