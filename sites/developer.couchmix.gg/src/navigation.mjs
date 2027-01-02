@@ -28,6 +28,7 @@ export const sidebar = [
     label: 'Playtest',
     items: [
       'docs/develop/playtest',
+      'docs/develop/ai-playtest',
       'docs/develop/debug',
       { label: 'Troubleshooting', slug: 'docs/develop/troubleshooting' },
     ],

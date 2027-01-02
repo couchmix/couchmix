@@ -16,8 +16,10 @@ Use the [documentation index](https://developer.couchmix.gg/llms.txt) to pick an
 
 ## Verify a change
 
+For a requested [AI playtest on Linux](https://developer.couchmix.gg/docs/develop/ai-playtest.md), use [Couchmix Playtest](https://github.com/couchmix/couchmix-playtest) with a playable build. Follow its playtest skill and report the campaign path and any gaps. This works without a paired console.
+
 1. Run `couchmix check --json`. Use `--game SLUG` to disambiguate games. Choose `--arch arm64`, `--arch amd64` or `--arch web` for an explicit target. On Pi 5, check 16 KiB alignment of native binaries and bundled libraries.
-2. When a playtest is requested, use `couchmix find` and target the intended console with `--console NAME`. If pairing is needed, [game development access](https://developer.couchmix.gg/docs/start/pair.md) is sufficient for playtests, logs and stats.
+2. For a console playtest, use `couchmix find` and target the intended console with `--console NAME`. If pairing is needed, [game development access](https://developer.couchmix.gg/docs/start/pair.md) is sufficient for playtests, logs and stats.
 3. Run `couchmix dev` from the game folder. Keep it running while editing. In another terminal target the same console for `couchmix logs --no-follow -n 100` and `couchmix stats --once --json`. Verify the run name and look for crashes or memory growth.
 4. With full access and permission to control the display, reproduce issues with a free controller slot, for example `couchmix input --pad 2 a right:500ms`. Inspect `couchmix screenshot -o frame.png` and disconnect with `couchmix input --pad 2 disconnect`. Avoid capturing unrelated console activity. Press `q` to end the watcher.
 5. Report which build, inputs and device were tested. If no console was available, distinguish the local checks from unverified gameplay. Consult [troubleshooting](https://developer.couchmix.gg/docs/develop/troubleshooting.md) for failures.

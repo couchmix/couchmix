@@ -193,6 +193,10 @@ The kit skips nested game directories when watching, syncing or packing a game's
 
 Use `couchmix use` to choose among paired TVs and `couchmix forget` to remove a local pairing. `couchmix upgrade` (or `couchmix update`) updates the installed kit and `couchmix uninstall` removes it.
 
+### Playtest with an AI agent
+
+[Couchmix Playtest](https://github.com/couchmix/couchmix-playtest) runs a native or web build on Linux without a paired console. Use the [starter prompt](../sites/developer.couchmix.gg/src/content/docs/develop/ai-playtest.md#start-a-playtest) to have an agent play the game and report issues with screenshots and clips.
+
 ### Playtest with family profiles
 
 Set `"multi_profile": true` and `"players": 2` or higher in the game entry.

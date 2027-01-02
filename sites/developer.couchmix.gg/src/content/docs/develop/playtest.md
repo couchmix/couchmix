@@ -17,6 +17,9 @@ fix the error and save again.
 For a [repository with several games](/docs/build/multiple-games/), you can
 also run `couchmix dev --game pong` from the repository root.
 
+On Linux, you can also [playtest with an AI agent](/docs/develop/ai-playtest/)
+without pairing a console.
+
 ## With game development access
 
 A [laptop approved for game development](/docs/start/pair/#game-development-only)
